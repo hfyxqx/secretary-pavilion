@@ -1,0 +1,118 @@
+import { promises as fs } from 'node:fs';
+import path from 'node:path';
+import crypto from 'node:crypto';
+
+export async function ensureDir(dir) {
+  await fs.mkdir(dir, { recursive: true });
+}
+
+export async function readBody(req, limit = 50 * 1024 * 1024) {
+  return new Promise((resolve, reject) => {
+    const chunks = [];
+    let size = 0;
+    req.on('data', (c) => {
+      size += c.length;
+      if (size > limit) {
+        reject(new Error('request body too large'));
+        req.destroy();
+      } else {
+        chunks.push(c);
+      }
+    });
+    req.on('end', () => resolve(Buffer.concat(chunks).toString('utf8')));
+    req.on('error', reject);
+  });
+}
+
+export async function readJSON(req) {
+  const text = await readBody(req);
+  if (!text || !text.trim()) return {};
+  return JSON.parse(text);
+}
+
+export function sendJSON(res, status, obj, headers = {}) {
+  const body = JSON.stringify(obj);
+  res.writeHead(status, {
+    'Content-Type': 'application/json; charset=utf-8',
+    'Content-Length': Buffer.byteLength(body),
+    ...headers,
+  });
+  res.end(body);
+}
+
+export function sendError(res, status, message, type = 'proxy_error', headers = {}) {
+  sendJSON(res, status, { error: { message, type } }, headers);
+}
+
+export async function atomicWrite(file, data) {
+  await ensureDir(path.dirname(file));
+  const tmp = `${file}.${process.pid}.${Date.now()}.tmp`;
+  await fs.writeFile(tmp, data);
+  await fs.rename(tmp, file);
+}
+
+export async function readFileIfExists(file) {
+  try {
+    return await fs.readFile(file, 'utf8');
+  } catch (e) {
+    if (e.code === 'ENOENT') return null;
+    throw e;
+  }
+}
+
+export function sha256(text) {
+  return crypto.createHash('sha256').update(text ?? '').digest('hex');
+}
+
+const CJK_RE = /[\u2e80-\u9fff\uff00-\uffef\u3000-\u303f]/;
+
+export function estimateTokens(text) {
+  if (!text) return 0;
+  let cjk = 0;
+  let other = 0;
+  for (const ch of String(text)) {
+    if (CJK_RE.test(ch)) cjk += 1;
+    else other += 1;
+  }
+  return cjk + Math.ceil(other / 3.5);
+}
+
+export function estimateMessagesTokens(messages) {
+  let total = 0;
+  for (const m of messages || []) {
+    total += 4;
+    if (typeof m.content === 'string') total += estimateTokens(m.content);
+    if (m.tool_calls) total += estimateTokens(JSON.stringify(m.tool_calls));
+  }
+  return total;
+}
+
+export function truncate(text, max) {
+  const s = String(text ?? '');
+  if (s.length <= max) return s;
+  return `${s.slice(0, max)}\n…[已截断 ${s.length - max} 字符]`;
+}
+
+export function todayStr(d = new Date()) {
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, '0');
+  const day = String(d.getDate()).padStart(2, '0');
+  return `${y}-${m}-${day}`;
+}
+
+export function timeStr(d = new Date()) {
+  return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+}
+
+export function genId(prefix = 'id') {
+  return `${prefix}_${Date.now().toString(36)}_${crypto.randomBytes(3).toString('hex')}`;
+}
+
+export function createLogger(name) {
+  const stamp = () => new Date().toISOString().slice(11, 19);
+  return {
+    info: (...a) => console.log(`[${stamp()}][${name}]`, ...a),
+    warn: (...a) => console.warn(`[${stamp()}][${name}]`, ...a),
+    error: (...a) => console.error(`[${stamp()}][${name}]`, ...a),
+  };
+}

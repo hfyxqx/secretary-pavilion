@@ -1,0 +1,25 @@
+# 本地配置与密钥（绝不入库）
+server/config.json
+
+# 运行时数据（会话/身份/记忆/提示词/注册表/远程状态）
+data/
+logs/
+
+# 工具二进制与便携工具链（体积大，按需构建/下载）
+tools/
+
+# 依赖与构建产物
+node_modules/
+desktop/node_modules/
+desktop/out/
+desktop/dist/
+
+# Qoder 本地生成物
+.qoder/
+
+# 杂项
+*.log
+.DS_Store
+Thumbs.db
+*.tmp
+*.part

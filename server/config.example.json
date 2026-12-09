@@ -1,0 +1,25 @@
+{
+  "host": "0.0.0.0",
+  "port": 18787,
+  "authToken": "",
+  "upstream": {
+    "baseUrl": "http://127.0.0.1:19901/v1",
+    "apiKeyEnv": "UPSTREAM_API_KEY",
+    "apiKey": "",
+    "model": "mock-model"
+  },
+  "maxRounds": 8,
+  "toolTimeoutMs": 60000,
+  "pollWaitSec": 55,
+  "toolResultMaxChars": 8000,
+  "memoryRecallTopK": 5,
+  "unifyDebounceMs": 30000,
+  "unifyMaxTokens": 4096,
+  "memoryProvider": "file",
+  "mem0": {
+    "baseUrl": "",
+    "apiKey": ""
+  },
+  "consolidateIntervalMs": 1800000,
+  "contextLimit": 128000
+}

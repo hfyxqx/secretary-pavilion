@@ -1,0 +1,13 @@
+{
+  "name": "agent-xiaomo",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "scripts": {
+    "server": "node server/src/server.js",
+    "mock:upstream": "node scripts/mock-upstream.js",
+    "mock:end": "node scripts/mock-end.js",
+    "chat": "node scripts/chat.js",
+    "app": "npm --prefix desktop run dev"
+  }
+}

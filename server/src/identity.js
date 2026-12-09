@@ -1,0 +1,79 @@
+import path from 'node:path';
+import { DATA_DIR } from './config.js';
+import { atomicWrite, ensureDir, estimateTokens, readFileIfExists, sha256 } from './util.js';
+
+export const IDENTITY_DIR = path.join(DATA_DIR, 'identity');
+export const CORE_FILES = ['SOUL.md', 'IDENTITY.md', 'AGENTS.md', 'USER.md', 'MEMORY.md', 'DREAMS.md'];
+
+const PLACEHOLDERS = {
+  'SOUL.md': '# 人格\n\n（空。由智能体在运行时按自己的方式整理。）\n',
+  'IDENTITY.md': '# 身份\n\n（空。由智能体在运行时按自己的方式整理。）\n',
+  'AGENTS.md': '# 运行准则\n\n（空。由智能体在运行时按自己的方式整理。）\n',
+  'USER.md': '# 用户画像\n\n（空。由记忆整理流程自动维护。）\n',
+  'MEMORY.md': '# 长期记忆\n\n（空。由记忆整理流程自动维护。）\n',
+  'DREAMS.md': '# 整理日志\n\n（空。整理过程记录于此。）\n',
+};
+
+let changeListener = null;
+export function setCoreChangeListener(fn) {
+  changeListener = fn;
+}
+
+export function isCoreFile(file) {
+  return CORE_FILES.includes(file);
+}
+
+export async function ensureIdentity() {
+  await ensureDir(IDENTITY_DIR);
+  for (const file of CORE_FILES) {
+    const full = path.join(IDENTITY_DIR, file);
+    const exists = await readFileIfExists(full);
+    if (exists === null) await atomicWrite(full, PLACEHOLDERS[file] || `# ${file}\n\n`);
+  }
+}
+
+export async function readDoc(file) {
+  if (!isCoreFile(file)) throw new Error(`非法核心文档: ${file}`);
+  return (await readFileIfExists(path.join(IDENTITY_DIR, file))) ?? '';
+}
+
+export async function readAll() {
+  const out = {};
+  for (const f of CORE_FILES) out[f] = await readDoc(f);
+  return out;
+}
+
+export async function writeDoc(file, content, mode = 'replace') {
+  if (!isCoreFile(file)) throw new Error(`非法核心文档: ${file}`);
+  const full = path.join(IDENTITY_DIR, file);
+  let next = content ?? '';
+  if (mode === 'append') {
+    const prev = (await readFileIfExists(full)) ?? '';
+    next = `${prev.replace(/\s+$/, '')}\n\n${next}`;
+  }
+  await atomicWrite(full, next);
+  if (file !== 'DREAMS.md' && changeListener) changeListener(file);
+  return next;
+}
+
+export async function stats() {
+  const out = [];
+  for (const f of CORE_FILES) {
+    const content = await readDoc(f);
+    out.push({
+      file: f,
+      chars: content.length,
+      tokens: estimateTokens(content),
+      hash: sha256(content).slice(0, 12),
+    });
+  }
+  return out;
+}
+
+export async function inputSnapshot() {
+  // 注入统一提示词的核心文档（不含整理日志）
+  const files = ['SOUL.md', 'IDENTITY.md', 'AGENTS.md', 'USER.md', 'MEMORY.md'];
+  const docs = {};
+  for (const f of files) docs[f] = await readDoc(f);
+  return docs;
+}
