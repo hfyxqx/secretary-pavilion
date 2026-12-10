@@ -314,6 +314,64 @@ button.btn.ghost:hover {
   background: #edf2fe;
 }
 
+.list-item.active {
+  background: var(--accent-soft);
+  box-shadow: inset 0 0 0 1px rgba(63, 124, 255, 0.25);
+}
+
+.tabs {
+  display: flex;
+  gap: 8px;
+  margin: 14px 0;
+  flex-wrap: wrap;
+}
+
+.tabs button {
+  border: 1px solid var(--border);
+  background: #fff;
+  color: var(--muted);
+  border-radius: 999px;
+  padding: 7px 16px;
+  font-size: 13px;
+  cursor: pointer;
+  transition: all 0.15s;
+}
+
+.tabs button:hover {
+  background: var(--panel-2);
+  color: var(--text);
+}
+
+.tabs button.active {
+  background: var(--accent-soft);
+  border-color: rgba(63, 124, 255, 0.35);
+  color: var(--accent);
+  font-weight: 600;
+}
+
+.chip {
+  border: 1px solid var(--border);
+  background: #fff;
+  color: var(--muted);
+  border-radius: 999px;
+  padding: 6px 14px;
+  font-size: 12.5px;
+  cursor: pointer;
+  transition: all 0.15s;
+}
+
+.chip:hover {
+  background: var(--panel-2);
+  color: var(--text);
+}
+
+.chip.active {
+  background: var(--accent-soft);
+  border-color: rgba(63, 124, 255, 0.35);
+  color: var(--accent);
+  font-weight: 600;
+}
+
 .pre {
   background: #f8fafc;
   border-radius: 11px;
@@ -770,4 +828,380 @@ button.btn.ghost:hover {
   background: var(--ok);
   color: #fff;
   box-shadow: 0 2px 8px rgba(23, 165, 107, 0.3);
+}
+
+/* 修改稿 / 已改未保存 状态 */
+.seg-row.modified {
+  background: #eef4ff;
+  box-shadow: inset 3px 0 0 var(--accent);
+}
+.seg-row.edited-off {
+  background: #f1f3f8;
+  box-shadow: inset 3px 0 0 #aab4c8;
+}
+.keep-pill.modified {
+  background: var(--accent);
+  color: #fff;
+  box-shadow: 0 2px 8px rgba(63, 124, 255, 0.3);
+}
+.keep-pill.edited-off {
+  background: #e8ecf5;
+  color: #6b7690;
+}
+
+/* 模型改写状态 + 原文红底 diff */
+.seg-row.rewritten {
+  background: #eef4ff;
+  box-shadow: inset 3px 0 0 var(--accent);
+}
+.keep-pill.rewritten {
+  background: var(--accent);
+  color: #fff;
+  box-shadow: 0 2px 8px rgba(63, 124, 255, 0.3);
+}
+.seg-left {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.diff-box {
+  font-size: 11.5px;
+  line-height: 1.6;
+  color: var(--muted);
+  border-radius: 6px;
+  padding: 2px 6px;
+}
+.diff-box .diff-label {
+  display: block;
+  margin-bottom: 2px;
+  color: var(--muted);
+}
+.diff-box .diff-red {
+  background: #fde2e4;
+  color: #a4262c;
+  border-radius: 3px;
+  padding: 0 1px;
+}
+
+/* Trae 式变更审阅 */
+.review-bar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  background: #f3f6ff;
+  border-radius: 12px;
+  padding: 10px 14px;
+  margin: 6px 0;
+}
+.review-spark {
+  color: #4b86ff;
+}
+.review-text {
+  flex: 1;
+  font-size: 13px;
+  color: #1f2a44;
+}
+.review-btn {
+  border: none;
+  background: #e6ebf5;
+  color: #33405a;
+  border-radius: 8px;
+  padding: 6px 12px;
+  font-size: 12.5px;
+  cursor: pointer;
+  font-family: inherit;
+}
+.review-btn:hover {
+  background: #dbe3f0;
+}
+.review-btn.primary {
+  background: linear-gradient(180deg, #4b86ff, #3f7cff);
+  color: #fff;
+  box-shadow: 0 2px 8px rgba(63, 124, 255, 0.3);
+}
+.review-nav {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: #5b6478;
+  font-size: 12px;
+}
+.seg-row.pending {
+  background: #fbfcff;
+  box-shadow: inset 3px 0 0 #b9c8e8;
+}
+.change-actions {
+  display: none;
+  gap: 6px;
+  margin-top: 6px;
+}
+.d-line {
+  display: flex;
+  gap: 6px;
+  font-family: var(--mono);
+  font-size: 11.5px;
+  line-height: 1.6;
+  border-radius: 4px;
+  padding: 1px 6px;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+.d-line.d-del {
+  background: #fde8ea;
+  color: #a4262c;
+}
+.d-line.d-add {
+  background: #e7f7ef;
+  color: #0f6b47;
+}
+.d-line.d-ctx {
+  color: var(--muted);
+}
+.d-line.d-hidden {
+  font-style: italic;
+  opacity: 0.7;
+}
+.d-line .d-mark {
+  flex: 0 0 10px;
+}
+
+/* 词级红/绿高亮（最小改动对照） */
+.d-tokens {
+  display: flex;
+  gap: 6px;
+  padding: 3px 6px;
+  border-radius: 6px;
+  white-space: pre-wrap;
+  word-break: break-word;
+  font-family: var(--mono);
+  font-size: 11.5px;
+  line-height: 1.65;
+  color: #5b6478;
+}
+.d-tokens .d-mark {
+  flex: 0 0 10px;
+  font-weight: 600;
+}
+.d-tokens.d-del .d-mark {
+  color: #a4262c;
+}
+.d-tokens.d-add .d-mark {
+  color: #0f6b47;
+}
+.tok-del {
+  background: #fde2e4;
+  color: #a4262c;
+  border-radius: 3px;
+  padding: 0 1px;
+  text-decoration: line-through;
+}
+.tok-add {
+  background: #e7f7ef;
+  color: #0f6b47;
+  border-radius: 3px;
+  padding: 0 1px;
+}
+
+/* ---------- 第 2 步：意识接入卡片 ---------- */
+.engine-card {
+  background: var(--panel);
+  border-radius: var(--radius);
+  padding: 16px 18px;
+  margin-bottom: 12px;
+  cursor: pointer;
+  transition: background 0.15s, box-shadow 0.15s;
+}
+.engine-card:hover {
+  background: #eef2fb;
+}
+.engine-card:focus-visible {
+  outline: none;
+  box-shadow: inset 0 0 0 2px rgba(63, 124, 255, 0.4);
+}
+.engine-card.selected {
+  background: var(--accent-soft);
+  box-shadow: inset 0 0 0 1.5px rgba(63, 124, 255, 0.35);
+}
+.ec-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.ec-dot {
+  width: 16px;
+  height: 16px;
+  flex: 0 0 16px;
+  border-radius: 50%;
+  background: #fff;
+  box-shadow: inset 0 0 0 1.5px #c9d2e2;
+  transition: background 0.15s, box-shadow 0.15s;
+}
+.engine-card.selected .ec-dot {
+  background: var(--accent);
+  box-shadow: inset 0 0 0 4px #fff, 0 0 0 1.5px var(--accent);
+}
+.ec-title {
+  font-weight: 600;
+  font-size: 14.5px;
+}
+.ec-sel {
+  margin-left: auto;
+  color: var(--accent);
+  font-size: 12px;
+  font-weight: 600;
+}
+.ec-desc {
+  color: var(--muted);
+  font-size: 12.5px;
+  line-height: 1.7;
+  margin-top: 8px;
+}
+.ec-probe {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+  align-items: center;
+  margin-top: 10px;
+}
+.link-toggle {
+  background: transparent;
+  color: var(--accent);
+  font-size: 12px;
+  cursor: pointer;
+  padding: 6px 0 0;
+  font-family: inherit;
+}
+.link-toggle:hover {
+  text-decoration: underline;
+}
+.ec-extra {
+  margin-top: 4px;
+}
+
+/* 接入后的全面信息页 */
+.screen-fade {
+  animation: screen-in 0.25s ease;
+}
+@keyframes screen-in {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+.attach-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.attach-check {
+  width: 24px;
+  height: 24px;
+  flex: 0 0 24px;
+  border-radius: 50%;
+  background: var(--ok-soft);
+  color: var(--ok);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 13px;
+  font-weight: 700;
+}
+.doc-row {
+  background: #f8f9fc;
+  border-radius: 11px;
+  padding: 10px 12px;
+  margin-bottom: 8px;
+  cursor: pointer;
+  transition: background 0.15s;
+}
+.doc-row:hover {
+  background: #eef2fb;
+}
+.doc-main {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.doc-name {
+  font-weight: 550;
+  font-size: 13.5px;
+}
+.doc-size {
+  margin-left: auto;
+  color: var(--muted);
+  font-size: 12px;
+}
+.doc-body {
+  margin-top: 10px;
+}
+.doc-body .pre {
+  background: #fff;
+}
+.logic-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 4px 0 12px;
+}
+.logic-item {
+  display: flex;
+  gap: 12px;
+  align-items: flex-start;
+  background: #f8f9fc;
+  border-radius: 11px;
+  padding: 10px 12px;
+}
+.logic-when {
+  flex: 0 0 auto;
+  min-width: 84px;
+  text-align: center;
+  background: var(--accent-soft);
+  color: var(--accent);
+  border-radius: 999px;
+  padding: 3px 10px;
+  font-size: 11.5px;
+  margin-top: 1px;
+}
+.logic-body {
+  flex: 1;
+  min-width: 0;
+}
+.logic-title {
+  font-size: 13px;
+  font-weight: 600;
+}
+.logic-desc {
+  color: var(--muted);
+  font-size: 12.5px;
+  line-height: 1.7;
+  margin-top: 2px;
+}
+.maint-line {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12.5px;
+  color: #46506a;
+  background: #f8f9fc;
+  border-radius: 10px;
+  padding: 9px 12px;
+  line-height: 1.6;
+}
+.maint-dot {
+  width: 8px;
+  height: 8px;
+  flex: 0 0 8px;
+  border-radius: 50%;
+  background: var(--ok);
+}
+.maint-dot.warn {
+  background: var(--warn);
+}
+.maint-dot.off {
+  background: #b7c1d4;
 }

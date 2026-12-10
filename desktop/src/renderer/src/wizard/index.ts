@@ -2,16 +2,18 @@ import { api, el } from '../shared.js';
 import { mountAccessPanel } from '../views_access.js';
 import { bigButton, fetchStatus, ghostButton, markStep, stopPoll, stepActions, type SetupStatus, type WizardCtx } from './run.js';
 import { renderStepModel } from './stepModel.js';
+import { renderStepConsciousness } from './stepConsciousness.js';
 import { renderStepConnect } from './stepConnect.js';
 import { renderReviewStep, renderStepPrompt } from './stepPrompt.js';
 
 const STEPS = [
   { key: 'model', title: '接入模型' },
-  { key: 'end1', title: '连上第一台设备' },
+  { key: 'consciousness', title: '小墨的意识' },
+  { key: 'end1', title: '连上第一只手' },
   { key: 'capture', title: '看看它发来的内容' },
   { key: 'review', title: '挑出要保存的部分' },
-  { key: 'unified', title: '生成小墨的底稿' },
-  { key: 'end2', title: '第二台设备（可选）' },
+  { key: 'hand', title: '把它收为一只手' },
+  { key: 'end2', title: '第二只手（可选）' },
   { key: 'remote', title: '出门也能连上' },
   { key: 'done', title: '完成' },
 ] as const;
@@ -89,10 +91,11 @@ export async function renderWizard(main: HTMLElement, onDone: () => void): Promi
     updateFooter();
     const key = STEPS[current].key;
     if (key === 'model') renderStepModel(ctx);
+    else if (key === 'consciousness') void renderStepConsciousness(ctx);
     else if (key === 'end1') renderStepConnect(ctx, 'first');
     else if (key === 'capture') renderStepPrompt(ctx);
     else if (key === 'review') renderReviewStep(ctx);
-    else if (key === 'unified') renderStepUnified(ctx);
+    else if (key === 'hand') renderStepHand(ctx);
     else if (key === 'end2') renderStepConnect(ctx, 'second');
     else if (key === 'remote') renderStepRemote(ctx);
     else renderDone(ctx, onDone);
@@ -124,56 +127,71 @@ export async function renderWizard(main: HTMLElement, onDone: () => void): Promi
     skip.addEventListener('click', () => void finish());
   }
 
-  function renderStepUnified(c: WizardCtx): void {
+  function renderStepHand(c: WizardCtx): void {
     const p = c.panel;
     p.replaceChildren();
-    p.appendChild(el('h2', { class: 'step-title' }, '生成小墨的「底稿」'));
-    p.appendChild(
-      el(
-        'p',
-        { class: 'step-lead' },
-        '小墨会把你确认保存的内容，连同它的人格与记忆文档，合并成一份统一提示词。之后每台设备都自动使用这份底稿，你不需要做任何事。',
-      ),
+    p.appendChild(el('h2', { class: 'step-title' }, '把它收为一只手'));
+    const lead = el(
+      'p',
+      { class: 'step-lead' },
+      '这台 agent 软件从现在起就是小墨的一只手：你确认保留的技能、运行环境与工具约定，会增量并入小墨的统一提示词——已有的内容一字不动，只加入这只手的资料。',
     );
+    p.appendChild(lead);
+
     const preview = el('div', { class: 'pre', style: 'max-height:280px' });
-    preview.textContent = '还没有生成。点下面的按钮即可。';
+    preview.textContent = '还没有统一提示词。点下面的按钮开始。';
     p.appendChild(preview);
 
-    const genBtn = bigButton('生成底稿');
-    const regenBtn = ghostButton('重新生成');
+    const genBtn = bigButton('把它收为一只手');
+    const regenBtn = ghostButton('重新并入');
     regenBtn.style.display = 'none';
     const actions = stepActions(genBtn, regenBtn);
     p.appendChild(actions);
 
-    const loadPreview = async () => {
+    const finish = async () => {
+      const isSecondHand = Boolean(c.state.secondEnd && c.state.firstEnd === c.state.secondEnd);
+      if (isSecondHand) {
+        await markStep({ hand: true, end2: true });
+        c.goTo('remote');
+      } else {
+        await markStep({ hand: true });
+        c.goNext();
+      }
+    };
+
+    const ensureNext = (): void => {
+      if (actions.querySelector('.next-btn')) return;
+      const next = bigButton('下一步');
+      next.classList.add('next-btn');
+      next.addEventListener('click', () => void finish());
+      actions.appendChild(next);
+    };
+
+    const loadPreview = async (): Promise<boolean> => {
       const info = await api('/v1/admin/prompts');
       const unified = info.data?.unified || '';
-      preview.textContent = unified || '还没有生成。点下面的按钮即可。';
+      preview.textContent = unified || '还没有统一提示词。点下面的按钮开始。';
+      const cap = c.state.firstEnd ? info.data?.captures?.[c.state.firstEnd] : null;
+      if (cap?.software) {
+        lead.textContent = `这台「${cap.software}」从现在起就是小墨的一只手：你确认保留的技能、运行环境与工具约定，会增量并入小墨的统一提示词——已有的内容一字不动，只加入这只手的资料。`;
+      }
       return Boolean(unified);
     };
 
     const generate = async (btn: HTMLButtonElement) => {
       btn.disabled = true;
-      btn.textContent = '生成中…';
+      btn.textContent = '并入中…';
       const r = await api('/v1/admin/prompts/unify', 'POST');
       btn.disabled = false;
-      btn.textContent = '生成底稿';
+      btn.textContent = '把它收为一只手';
       if (!r.ok) {
-        preview.textContent = `生成失败：${r.error || '未知原因'}`;
+        preview.textContent = `并入失败：${r.error || '未知原因'}`;
         return;
       }
       const has = await loadPreview();
       if (!has) return;
-      await markStep({ unified: true });
-      stepsFlags.unified = true;
-      updateFooter();
       regenBtn.style.display = '';
-      if (!actions.querySelector('.next-btn')) {
-        const next = bigButton('下一步');
-        next.classList.add('next-btn');
-        next.addEventListener('click', () => c.goNext());
-        actions.appendChild(next);
-      }
+      ensureNext();
     };
 
     genBtn.addEventListener('click', () => void generate(genBtn));
@@ -181,13 +199,8 @@ export async function renderWizard(main: HTMLElement, onDone: () => void): Promi
 
     void loadPreview().then((has) => {
       if (has) {
-        genBtn.textContent = '重新生成';
-        if (!actions.querySelector('.next-btn') && stepsFlags.unified) {
-          const next = bigButton('下一步');
-          next.classList.add('next-btn');
-          next.addEventListener('click', () => c.goNext());
-          actions.appendChild(next);
-        }
+        genBtn.textContent = '重新并入这只手';
+        ensureNext();
       }
     });
   }

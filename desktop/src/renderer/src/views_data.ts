@@ -67,6 +67,19 @@ export async function renderIdentity(main: HTMLElement): Promise<void> {
 
   const statsRes = await api('/v1/admin/identity');
   const stats: any[] = statsRes.data?.stats || [];
+  const engine = (statsRes.data as any)?.engine || null;
+  if (engine && engine.editable === false) {
+    const banner = el('div', { class: 'card', style: 'margin-bottom:14px' });
+    banner.appendChild(el('h3', { style: 'margin-top:0' }, `人格来源：${esc(engine.label || '小墨意识层')}（只读）`));
+    banner.appendChild(
+      el(
+        'div',
+        { class: 'muted', style: 'font-size:12px;line-height:1.7' },
+        '核心文档来自意识层目录，代理不会写入。要修改人格或记忆，请到意识层/OpenClaw 侧编辑，然后回到这里重新生成统一提示词。',
+      ),
+    );
+    root.insertBefore(banner, split);
+  }
   const statMap = new Map(stats.map((s) => [s.file, s]));
 
   for (const file of CORE_FILES) {
@@ -87,9 +100,17 @@ export async function renderIdentity(main: HTMLElement): Promise<void> {
     }
     editor.replaceChildren();
     editor.appendChild(el('h3', {}, esc(names[file] || file)));
+    const editable = out.data?.editable !== false;
     const area = el('textarea', { rows: '16' });
     area.value = out.data.content || '';
+    if (!editable) area.setAttribute('readonly', 'readonly');
     editor.appendChild(area);
+    if (!editable) {
+      editor.appendChild(
+        el('div', { class: 'muted', style: 'font-size:12px;margin-top:8px' }, '意识层文档只读：请到意识层/OpenClaw 侧修改，代理不会写入。'),
+      );
+      return;
+    }
     const row = el('div', { class: 'row', style: 'margin-top:12px' });
     const save = el('button', { class: 'btn' }, '保存');
     row.appendChild(save);
@@ -103,7 +124,15 @@ export async function renderIdentity(main: HTMLElement): Promise<void> {
 }
 
 export async function renderMemory(main: HTMLElement): Promise<void> {
-  const root = page('记忆', '小墨每天会自动记下值得记住的事，并定期整理进长期记忆');
+  const cons = await api('/v1/admin/consciousness');
+  const provider = cons.data?.provider || 'builtin';
+  const layerMode = provider === 'layer';
+  const root = page(
+    '记忆',
+    layerMode
+      ? '人格与记忆来自小墨意识层（只读）；代理自己的对话笔记只参与检索，不写回意识层'
+      : '小墨每天会自动记下值得记住的事，并定期整理进长期记忆',
+  );
   const card = el('div', { class: 'card' });
   card.appendChild(el('h3', {}, '查找'));
   const row = el('div', { class: 'row' });
@@ -112,12 +141,12 @@ export async function renderMemory(main: HTMLElement): Promise<void> {
   const consolidateBtn = el('button', { class: 'btn' }, '现在整理一次');
   row.appendChild(searchInput);
   row.appendChild(searchBtn);
-  row.appendChild(consolidateBtn);
+  if (!layerMode) row.appendChild(consolidateBtn);
   card.appendChild(row);
   root.appendChild(card);
 
   const results = el('div', { class: 'card' });
-  results.appendChild(el('h3', {}, '每日笔记'));
+  results.appendChild(el('h3', {}, layerMode ? '每日记忆（来自意识层，只读）' : '每日笔记'));
   const split = el('div', { class: 'split' });
   const side = el('div', { class: 'side list' });
   const view = el('div', { class: 'pre' }, '选择左侧日期查看当天笔记；上面的搜索框可以跨天查找');

@@ -15,10 +15,15 @@
   "memoryRecallTopK": 5,
   "unifyDebounceMs": 30000,
   "unifyMaxTokens": 4096,
-  "memoryProvider": "file",
-  "mem0": {
-    "baseUrl": "",
-    "apiKey": ""
+  "consciousness": {
+    "provider": "builtin",
+    "layer": {
+      "root": "G:\\小墨意识层"
+    },
+    "mem0": {
+      "baseUrl": "",
+      "apiKey": ""
+    }
   },
   "consolidateIntervalMs": 1800000,
   "contextLimit": 128000

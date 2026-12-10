@@ -28,8 +28,11 @@ export const DEFAULTS = {
   memoryRecallTopK: 5,
   unifyDebounceMs: 30000,
   unifyMaxTokens: 4096,
-  memoryProvider: 'file',
-  mem0: { baseUrl: '', apiKey: '' },
+  consciousness: {
+    provider: 'builtin',
+    layer: { root: 'G:\\小墨意识层' },
+    mem0: { baseUrl: '', apiKey: '' },
+  },
   consolidateIntervalMs: 1800000,
   contextLimit: 128000,
 };
@@ -71,7 +74,7 @@ export function maskConfig(cfg = config) {
   const copy = structuredClone(cfg);
   copy.authToken = copy.authToken ? '******' : '';
   if (copy.upstream) copy.upstream.apiKey = copy.upstream.apiKey ? '******' : '';
-  if (copy.mem0) copy.mem0.apiKey = copy.mem0.apiKey ? '******' : '';
+  if (copy.consciousness?.mem0) copy.consciousness.mem0.apiKey = copy.consciousness.mem0.apiKey ? '******' : '';
   return copy;
 }
 

@@ -30,13 +30,14 @@ function decide(messages) {
   if (sys.includes('记忆整理器')) {
     return { kind: 'text', content: '{"memory":["mock 整理：用户偏好自动化测试"],"user":[],"diary":"mock 整理完成"}' };
   }
-  if (sys.includes('分类器')) {
+  if (sys.includes('分类器') || sys.includes('多端智能体代理')) {
     const src = messages.find((m) => m.role === 'user')?.content || '';
     const lines = src.split(/\r?\n/).filter((l) => /^\[\d+\]/.test(l));
     const arr = lines.map((l) => {
       const i = Number(/^\[(\d+)\]/.exec(l)?.[1] || 0);
       const keep = /人格|身份|角色|助手|准则|安全|称呼|偏好|you are|guideline/i.test(l);
-      return { i, keep, label: keep ? '身份与准则' : '工具与环境说明' };
+      const suggest = keep && /you are|persona|身份|界面|环境/i.test(l);
+      return { i, keep, label: keep ? (suggest ? '已改写：身份与准则' : '身份与准则') : '工具与环境说明', rewrite: suggest ? '（mock 改写）' + l.slice(0, 60) : '', rewriteZh: suggest ? '（mock 改写中文）' + l.slice(0, 60) : '' };
     });
     return { kind: 'text', content: JSON.stringify(arr) };
   }
@@ -53,7 +54,7 @@ function decide(messages) {
     return {
       kind: 'text',
       content:
-        '（系统提示词已由代理·小墨统一管理。身份、人格与长期记忆会在每次对话时自动注入，此处无需重复。）\n\n请保留本客户端原有的界面操作、工具调用与格式约定；其余内容可以清空。\n（mock 替换稿）',
+        '（系统提示词已由 Intelligent Proxy 统一管理。身份、人格与长期记忆会在每次对话时自动注入，此处无需重复。）\n\n请保留本客户端原有的界面操作、工具调用与格式约定；其余内容可以清空。\n（mock 替换稿）',
     };
   }
 

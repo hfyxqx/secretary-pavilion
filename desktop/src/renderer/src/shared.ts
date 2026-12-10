@@ -57,7 +57,7 @@ export async function api<T = any>(path: string, method = 'GET', body?: unknown)
     ok: res.ok,
     status: res.status,
     data,
-    error: res.ok ? undefined : data?.error?.message || res.text || `HTTP ${res.status}`,
+    error: res.ok ? undefined : (data as any)?.error?.message || res.text || `HTTP ${res.status}`,
   };
 }
 

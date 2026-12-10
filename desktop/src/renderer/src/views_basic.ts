@@ -111,14 +111,31 @@ export async function renderConfig(main: HTMLElement): Promise<void> {
   numField('consolidateIntervalMs', '记忆整理间隔（毫秒，0 表示关闭定时）', cfg.consolidateIntervalMs);
   numField('unifyDebounceMs', '提示词自动重建延迟（毫秒）', cfg.unifyDebounceMs);
 
-  card.appendChild(el('label', {}, '记忆后端'));
+  card.appendChild(el('h3', { style: 'margin-top:18px' }, '智能体意识'));
+  const cons = cfg.consciousness || {};
+  card.appendChild(el('label', {}, '人格与记忆引擎'));
   const provider = el('select', {});
-  for (const p of ['file', 'mem0']) {
-    const opt = el('option', { value: p }, p === 'file' ? '本地文件（默认）' : 'Mem0 记忆服务');
-    if ((cfg.memoryProvider || 'file') === p) opt.setAttribute('selected', 'selected');
+  for (const [id, label] of [
+    ['builtin', '内置（代理自己维护）'],
+    ['layer', '小墨意识层（只读接入）'],
+    ['mem0', 'Mem0 记忆服务'],
+  ] as Array<[string, string]>) {
+    const opt = el('option', { value: id }, label);
+    if ((cons.provider || 'builtin') === id) opt.setAttribute('selected', 'selected');
     provider.appendChild(opt);
   }
   card.appendChild(provider);
+  card.appendChild(el('label', {}, '意识层目录（只读，代理不会写入）'));
+  const layerRoot = el('input', { placeholder: 'G:\\小墨意识层' });
+  layerRoot.value = cons.layer?.root || '';
+  card.appendChild(layerRoot);
+  card.appendChild(el('label', {}, 'Mem0 服务地址'));
+  const mem0Base = el('input', { placeholder: 'http://127.0.0.1:18888' });
+  mem0Base.value = cons.mem0?.baseUrl || '';
+  card.appendChild(mem0Base);
+  card.appendChild(el('label', {}, 'Mem0 密钥（留空沿用已保存的）'));
+  const mem0Key = el('input', { type: 'password', placeholder: '粘贴密钥' });
+  card.appendChild(mem0Key);
 
   card.appendChild(el('label', {}, '访问口令（客户端接入用的口令，****** 表示已设置）'));
   const tokenInput = el('input', { type: 'password', placeholder: '留空保持不变' });
@@ -183,8 +200,14 @@ export async function renderConfig(main: HTMLElement): Promise<void> {
       toolTimeoutMs: Number(inputs.toolTimeoutMs.value) || 60000,
       consolidateIntervalMs: Number(inputs.consolidateIntervalMs.value) || 0,
       unifyDebounceMs: Number(inputs.unifyDebounceMs.value) || 30000,
-      memoryProvider: provider.value,
+      consciousness: {
+        provider: provider.value,
+        layer: { root: layerRoot.value.trim() },
+        mem0: { baseUrl: mem0Base.value.trim() },
+      },
     };
+    const mem0KeyVal = mem0Key.value.trim();
+    if (mem0KeyVal) patch.consciousness.mem0.apiKey = mem0KeyVal;
     if (tokenInput.value.trim()) patch.authToken = tokenInput.value.trim();
     const out = await api('/v1/admin/config', 'PUT', patch);
     if (out.ok) {

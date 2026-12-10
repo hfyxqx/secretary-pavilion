@@ -4,12 +4,14 @@ import * as access from '../access.js';
 import { getConfig, maskConfig, updateConfig, upstreamApiKey } from '../config.js';
 import * as identity from '../identity.js';
 import * as memory from '../memory/engine.js';
-import * as notes from '../memory/notes.js';
+import { ENGINE_META, currentProvider, getEngine } from '../engines/index.js';
+import * as builtinEngine from '../engines/builtin.js';
+import * as layerEngine from '../engines/layer.js';
 import * as prompt from '../prompt.js';
 import { getSetup, updateSetup } from '../setup.js';
 import { getAuthFails, getRegistry, listSessions } from '../store.js';
 import { listEndTools } from '../tools.js';
-import { readJSON, sendError, sendJSON } from '../util.js';
+import { estimateTokens, readJSON, sendError, sendJSON, sha256 } from '../util.js';
 
 const ALLOWED_CONFIG_KEYS = [
   'host',
@@ -23,8 +25,7 @@ const ALLOWED_CONFIG_KEYS = [
   'memoryRecallTopK',
   'unifyDebounceMs',
   'unifyMaxTokens',
-  'memoryProvider',
-  'mem0',
+  'consciousness',
   'consolidateIntervalMs',
   'contextLimit',
 ];
@@ -46,8 +47,27 @@ function filteredPatch(body) {
   }
   if (patch.authToken === '******') delete patch.authToken;
   if (patch.upstream?.apiKey === '******') delete patch.upstream.apiKey;
-  if (patch.mem0?.apiKey === '******') delete patch.mem0.apiKey;
+  if (patch.consciousness?.mem0?.apiKey === '******') delete patch.consciousness.mem0.apiKey;
   return patch;
+}
+
+const DOC_CONTENT_LIMIT = 8000;
+
+function isPlaceholderText(t) {
+  return /（空。由智能体在运行时按自己的方式整理。）|（空。由记忆整理流程自动维护。）|（空。整理过程记录于此。）/.test(t || '');
+}
+
+function toDocStat(file, content, present, placeholder) {
+  const text = content || '';
+  return {
+    file,
+    chars: text.length,
+    tokens: estimateTokens(text),
+    present,
+    placeholder: Boolean(placeholder),
+    content: text.slice(0, DOC_CONTENT_LIMIT),
+    truncated: text.length > DOC_CONTENT_LIMIT,
+  };
 }
 
 export async function adminRoutes(req, res, url) {
@@ -102,11 +122,17 @@ export async function adminRoutes(req, res, url) {
       sendError(res, 400, `核心文档不在白名单: ${file}`);
       return true;
     }
+    const layerMode = currentProvider() === 'layer';
     if (req.method === 'GET') {
-      sendJSON(res, 200, { file, content: await identity.readDoc(file) });
+      const content = layerMode ? ((await getEngine().persona())[file] ?? '') : await identity.readDoc(file);
+      sendJSON(res, 200, { file, content, editable: !layerMode });
       return true;
     }
     if (req.method === 'PUT') {
+      if (layerMode) {
+        sendError(res, 400, '意识层文档只读：请到意识层/OpenClaw 侧修改，代理不写入', 'readonly');
+        return true;
+      }
       const body = await readJSON(req).catch(() => ({}));
       const content = await identity.writeDoc(file, body.content ?? '', body.mode === 'append' ? 'append' : 'replace');
       sendJSON(res, 200, { ok: true, file, chars: content.length });
@@ -114,18 +140,129 @@ export async function adminRoutes(req, res, url) {
     }
   }
   if (url.pathname === '/v1/admin/identity' && req.method === 'GET') {
-    sendJSON(res, 200, { stats: await identity.stats() });
+    if (currentProvider() === 'layer') {
+      const persona = await getEngine().persona();
+      const stats = identity.CORE_FILES.map((file) => {
+        const content = persona[file] ?? '';
+        return { file, chars: content.length, tokens: estimateTokens(content), hash: sha256(content).slice(0, 12) };
+      });
+      sendJSON(res, 200, { stats, engine: { provider: 'layer', label: '小墨意识层', editable: false } });
+      return true;
+    }
+    sendJSON(res, 200, {
+      stats: await identity.stats(),
+      engine: { provider: currentProvider(), label: currentProvider() === 'mem0' ? 'Mem0（人格仍由本地文档提供）' : '内置', editable: true },
+    });
+    return true;
+  }
+
+  if (url.pathname === '/v1/admin/consciousness' && req.method === 'GET') {
+    const cfg = getConfig();
+    const persona = await getEngine().persona();
+    const preview = [persona['SOUL.md'], persona['IDENTITY.md']]
+      .filter((x) => x && x.trim() && !isPlaceholderText(x))
+      .join('\n\n')
+      .slice(0, 1600);
+    let layerProbe = null;
+    try {
+      layerProbe = await layerEngine.probe(cfg.consciousness?.layer?.root || undefined);
+    } catch {
+      layerProbe = null;
+    }
+    sendJSON(res, 200, {
+      engines: ENGINE_META,
+      provider: currentProvider(),
+      config: maskConfig(cfg).consciousness,
+      info: await getEngine().info(),
+      preview,
+      layerProbe,
+      maintenance: {
+        consolidateSupported: Boolean(getEngine().consolidate),
+        consolidateIntervalMs: Number(cfg.consolidateIntervalMs) || 0,
+        recallTopK: Number(cfg.memoryRecallTopK) || 5,
+      },
+    });
+    return true;
+  }
+  if (url.pathname === '/v1/admin/consciousness/test' && req.method === 'POST') {
+    const body = await readJSON(req).catch(() => ({}));
+    const provider = String(body.provider || 'builtin');
+    try {
+      if (provider === 'layer') {
+        const out = await layerEngine.probe(body.root || undefined);
+        const docs = (await layerEngine.personaDocs(body.root || undefined)).map((d) =>
+          toDocStat(d.file, d.content, d.present, false),
+        );
+        sendJSON(res, 200, { ok: true, info: out, docs });
+      } else if (provider === 'mem0') {
+        const baseUrl = String(body.baseUrl || getConfig().consciousness?.mem0?.baseUrl || '');
+        const all = await identity.readAll();
+        const docs = identity.CORE_FILES.map((f) => toDocStat(f, all[f], true, isPlaceholderText(all[f])));
+        sendJSON(res, 200, {
+          ok: true,
+          info: { id: 'mem0', label: 'Mem0 记忆服务', ready: Boolean(baseUrl), details: { baseUrl } },
+          docs,
+        });
+      } else {
+        const all = await identity.readAll();
+        const docs = identity.CORE_FILES.map((f) => toDocStat(f, all[f], true, isPlaceholderText(all[f])));
+        sendJSON(res, 200, { ok: true, info: await builtinEngine.info(), docs });
+      }
+    } catch (e) {
+      sendJSON(res, 200, { ok: false, error: e.message });
+    }
+    return true;
+  }
+
+  if (url.pathname === '/v1/admin/consciousness/projects' && req.method === 'GET') {
+    const provider = currentProvider();
+    sendJSON(res, 200, { provider, items: provider === 'layer' ? await layerEngine.listProjects() : [] });
+    return true;
+  }
+  if (url.pathname === '/v1/admin/consciousness/project' && req.method === 'GET') {
+    const name = url.searchParams.get('name') || '';
+    const out = currentProvider() === 'layer' ? await layerEngine.readProject(name) : null;
+    if (!out) {
+      sendError(res, 404, '项目档案不存在', 'not_found');
+      return true;
+    }
+    sendJSON(res, 200, out);
+    return true;
+  }
+  if (url.pathname === '/v1/admin/consciousness/kb' && req.method === 'GET') {
+    const provider = currentProvider();
+    sendJSON(res, 200, { provider, layers: provider === 'layer' ? await layerEngine.kbTree() : [] });
+    return true;
+  }
+  if (url.pathname === '/v1/admin/consciousness/kb/list' && req.method === 'GET') {
+    const layerName = url.searchParams.get('layer') || '';
+    const files = currentProvider() === 'layer' ? await layerEngine.kbList(layerName) : null;
+    if (!files) {
+      sendError(res, 400, '无效的知识库层', 'invalid_request_error');
+      return true;
+    }
+    sendJSON(res, 200, { layer: layerName, files });
+    return true;
+  }
+  if (url.pathname === '/v1/admin/consciousness/kb/file' && req.method === 'GET') {
+    const p = url.searchParams.get('path') || '';
+    const out = currentProvider() === 'layer' ? await layerEngine.kbRead(p) : null;
+    if (!out) {
+      sendError(res, 404, '文件不存在或不可读', 'not_found');
+      return true;
+    }
+    sendJSON(res, 200, out);
     return true;
   }
 
   if (url.pathname === '/v1/admin/memory/notes' && req.method === 'GET') {
-    sendJSON(res, 200, { dates: await notes.listDates() });
+    sendJSON(res, 200, { dates: await memory.notesDates() });
     return true;
   }
   const nm = /^\/v1\/admin\/memory\/notes\/([^/]+)$/.exec(url.pathname);
   if (nm && req.method === 'GET') {
     const date = decodeURIComponent(nm[1]);
-    sendJSON(res, 200, { date, content: await notes.readNote(date) });
+    sendJSON(res, 200, { date, content: await memory.noteText(date) });
     return true;
   }
   if (url.pathname === '/v1/admin/memory/search' && req.method === 'GET') {

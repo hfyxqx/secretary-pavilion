@@ -2,12 +2,14 @@ import { api, el, esc, getSettings, saveSettings, updateConnState } from './shar
 import { renderWizard } from './wizard/index.js';
 import { renderConfig, renderOverview } from './views_basic.js';
 import { renderAccessPage } from './views_access.js';
+import { renderConsciousness } from './views_consciousness.js';
 import { renderIdentity, renderMemory, renderPrompts, renderSessions } from './views_data.js';
 
-type ViewKey = 'overview' | 'sessions' | 'identity' | 'memory' | 'prompts' | 'access' | 'settings';
+type ViewKey = 'overview' | 'consciousness' | 'sessions' | 'identity' | 'memory' | 'prompts' | 'access' | 'settings';
 
 const VIEWS: Record<ViewKey, (main: HTMLElement) => Promise<void>> = {
   overview: renderOverview,
+  consciousness: renderConsciousness,
   sessions: renderSessions,
   identity: renderIdentity,
   memory: renderMemory,
@@ -18,6 +20,7 @@ const VIEWS: Record<ViewKey, (main: HTMLElement) => Promise<void>> = {
 
 const NAV_LABELS: Record<ViewKey, string> = {
   overview: '概览',
+  consciousness: '智能体意识',
   sessions: '对话记录',
   identity: '人格与身份',
   memory: '记忆',
@@ -98,7 +101,7 @@ async function boot(autoTokenTried = false): Promise<void> {
     main.replaceChildren(
       bootScreen(
         '小墨还没有启动',
-        '请双击桌面上的「代理·小墨」图标启动本地服务，然后再点重试。',
+        '请双击桌面上的「Intelligent Proxy」图标启动本地服务，然后再点重试。',
         () => void boot(),
       ),
     );

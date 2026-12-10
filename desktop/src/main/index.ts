@@ -32,7 +32,7 @@ function createWindow(): void {
     height: 680,
     minWidth: 820,
     minHeight: 600,
-    title: '代理·小墨 · 管理端',
+    title: 'Intelligent Proxy · 管理端',
     autoHideMenuBar: true,
     backgroundColor: '#ffffff',
     titleBarStyle: 'hidden',

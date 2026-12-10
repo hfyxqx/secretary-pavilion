@@ -6,9 +6,10 @@ const FILE = path.join(DATA_DIR, 'setup.json');
 
 const DEFAULT_STEPS = {
   model: false,
+  consciousness: false,
   end1: false,
   capture: false,
-  unified: false,
+  hand: false,
   end2: false,
   remote: false,
 };
