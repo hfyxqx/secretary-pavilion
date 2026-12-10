@@ -3,7 +3,7 @@ import { getConfig, upstreamApiKey } from './config.js';
 import { iterateUpstreamSSE } from './sse.js';
 
 function sessionHeaderValue(sessionKey) {
-  const seed = `xiaomo:${sessionKey || 'static'}`;
+  const seed = `intelligent-proxy:${sessionKey || 'static'}`;
   return `ses_${crypto.createHash('sha256').update(seed).digest('hex').slice(0, 32)}`;
 }
 

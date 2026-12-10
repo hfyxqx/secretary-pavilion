@@ -1,4 +1,4 @@
-module xiaomo-tsnet
+module intelligent-proxy-tsnet
 
 go 1.27.4
 

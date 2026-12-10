@@ -613,7 +613,7 @@ async function analyzeCore(endId, emit) {
             { role: 'system', content: segInstruction },
             { role: 'user', content: `当前片段来自 agent 软件：${cap.software || '未知'}\n` + listing },
           ],
-          { maxTokens: 5000, timeoutMs: 120000, sessionKey: `xiaomo-classify-${endId}-${Date.now()}-${start}` },
+          { maxTokens: 5000, timeoutMs: 120000, sessionKey: `intelligent-proxy-classify-${endId}-${Date.now()}-${start}` },
           (sofar) => report({ type: 'line', text: `分类中：${sofar.slice(-120)}` }),
         );
         const arr = parseIndexJSON(text);
@@ -663,7 +663,7 @@ async function analyzeCore(endId, emit) {
             { role: 'system', content: TRANSLATE_INSTRUCTION },
             { role: 'user', content: listing },
           ],
-          { maxTokens: 4500, timeoutMs: 90000, sessionKey: `xiaomo-translate-${endId}-${Date.now()}-${batch[0]}` },
+          { maxTokens: 4500, timeoutMs: 90000, sessionKey: `intelligent-proxy-translate-${endId}-${Date.now()}-${batch[0]}` },
           (sofar) => report({ type: 'line', text: `翻译中：${sofar.slice(-120)}` }),
         );
         const map = parseIndexZh(text);

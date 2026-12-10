@@ -1,7 +1,7 @@
 import { api, CORE_FILES, el, esc, fmtTime, page, toast } from './shared.js';
 
 export async function renderSessions(main: HTMLElement): Promise<void> {
-  const root = page('对话记录', '小墨替你保存的完整对话（两边看到的始终一致）');
+  const root = page('对话记录', '代理替你保存的完整对话（两边看到的始终一致）');
   const split = el('div', { class: 'split' });
   const side = el('div', { class: 'side list' });
   const detail = el('div', { class: 'card' });
@@ -34,7 +34,7 @@ export async function renderSessions(main: HTMLElement): Promise<void> {
       for (const m of out.data.session.messages || []) {
         if (m.role === 'tool') continue;
         const box = el('div', { class: `msg ${m.role}` });
-        const who = m.role === 'user' ? `你（${m.sourceEnd || '设备'}）` : '小墨';
+        const who = m.role === 'user' ? `你（${m.sourceEnd || '设备'}）` : '代理';
         box.appendChild(el('div', { class: 'role' }, `${who} · ${fmtTime(m.createdAt)}`));
         const body = el('div', { class: 'body' });
         body.textContent = m.content || (m.tool_calls?.length ? `（调用了 ${m.tool_calls.map((t: any) => t.function?.name).join('、')}）` : '');
@@ -47,7 +47,7 @@ export async function renderSessions(main: HTMLElement): Promise<void> {
 }
 
 export async function renderIdentity(main: HTMLElement): Promise<void> {
-  const root = page('人格与身份', '小墨的核心文档：它是谁、怎么做事、记得你什么。内容平时由小墨自己维护，也可以在这里微调');
+  const root = page('人格与身份', '代理的核心文档：它是谁、怎么做事、记得你什么。内容平时由它自己维护，也可以在这里微调');
   const split = el('div', { class: 'split' });
   const side = el('div', { class: 'side list' });
   const editor = el('div', { class: 'card' });
@@ -70,7 +70,7 @@ export async function renderIdentity(main: HTMLElement): Promise<void> {
   const engine = (statsRes.data as any)?.engine || null;
   if (engine && engine.editable === false) {
     const banner = el('div', { class: 'card', style: 'margin-bottom:14px' });
-    banner.appendChild(el('h3', { style: 'margin-top:0' }, `人格来源：${esc(engine.label || '小墨意识层')}（只读）`));
+    banner.appendChild(el('h3', { style: 'margin-top:0' }, `人格来源：${esc(engine.label || '意识层')}（只读）`));
     banner.appendChild(
       el(
         'div',
@@ -118,7 +118,7 @@ export async function renderIdentity(main: HTMLElement): Promise<void> {
     save.addEventListener('click', async () => {
       const r = await api(`/v1/admin/identity/${encodeURIComponent(file)}`, 'PUT', { content: area.value, mode: 'replace' });
       toast(r.ok ? '已保存' : r.error || '保存失败', !r.ok);
-      if (r.ok) toast('小墨会在后台自动更新统一提示词');
+      if (r.ok) toast('代理会在后台自动更新统一提示词');
     });
   }
 }
@@ -130,8 +130,8 @@ export async function renderMemory(main: HTMLElement): Promise<void> {
   const root = page(
     '记忆',
     layerMode
-      ? '人格与记忆来自小墨意识层（只读）；代理自己的对话笔记只参与检索，不写回意识层'
-      : '小墨每天会自动记下值得记住的事，并定期整理进长期记忆',
+      ? '人格与记忆来自意识层（只读）；代理自己的对话笔记只参与检索，不写回意识层'
+      : '代理每天会自动记下值得记住的事，并定期整理进长期记忆',
   );
   const card = el('div', { class: 'card' });
   card.appendChild(el('h3', {}, '查找'));
@@ -200,7 +200,7 @@ export async function renderMemory(main: HTMLElement): Promise<void> {
 }
 
 export async function renderPrompts(main: HTMLElement): Promise<void> {
-  const root = page('统一提示词', '小墨自己整理出来的「底稿」：人格 + 记忆 + 你确认保存的内容，每台设备自动共用');
+  const root = page('统一提示词', '代理自己整理出来的「底稿」：人格 + 记忆 + 你确认保存的内容，每台设备自动共用');
   const r = await api('/v1/admin/prompts');
   if (!r.ok) {
     root.appendChild(el('div', { class: 'empty' }, esc(r.error)));

@@ -116,7 +116,7 @@ async function runAnalyzeStreaming(
   const id = `an_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
   let result: AnalyzeResult | null = null;
   let error = '';
-  const off = window.xiaomo.onStreamEvent((evt: any) => {
+  const off = window.intelligentProxy.onStreamEvent((evt: any) => {
     if (!evt || evt.id !== id) return;
     if (evt.type === 'evt') {
       const p = evt.payload || {};
@@ -129,7 +129,7 @@ async function runAnalyzeStreaming(
     }
   });
   try {
-    await window.xiaomo.startStream({
+    await window.intelligentProxy.startStream({
       id,
       baseUrl: s.baseUrl,
       token: s.token,
@@ -801,7 +801,7 @@ export function renderReviewStep(ctx: WizardCtx): void {
       el(
         'p',
         { class: 'muted', style: 'font-size:12px;line-height:1.7' },
-        '去客户端里：先复制「原文备份」留存，再把系统提示词替换成下面的内容。之后人格与记忆统一由小墨管理。',
+        '去客户端里：先复制「原文备份」留存，再把系统提示词替换成下面的内容。之后人格与记忆统一由代理管理。',
       ),
     );
     const pre = el('div', { class: 'pre', style: 'max-height:150px' });

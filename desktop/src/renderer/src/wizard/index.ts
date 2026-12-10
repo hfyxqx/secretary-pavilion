@@ -8,7 +8,7 @@ import { renderReviewStep, renderStepPrompt } from './stepPrompt.js';
 
 const STEPS = [
   { key: 'model', title: '接入模型' },
-  { key: 'consciousness', title: '小墨的意识' },
+  { key: 'consciousness', title: '智能体意识' },
   { key: 'end1', title: '连上第一只手' },
   { key: 'capture', title: '看看它发来的内容' },
   { key: 'review', title: '挑出要保存的部分' },
@@ -109,7 +109,7 @@ export async function renderWizard(main: HTMLElement, onDone: () => void): Promi
       el(
         'p',
         { class: 'step-lead' },
-        '不在家也想用？小墨可以内置 Tailscale（推荐），或用 Cloudflare 开一个临时公网地址。先开一种，或者直接跳过，之后在管理台里随时再开。',
+        '不在家也想用？代理可以内置 Tailscale（推荐），或用 Cloudflare 开一个临时公网地址。先开一种，或者直接跳过，之后在管理台里随时再开。',
       ),
     );
     const host = el('div');
@@ -134,7 +134,7 @@ export async function renderWizard(main: HTMLElement, onDone: () => void): Promi
     const lead = el(
       'p',
       { class: 'step-lead' },
-      '这台 agent 软件从现在起就是小墨的一只手：你确认保留的技能、运行环境与工具约定，会增量并入小墨的统一提示词——已有的内容一字不动，只加入这只手的资料。',
+      '这台 agent 软件从现在起就是代理的一只手：你确认保留的技能、运行环境与工具约定，会增量并入代理的统一提示词——已有的内容一字不动，只加入这只手的资料。',
     );
     p.appendChild(lead);
 
@@ -173,7 +173,7 @@ export async function renderWizard(main: HTMLElement, onDone: () => void): Promi
       preview.textContent = unified || '还没有统一提示词。点下面的按钮开始。';
       const cap = c.state.firstEnd ? info.data?.captures?.[c.state.firstEnd] : null;
       if (cap?.software) {
-        lead.textContent = `这台「${cap.software}」从现在起就是小墨的一只手：你确认保留的技能、运行环境与工具约定，会增量并入小墨的统一提示词——已有的内容一字不动，只加入这只手的资料。`;
+        lead.textContent = `这台「${cap.software}」从现在起就是代理的一只手：你确认保留的技能、运行环境与工具约定，会增量并入代理的统一提示词——已有的内容一字不动，只加入这只手的资料。`;
       }
       return Boolean(unified);
     };
@@ -210,12 +210,12 @@ export async function renderWizard(main: HTMLElement, onDone: () => void): Promi
     p.replaceChildren();
     const hero = el('div', { class: 'done-hero' });
     hero.appendChild(el('div', { class: 'big' }, '✓'));
-    hero.appendChild(el('h2', { class: 'step-title', style: 'margin:0' }, '小墨已就位'));
+    hero.appendChild(el('h2', { class: 'step-title', style: 'margin:0' }, '代理已就位'));
     hero.appendChild(
       el(
         'p',
         { class: 'step-lead', style: 'margin-top:10px' },
-        '现在你可以在任意一端和它聊天。会话、记忆和提示词都由小墨统一管理，两边看到的是同一个它。',
+        '现在你可以在任意一端和它聊天。会话、记忆和提示词都由代理统一管理，两边看到的是同一个它。',
       ),
     );
     p.appendChild(hero);

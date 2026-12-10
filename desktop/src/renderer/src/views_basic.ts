@@ -1,7 +1,7 @@
 import { api, el, esc, fmtTime, getSettings, page, saveSettings, toast } from './shared.js';
 
 export async function renderOverview(main: HTMLElement): Promise<void> {
-  const root = page('概览', '小墨现在的状态');
+  const root = page('概览', '代理现在的状态');
   const r = await api('/v1/admin/overview');
   if (!r.ok) {
     root.appendChild(el('div', { class: 'empty' }, esc(r.error)));
@@ -67,7 +67,7 @@ export async function renderOverview(main: HTMLElement): Promise<void> {
 }
 
 export async function renderConfig(main: HTMLElement): Promise<void> {
-  const root = page('设置', '模型服务与小墨的运行参数');
+  const root = page('设置', '模型服务与代理的运行参数');
   const r = await api('/v1/admin/config');
   if (!r.ok) {
     root.appendChild(el('div', { class: 'empty' }, esc(r.error)));
@@ -117,7 +117,7 @@ export async function renderConfig(main: HTMLElement): Promise<void> {
   const provider = el('select', {});
   for (const [id, label] of [
     ['builtin', '内置（代理自己维护）'],
-    ['layer', '小墨意识层（只读接入）'],
+    ['layer', '意识层（只读接入）'],
     ['mem0', 'Mem0 记忆服务'],
   ] as Array<[string, string]>) {
     const opt = el('option', { value: id }, label);
@@ -163,7 +163,7 @@ export async function renderConfig(main: HTMLElement): Promise<void> {
   saveConn.addEventListener('click', () => {
     saveSettings({ baseUrl: baseInput.value.trim(), token: localToken.value.trim() });
     toast('已保存，正在重新连接');
-    window.dispatchEvent(new CustomEvent('xiaomo:open-wizard'));
+    window.dispatchEvent(new CustomEvent('intelligent-proxy:open-wizard'));
   });
   root.appendChild(guide);
 
@@ -176,7 +176,7 @@ export async function renderConfig(main: HTMLElement): Promise<void> {
 
   rerun.addEventListener('click', async () => {
     await api('/v1/admin/setup', 'POST', { completed: false });
-    window.dispatchEvent(new CustomEvent('xiaomo:open-wizard'));
+    window.dispatchEvent(new CustomEvent('intelligent-proxy:open-wizard'));
   });
 
   saveBtn.addEventListener('click', async () => {

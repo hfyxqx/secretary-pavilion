@@ -1,4 +1,4 @@
-// 构建内置 tsnet 助手：自动准备便携 Go 工具链，编译 tsnet-helper → tools/xiaomo-tsnet.exe
+// 构建内置 tsnet 助手：自动准备便携 Go 工具链，编译 tsnet-helper → tools/intelligent-proxy-tsnet.exe
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -9,7 +9,7 @@ const toolsDir = path.join(root, 'tools');
 const goDir = path.join(toolsDir, 'go');
 const goExe = path.join(goDir, 'go', 'bin', 'go.exe');
 const helperDir = path.join(root, 'tsnet-helper');
-const outExe = path.join(toolsDir, 'xiaomo-tsnet.exe');
+const outExe = path.join(toolsDir, 'intelligent-proxy-tsnet.exe');
 
 const GO_VERSION = process.env.GO_VERSION || '1.27.4';
 const GO_ZIP_URLS = [

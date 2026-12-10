@@ -32,7 +32,7 @@ interface AccessStatus {
 }
 
 export async function renderAccessPage(main: HTMLElement): Promise<void> {
-  const root = page('远程访问', '出门在外也能连上小墨：默认用内置 Tailscale，也可以用 Cloudflare 临时地址');
+  const root = page('远程访问', '出门在外也能连上代理：默认用内置 Tailscale，也可以用 Cloudflare 临时地址');
   const host = el('div');
   root.appendChild(host);
   main.replaceChildren(root);
@@ -125,7 +125,7 @@ function tailscaleCard(st: AccessStatus, redraw: () => Promise<void>): HTMLEleme
     el(
       'div',
       { class: 'muted', style: 'font-size:12.5px;line-height:1.7;margin-top:6px' },
-      '内置 Tailscale，不需要在电脑上装 VPN 客户端。手机/平板装 Tailscale（或 NovaScale 这类内置客户端）登录同一账号，就能直接访问小墨。',
+      '内置 Tailscale，不需要在电脑上装 VPN 客户端。手机/平板装 Tailscale（或 NovaScale 这类内置客户端）登录同一账号，就能直接访问代理。',
     ),
   );
 

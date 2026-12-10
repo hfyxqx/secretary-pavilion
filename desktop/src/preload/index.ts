@@ -8,7 +8,7 @@ interface RequestOptions {
   body?: unknown;
 }
 
-contextBridge.exposeInMainWorld('xiaomo', {
+contextBridge.exposeInMainWorld('intelligentProxy', {
   request: (opts: RequestOptions) => ipcRenderer.invoke('proxy:request', opts),
   getLocalToken: () => ipcRenderer.invoke('proxy:local-token'),
   startStream: (opts: RequestOptions & { id: string }) => ipcRenderer.invoke('proxy:stream:start', opts),

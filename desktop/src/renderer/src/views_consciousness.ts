@@ -29,7 +29,7 @@ const TABS = [
 type TabKey = (typeof TABS)[number]['key'];
 
 export async function renderConsciousness(main: HTMLElement): Promise<void> {
-  const root = page('智能体意识', '小墨的意识本体：人格、记忆、知识库与接入引擎，都在这里看和管');
+  const root = page('智能体意识', '代理的意识本体：人格、记忆、知识库与接入引擎，都在这里看和管');
   main.replaceChildren(root);
 
   const data = await api('/v1/admin/consciousness');
@@ -103,7 +103,7 @@ async function renderPersonaTab(body: HTMLElement, provider: string): Promise<vo
 
   if (engine.editable === false) {
     const note = el('div', { class: 'card', style: 'margin-bottom:14px' });
-    note.appendChild(el('div', { class: 'muted', style: 'font-size:12px;line-height:1.7' }, `文档来源：${esc(engine.label || '小墨意识层')}（只读，代理不会写入）。要修改请到意识层/OpenClaw 侧编辑。`));
+    note.appendChild(el('div', { class: 'muted', style: 'font-size:12px;line-height:1.7' }, `文档来源：${esc(engine.label || '意识层')}（只读，代理不会写入）。要修改请到意识层/OpenClaw 侧编辑。`));
     body.appendChild(note);
   }
 
@@ -240,7 +240,7 @@ async function renderDailyTab(body: HTMLElement): Promise<void> {
 async function renderProjectsTab(body: HTMLElement, provider: string): Promise<void> {
   body.replaceChildren();
   if (provider !== 'layer') {
-    body.appendChild(el('div', { class: 'empty' }, '当前引擎没有项目档案（项目档案来自「小墨意识层」）'));
+    body.appendChild(el('div', { class: 'empty' }, '当前引擎没有项目档案（项目档案来自「意识层」）'));
     return;
   }
   const card = el('div', { class: 'card' });
@@ -283,7 +283,7 @@ async function renderProjectsTab(body: HTMLElement, provider: string): Promise<v
 async function renderKbTab(body: HTMLElement, provider: string): Promise<void> {
   body.replaceChildren();
   if (provider !== 'layer') {
-    body.appendChild(el('div', { class: 'empty' }, '当前引擎没有知识库（知识库来自「小墨意识层」）'));
+    body.appendChild(el('div', { class: 'empty' }, '当前引擎没有知识库（知识库来自「意识层」）'));
     return;
   }
 
@@ -395,7 +395,7 @@ function renderControlTab(body: HTMLElement, onSaved: () => void): void {
     card.appendChild(el('h3', { style: 'margin-top:0' }, '接入引擎'));
     const descs: Record<string, string> = {
       builtin: '代理自己维护人格与记忆：每日笔记 + 定期整理进 MEMORY/USER。',
-      layer: '直接读取独立的小墨意识层（只读）：人格、每日记忆、项目档案、知识库全套可用。',
+      layer: '直接读取独立的意识层目录（只读）：人格、每日记忆、项目档案、知识库全套可用。',
       mem0: '人格仍由本地文档提供，记忆的写入与检索交给 Mem0 服务。',
     };
     const select = el('select', {});

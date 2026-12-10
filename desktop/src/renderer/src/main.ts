@@ -93,14 +93,14 @@ async function boot(autoTokenTried = false): Promise<void> {
   if (!main) return;
   stopExistingPoll();
   document.body.classList.add('wizard-mode');
-  main.replaceChildren(bootScreen('正在连接小墨…', '稍等片刻'));
+  main.replaceChildren(bootScreen('正在连接代理…', '稍等片刻'));
   updateConnState();
 
   const health = await api('/v1/health');
   if (!health.ok) {
     main.replaceChildren(
       bootScreen(
-        '小墨还没有启动',
+        '代理还没有启动',
         '请双击桌面上的「Intelligent Proxy」图标启动本地服务，然后再点重试。',
         () => void boot(),
       ),
@@ -112,7 +112,7 @@ async function boot(autoTokenTried = false): Promise<void> {
   if (!setup.ok) {
     if (setup.status === 401) {
       if (!autoTokenTried) {
-        const local = await window.xiaomo.getLocalToken();
+        const local = await window.intelligentProxy.getLocalToken();
         if (local) {
           saveSettings({ token: local });
           return boot(true);
@@ -149,5 +149,5 @@ function stopExistingPoll(): void {
   void import('./wizard/run.js').then((m) => m.stopPoll());
 }
 
-window.addEventListener('xiaomo:open-wizard', () => void boot());
+window.addEventListener('intelligent-proxy:open-wizard', () => void boot());
 void boot();

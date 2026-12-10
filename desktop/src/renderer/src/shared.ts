@@ -1,4 +1,4 @@
-export interface XiaomoSettings {
+export interface ProxySettings {
   baseUrl: string;
   token: string;
 }
@@ -13,7 +13,7 @@ interface ApiResult {
 
 declare global {
   interface Window {
-    xiaomo: {
+    intelligentProxy: {
       request: (opts: { baseUrl: string; token?: string; path: string; method?: string; body?: unknown }) => Promise<ApiResult>;
       getLocalToken: () => Promise<string>;
       startStream: (opts: { id: string; baseUrl: string; token?: string; path: string; method?: string; body?: unknown }) => Promise<unknown>;
@@ -23,17 +23,25 @@ declare global {
   }
 }
 
-const SETTINGS_KEY = 'xiaomo.settings';
+const SETTINGS_KEY = 'intelligent-proxy.settings';
+const LEGACY_SETTINGS_KEY = 'xiaomo.settings';
 
-export function getSettings(): XiaomoSettings {
+export function getSettings(): ProxySettings {
   try {
-    return JSON.parse(localStorage.getItem(SETTINGS_KEY) || '') as XiaomoSettings;
+    const raw = localStorage.getItem(SETTINGS_KEY);
+    if (raw) return JSON.parse(raw) as ProxySettings;
+    const legacy = localStorage.getItem(LEGACY_SETTINGS_KEY);
+    if (legacy) {
+      localStorage.setItem(SETTINGS_KEY, legacy);
+      return JSON.parse(legacy) as ProxySettings;
+    }
+    return { baseUrl: 'http://127.0.0.1:18787', token: '' };
   } catch {
     return { baseUrl: 'http://127.0.0.1:18787', token: '' };
   }
 }
 
-export function saveSettings(next: Partial<XiaomoSettings>): XiaomoSettings {
+export function saveSettings(next: Partial<ProxySettings>): ProxySettings {
   const merged = { ...getSettings(), ...next };
   localStorage.setItem(SETTINGS_KEY, JSON.stringify(merged));
   updateConnState();
@@ -50,7 +58,7 @@ export function updateConnState(): void {
 export async function api<T = any>(path: string, method = 'GET', body?: unknown): Promise<{ ok: boolean; status: number; data: T | null; error?: string }> {
   const s = getSettings();
   if (!s.baseUrl) return { ok: false, status: 0, data: null, error: '请先在「连接」页填写代理地址' };
-  const res = await window.xiaomo.request({ baseUrl: s.baseUrl, token: s.token, path, method, body });
+  const res = await window.intelligentProxy.request({ baseUrl: s.baseUrl, token: s.token, path, method, body });
   if (res.error) return { ok: false, status: 0, data: null, error: res.error };
   const data = (res.json ?? null) as T | null;
   return {

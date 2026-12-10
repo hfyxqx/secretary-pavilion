@@ -97,12 +97,12 @@ async function scanFile(file, terms, label) {
 export async function info(rootOverride) {
   const root = rootOverride || layerRoot();
   const details = { root, persona: 0, daily: 0, projects: 0, kb: 0 };
-  if (!root) return { id: 'layer', label: '小墨意识层', ready: false, error: '未配置意识层目录', details };
+  if (!root) return { id: 'layer', label: '意识层', ready: false, error: '未配置意识层目录', details };
   try {
     const st = await fs.stat(root);
-    if (!st.isDirectory()) return { id: 'layer', label: '小墨意识层', ready: false, error: '目录不存在', details };
+    if (!st.isDirectory()) return { id: 'layer', label: '意识层', ready: false, error: '目录不存在', details };
   } catch {
-    return { id: 'layer', label: '小墨意识层', ready: false, error: '目录不存在', details };
+    return { id: 'layer', label: '意识层', ready: false, error: '目录不存在', details };
   }
   details.persona = (await listMd(path.join(root, '人格'))).length;
   details.daily = (await listMd(path.join(root, '记忆', '每日'))).length;
@@ -110,7 +110,7 @@ export async function info(rootOverride) {
   let kb = 0;
   for (const l of KB_LAYERS) kb += (await listMd(path.join(root, '知识库', l))).length;
   details.kb = kb;
-  return { id: 'layer', label: '小墨意识层', ready: details.persona > 0, details };
+  return { id: 'layer', label: '意识层', ready: details.persona > 0, details };
 }
 
 export async function probe(rootOverride) {

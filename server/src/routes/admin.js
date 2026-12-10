@@ -146,7 +146,7 @@ export async function adminRoutes(req, res, url) {
         const content = persona[file] ?? '';
         return { file, chars: content.length, tokens: estimateTokens(content), hash: sha256(content).slice(0, 12) };
       });
-      sendJSON(res, 200, { stats, engine: { provider: 'layer', label: '小墨意识层', editable: false } });
+      sendJSON(res, 200, { stats, engine: { provider: 'layer', label: '意识层', editable: false } });
       return true;
     }
     sendJSON(res, 200, {
@@ -359,7 +359,7 @@ export async function adminRoutes(req, res, url) {
         ...(getConfig().upstream?.extraHeaders || {}),
       };
       if (/opencode/i.test(base) && !testHeaders['x-opencode-session']) {
-        testHeaders['x-opencode-session'] = `ses_${crypto.createHash('sha256').update('xiaomo:test').digest('hex').slice(0, 32)}`;
+        testHeaders['x-opencode-session'] = `ses_${crypto.createHash('sha256').update('intelligent-proxy:test').digest('hex').slice(0, 32)}`;
       }
       const upstreamRes = await fetch(`${base}/chat/completions`, {
         method: 'POST',

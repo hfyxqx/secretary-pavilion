@@ -53,9 +53,9 @@ const DOC_NAMES: Record<string, string> = {
 const CARDS: Array<{ id: string; title: string; badge: string; desc: string }> = [
   {
     id: 'layer',
-    title: '小墨意识层',
+    title: '意识层',
     badge: '只读接入',
-    desc: '意识 = 核心文档 + 记忆引擎的合称。直接接入现成的意识层（当下这份叫小墨）：人格、每日记忆、项目档案、知识库全套可用；代理只读，不会改动它。',
+    desc: '意识 = 核心文档 + 记忆引擎的合称。直接接入现成的意识层：人格、每日记忆、项目档案、知识库全套可用；代理只读，不会改动它。',
   },
   {
     id: 'builtin',
@@ -84,7 +84,7 @@ export async function renderStepConsciousness(ctx: WizardCtx): Promise<void> {
   let autoNote = '';
   if (current === 'builtin' && !savedPreview.trim() && layerProbe?.ready) {
     provider = 'layer';
-    autoNote = '检测到本机有「小墨意识层」，已默认选上；想用别的可以直接换。';
+    autoNote = '检测到本机有意识层目录，已默认选上；想用别的可以直接换。';
   }
 
   let layerRoot = String(cons.layer?.root || 'G:\\小墨意识层');
@@ -180,7 +180,7 @@ export async function renderStepConsciousness(ctx: WizardCtx): Promise<void> {
 
   const drawCards = (): void => {
     p.replaceChildren();
-    p.appendChild(el('h2', { class: 'step-title' }, '先给小墨装上「自己」'));
+    p.appendChild(el('h2', { class: 'step-title' }, '先给代理装上「自己」'));
     p.appendChild(
       el(
         'p',
@@ -348,7 +348,7 @@ export async function renderStepConsciousness(ctx: WizardCtx): Promise<void> {
         el(
           'div',
           { class: 'muted', style: 'font-size:12px;margin-top:10px;line-height:1.7' },
-          '内置的人格现在还是占位——它会随着第 4 步筛选与之后的定期整理慢慢长出来。想马上用现成的意识（小墨），可以点右上角「更换引擎」选小墨意识层。',
+          '内置的人格现在还是占位——它会随着第 4 步筛选与之后的定期整理慢慢长出来。想马上用现成的意识，可以点右上角「更换引擎」选意识层。',
         ),
       );
     }

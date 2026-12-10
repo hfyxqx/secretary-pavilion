@@ -7,7 +7,7 @@ import { atomicWrite, createLogger, readFileIfExists } from './util.js';
 const log = createLogger('access');
 
 const TOOLS_DIR = path.join(REPO_ROOT, 'tools');
-const TSNET_EXE = path.join(TOOLS_DIR, 'xiaomo-tsnet.exe');
+const TSNET_EXE = path.join(TOOLS_DIR, 'intelligent-proxy-tsnet.exe');
 const TSNET_DIR = path.join(DATA_DIR, 'tsnet');
 const CLOUDFLARED_EXE = path.join(TOOLS_DIR, 'cloudflared.exe');
 const ACCESS_FILE = path.join(DATA_DIR, 'access.json');

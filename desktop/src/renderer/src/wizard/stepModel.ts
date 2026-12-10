@@ -4,12 +4,12 @@ import { bigButton, markStep, statusBox, stepActions, type WizardCtx } from './r
 export function renderStepModel(ctx: WizardCtx): void {
   const p = ctx.panel;
   p.replaceChildren();
-  p.appendChild(el('h2', { class: 'step-title' }, '让小墨连上「大脑」'));
+  p.appendChild(el('h2', { class: 'step-title' }, '让代理连上「大脑」'));
   p.appendChild(
     el(
       'p',
       { class: 'step-lead' },
-      '小墨需要一个大模型来思考。填入你平时用的模型服务信息，点一下测试，确认能通即可。密钥只保存在你本机。',
+      '代理需要一个大模型来思考。填入你平时用的模型服务信息，点一下测试，确认能通即可。密钥只保存在你本机。',
     ),
   );
 
@@ -77,7 +77,7 @@ export function renderStepModel(ctx: WizardCtx): void {
     testBtn.disabled = false;
     testBtn.textContent = '重新测试';
     if (r.ok && r.data?.ok) {
-      showBox('ok', `连接成功（${r.data.latencyMs ?? '?'} 毫秒），小墨已经能思考了。`);
+      showBox('ok', `连接成功（${r.data.latencyMs ?? '?'} 毫秒），代理已经能思考了。`);
       await markStep({ model: true });
       const next = bigButton('下一步');
       actions.appendChild(next);
