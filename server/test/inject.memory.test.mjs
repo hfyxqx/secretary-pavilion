@@ -1,0 +1,90 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { useTempData, loadTempConfig } from './helpers.mjs';
+
+const dataDir = useTempData();
+
+test('注入层：五件固定顺序 + 每文件字符上限 + 占位不注入', async () => {
+  await loadTempConfig(dataDir);
+  const { getConfig } = await import('../src/config.js');
+  getConfig().consciousness.injectionLimits = { 'SOUL.md': 10, 'AGENTS.md': 20, 'USER.md': 5, 'MEMORY.md': 8, 'IDENTITY.md': 4 };
+  const identity = await import('../src/identity.js');
+  const { ensureSkeleton } = await import('../src/consciousness/bootstrap.js');
+  await ensureSkeleton();
+  await identity.writeDoc('SOUL.md', 'S'.repeat(50), 'replace');
+  await identity.writeDoc('AGENTS.md', 'A'.repeat(50), 'replace');
+  await identity.writeDoc('USER.md', 'U'.repeat(50), 'replace');
+  await identity.writeDoc('MEMORY.md', 'M'.repeat(50), 'replace');
+  await identity.writeDoc('IDENTITY.md', 'I'.repeat(50), 'replace');
+  const injection = await identity.composeInjection();
+  assert.deepEqual(
+    injection.parts.map((p) => p.file),
+    ['SOUL.md', 'AGENTS.md', 'USER.md', 'MEMORY.md', 'IDENTITY.md'],
+  );
+  const chars = Object.fromEntries(injection.parts.map((p) => [p.file, p.chars]));
+  assert.deepEqual(chars, { 'SOUL.md': 10, 'AGENTS.md': 20, 'USER.md': 5, 'MEMORY.md': 8, 'IDENTITY.md': 4 });
+  assert.ok(injection.parts.every((p) => p.truncated));
+
+  // 占位文档不注入
+  await identity.writeDoc('SOUL.md', '# 人格\n\n（空。由秘书阁在运行时整理。）\n', 'replace');
+  const injection2 = await identity.composeInjection();
+  assert.ok(!injection2.parts.some((p) => p.file === 'SOUL.md'));
+});
+
+test('注入是每轮无条件的（不依赖 unified 是否存在）', async () => {
+  await loadTempConfig(dataDir);
+  const identity = await import('../src/identity.js');
+  await identity.writeDoc('SOUL.md', '我是测试人格', 'replace');
+  const { buildContext } = await import('../src/context.js');
+  const parts = await buildContext({ messages: [] }, { requesterEnd: 'desktop', latestUserContent: '你好' });
+  assert.ok(parts.some((p) => p.role === 'system' && p.content.includes('我是测试人格')));
+});
+
+test('记忆写入：查重/剥离日期/拒绝推导/证据校验/上限淘汰', async () => {
+  await loadTempConfig(dataDir);
+  const { getConfig } = await import('../src/config.js');
+  getConfig().consciousness.injectionLimits['MEMORY.md'] = 120;
+  const identity = await import('../src/identity.js');
+  const { appendMemory } = await import('../src/consciousness/memoryWrite.js');
+  const { ensureSkeleton } = await import('../src/consciousness/bootstrap.js');
+  await ensureSkeleton();
+
+  const base = await identity.readDoc('MEMORY.md');
+  assert.ok(base.length > 0);
+
+  const r1 = await appendMemory({ file: 'MEMORY.md', text: '用户喜欢深色主题', entry: 'manual' });
+  assert.equal(r1.ok, true);
+  assert.equal(r1.deduped, false);
+
+  const r2 = await appendMemory({ file: 'MEMORY.md', text: '用户喜欢深色主题', entry: 'manual' });
+  assert.equal(r2.ok, true);
+  assert.equal(r2.deduped, true, '重复内容只更新不新增');
+
+  const r3 = await appendMemory({ file: 'MEMORY.md', text: '2026-12-11 用户住在杭州', entry: 'manual' });
+  assert.equal(r3.ok, true);
+  const text3 = await identity.readDoc('MEMORY.md');
+  assert.ok(text3.includes('用户住在杭州'));
+  assert.ok(!text3.includes('2026-12-11 用户住在杭州'), '核心文件不写日期');
+
+  const r4 = await appendMemory({ file: 'MEMORY.md', text: '因为用户说了所以要记住', entry: 'manual' });
+  assert.equal(r4.ok, false, '拒绝推导句');
+
+  const r5 = await appendMemory({ file: 'MEMORY.md', text: '无证据的晋级', entry: 'deep', evidence: [] });
+  assert.equal(r5.ok, false, 'deep 必须有证据');
+
+  const r6 = await appendMemory({
+    file: 'MEMORY.md',
+    text: '带证据的晋级内容',
+    entry: 'deep',
+    evidence: [{ file: 'MEMORY.md', line: 1 }],
+  });
+  assert.equal(r6.ok, true);
+
+  // 上限淘汰
+  for (let i = 0; i < 20; i += 1) {
+    await appendMemory({ file: 'MEMORY.md', text: `批量记忆条目第${i}号内容较长以触发淘汰`, entry: 'manual' });
+  }
+  const final = await identity.readDoc('MEMORY.md');
+  const { estimateTokens } = await import('../src/util.js');
+  assert.ok(estimateTokens(final) <= 130, `budget exceeded: ${estimateTokens(final)}`);
+});

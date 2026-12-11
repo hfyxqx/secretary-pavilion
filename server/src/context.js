@@ -1,4 +1,5 @@
 import { getConfig } from './config.js';
+import { composeInjection } from './identity.js';
 import { annotateSource } from './marker.js';
 import { getSystemPrompt } from './prompt.js';
 import { estimateMessagesTokens } from './util.js';
@@ -52,8 +53,17 @@ function trimToBudget(systemParts, history) {
 }
 
 export async function buildContext(session, { requesterEnd, latestUserContent }) {
-  const systemPrompt = await getSystemPrompt();
   const systemParts = [];
+
+  // B 注入层：核心文档每轮无条件注入（固定顺序 + 每文件上限）
+  try {
+    const injection = await composeInjection();
+    if (injection.text && injection.text.trim()) systemParts.push({ role: 'system', content: injection.text });
+  } catch {
+    // 注入失败不阻断
+  }
+
+  const systemPrompt = await getSystemPrompt();
   if (systemPrompt && systemPrompt.trim()) {
     systemParts.push({ role: 'system', content: systemPrompt });
   }

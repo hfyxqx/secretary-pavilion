@@ -348,6 +348,14 @@ export async function adminRoutes(req, res, url) {
     sendJSON(res, 200, { ok: true, result });
     return true;
   }
+  if (url.pathname === '/v1/admin/memory/remember' && req.method === 'POST') {
+    const body = await readJSON(req).catch(() => ({}));
+    const file = body.file === 'USER.md' ? 'USER.md' : 'MEMORY.md';
+    const { appendMemory } = await import('../consciousness/memoryWrite.js');
+    const result = await appendMemory({ file, text: String(body.text || ''), entry: 'manual' });
+    sendJSON(res, result.ok ? 200 : 400, result);
+    return true;
+  }
 
   // ---- 引导向导 ----
   if (url.pathname === '/v1/admin/setup/client-config' && req.method === 'GET') {

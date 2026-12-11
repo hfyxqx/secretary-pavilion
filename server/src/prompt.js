@@ -240,7 +240,7 @@ export async function unifyNow(force = false) {
     };
     const captureOnlySection = (end) => `## 手：${end}（未审阅，原始截取）\n${inputs.captures[end].content}`;
 
-    const canIncremental = Boolean(existing) && prevMeta?.version === 2 && prevMeta.personaHash === personaHash;
+    const canIncremental = Boolean(existing) && prevMeta?.version === 3 && prevMeta.personaHash === personaHash;
 
     let content = '';
     let mode = 'full';
@@ -256,7 +256,7 @@ export async function unifyNow(force = false) {
         await atomicWrite(
           UNIFIED_META_FILE,
           JSON.stringify(
-            { version: 2, inputsHash: snapshot, personaHash, hands, caps, generatedAt: prevMeta.generatedAt || Date.now(), id: prevMeta.id || genId('u') },
+            { version: 3, inputsHash: snapshot, personaHash, hands, caps, generatedAt: prevMeta.generatedAt || Date.now(), id: prevMeta.id || genId('u') },
             null,
             2,
           ),
@@ -272,11 +272,8 @@ export async function unifyNow(force = false) {
         { maxTokens: getConfig().unifyMaxTokens || 4096, timeoutMs: 120000 },
       );
     } else {
+      // 本体（SOUL 等五件）由 identity.composeInjection 每轮无条件注入，不再并入统一稿（meta v3）
       const sections = [];
-      for (const file of ['SOUL.md', 'IDENTITY.md', 'AGENTS.md', 'USER.md', 'MEMORY.md']) {
-        const value = inputs.persona[file];
-        if (value && value.trim()) sections.push(`## 本体文档 ${file}\n${value.trim()}`);
-      }
       for (const end of Object.keys(inputs.keeps).sort()) sections.push(handSection(end));
       for (const end of captureOnlyEnds) sections.push(captureOnlySection(end));
       if (!sections.length) {
@@ -296,7 +293,7 @@ export async function unifyNow(force = false) {
     await atomicWrite(UNIFIED_FILE, content.trim() + '\n');
     await atomicWrite(
       UNIFIED_META_FILE,
-      JSON.stringify({ version: 2, inputsHash: snapshot, personaHash, hands, caps, generatedAt: Date.now(), id: genId('u') }, null, 2),
+      JSON.stringify({ version: 3, inputsHash: snapshot, personaHash, hands, caps, generatedAt: Date.now(), id: genId('u') }, null, 2),
     );
     log.info(`统一提示词已更新（${mode === 'incremental' ? '增量并入' : '全量重建'}），输入快照`, snapshot.slice(0, 12));
     return { ok: true, mode, inputsHash: snapshot };
@@ -312,14 +309,10 @@ export async function unifyNow(force = false) {
 export async function getSystemPrompt() {
   const unified = await readFileIfExists(UNIFIED_FILE);
   if (unified && unified.trim()) return unified;
-  // 降级：本体文档顺序拼接 + 各手已确认保留段 + 未审阅端的原始截取
-  const persona = await getEngine().persona();
+  // 降级：仅各手（keeps/未审阅截取）。本体五件由 context 的 composeInjection 无条件注入。
   const captures = await latestCaptures();
   const keeps = await latestKeeps();
   const parts = [];
-  for (const file of ['SOUL.md', 'IDENTITY.md', 'AGENTS.md', 'USER.md', 'MEMORY.md']) {
-    if (persona[file]?.trim()) parts.push(`# ${file}\n${persona[file].trim()}`);
-  }
   for (const end of Object.keys(keeps).sort()) {
     parts.push(`# 手：${end}\n${keeps[end]}`);
   }

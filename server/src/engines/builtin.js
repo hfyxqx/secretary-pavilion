@@ -63,6 +63,12 @@ export async function afterTurn({ userMsg, assistantMsg, endId, sessionId }) {
     if (sessionId) {
       await transcript.appendTurn({ sessionId, endId, userMsg, assistantMsg });
     }
+    // 入口 2：用户明说「记住：…」→ 走统一记忆写入
+    const memo = /^记住[:：]\s*([\s\S]+)$/.exec(String(userMsg || '').trim());
+    if (memo?.[1]) {
+      const { appendMemory } = await import('../consciousness/memoryWrite.js');
+      await appendMemory({ file: 'MEMORY.md', text: memo[1].split(/\r?\n/)[0], entry: 'user-explicit' });
+    }
     const items = await extractMemories(userMsg, assistantMsg);
     let count = 0;
     for (const item of items.slice(0, 5)) {

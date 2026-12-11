@@ -1,5 +1,5 @@
 import path from 'node:path';
-import { DATA_DIR } from './config.js';
+import { DATA_DIR, getConfig } from './config.js';
 import { atomicWrite, ensureDir, estimateTokens, readFileIfExists, sha256 } from './util.js';
 
 export const IDENTITY_DIR = path.join(DATA_DIR, 'consciousness');
@@ -85,4 +85,28 @@ export async function inputSnapshot() {
     docs[f] = isPlaceholderDoc(text) ? '' : text;
   }
   return docs;
+}
+
+/**
+ * 消费端 B：每轮无条件注入的固定顺序核心文档（带每文件字符上限）。
+ * 顺序：SOUL → AGENTS → USER → MEMORY → IDENTITY（清单 2）。
+ */
+export async function composeInjection() {
+  const limits = getConfig().consciousness?.injectionLimits || {};
+  const order = ['SOUL.md', 'AGENTS.md', 'USER.md', 'MEMORY.md', 'IDENTITY.md'];
+  const parts = [];
+  for (const file of order) {
+    const text = await readDoc(file);
+    if (!text || !text.trim() || isPlaceholderDoc(text)) continue;
+    const limit = Number(limits[file]) || 0;
+    let body = text.trim();
+    let truncated = false;
+    if (limit > 0 && body.length > limit) {
+      body = body.slice(0, limit);
+      truncated = true;
+    }
+    parts.push({ file, text: body, chars: body.length, limit, truncated });
+  }
+  const text = parts.map((p) => `# ${p.file}\n${p.text}`).join('\n\n');
+  return { text, parts };
 }
