@@ -1,4 +1,4 @@
-# 智能体代理协议（v1）
+# 秘书阁协议（v1）
 
 本文档是代理与两端客户端、端执行器之间的完整协议说明。
 
@@ -157,8 +157,17 @@
 | `GET /v1/admin/identity` | 核心文档 token 统计 |
 | `GET /v1/admin/memory/notes` | 每日笔记日期列表 |
 | `GET /v1/admin/memory/notes/:date` | 某日笔记内容 |
-| `GET /v1/admin/memory/search?q=` | 笔记检索 |
-| `POST /v1/admin/memory/consolidate` | 手动触发记忆整理（dreaming） |
+| `GET /v1/admin/memory/search?q=` | 跨层检索（每日笔记 + 知识库索引） |
+| `POST /v1/admin/memory/consolidate` | 手动触发整理提升（dreaming） |
+| `GET /v1/admin/consciousness` | 意识机制状态（引擎、统计、同步回路） |
+| `GET /v1/admin/consciousness/status` | 同步回路明细（夜间任务时间、上次运行、SQLite、索引） |
+| `POST /v1/admin/consciousness/maintenance` | 手动执行任务 `{task: tidy\|index\|dream}` |
+| `POST /v1/admin/consciousness/rebuild-index` | 重建记忆分块索引 |
+| `GET /v1/admin/consciousness/projects` | 项目档案列表 |
+| `GET /v1/admin/consciousness/project?name=` | 项目档案内容 |
+| `GET /v1/admin/consciousness/kb` | 知识库各层统计 |
+| `GET /v1/admin/consciousness/kb/list?layer=` | 某层文件列表 |
+| `GET /v1/admin/consciousness/kb/file?path=` | 知识库文件内容 |
 | `GET/POST /v1/admin/setup` | 引导状态读取 / 步骤标记、完成态 |
 | `POST /v1/admin/llm/test` | 用候选配置直连模型服务做连通性测试 |
 | `GET /v1/admin/setup/client-config` | 客户端接入信息（局域网接口地址、访问口令） |
@@ -185,9 +194,11 @@
   - 命名隧道：粘贴 Cloudflare 后台生成的隧道 Token，`cloudflared tunnel run --token` 运行。
 - 安全：任一通道启用前校验口令；Cloudflare 为公网地址，务必保管口令、用完关闭。
 
-## 6. 系统提示词与核心文档
+## 6. 意识机制、系统提示词与核心文档
 
-- 核心文档与 OpenClaw 对齐：`SOUL.md`（人格）、`IDENTITY.md`（身份）、`AGENTS.md`（运行准则）、`USER.md`（用户画像）、`MEMORY.md`（长期记忆）、`DREAMS.md`（整理日志）。
+- 意识根 `data/consciousness/`：`SOUL.md`（人格）、`IDENTITY.md`（身份）、`AGENTS.md`（运行准则）、`USER.md`（用户画像）、`MEMORY.md`（长期记忆）、`DREAMS.md`（整理日志）；`memory/YYYY-MM-DD.md` 每日记忆、`projects/` 项目档案、`memory/dreaming/{light,rem,deep}/` 整理中间产物；OpenClaw 同款空骨架（`HEARTBEAT.md`、`skills/`、`tools/`、`notes/`、`cron/jobs.json`、`channels.json`、`mcp.json`）。
+- 知识库 `data/wiki/`：项目专用 Obsidian vault，七层结构（00-规则 / 10-素材 / 20-对话 / 30-背景 / 40-知识 / 45-派生 / 50-文献 / 90-系统）。项目提供独立便携 Obsidian（`tools/obsidian` + `data/obsidian` 档案），与系统实例完全隔离。
+- SQLite 权威层 `data/state/consciousness.sqlite`（node:sqlite，WAL）：`sessions`、`transcript_events`、`memory_index_sources`、`memory_index_chunks`、`state_kv`。
+- 同步回路：回合结束 → 每日记忆 + transcript 入库；夜间 23:00 会话整理（未归档会话导出为知识库 `20-对话/*.md`）→ 23:15 重建索引 → 23:30 整理提升（读最近 N 天每日记忆，按规则改写 `MEMORY.md` / `USER.md`，写 `DREAMS.md` 生成区与 dreaming 产物）。时间由 `consciousness.schedule` 配置，可在管理台手动触发。
 - 代理截取各端 system 消息并按端存档；统一提示词由代理在运行时调用模型整理生成（输入 = 各端最新截取稿 + 核心文档），输入变化自动触发重建（防抖 + 串行），失败沿用旧版本。
-- 记忆流水线：每轮对话后记忆引擎把值得记的内容写入 `memory/YYYY-MM-DD.md` → 定时/手动整理把合格条目提升进 `MEMORY.md` / `USER.md`，过程记录在 `DREAMS.md` → 核心文档变化自动触发统一提示词重建。
-- provider：默认 `file`（本地离线可用）；`mem0` 为纯记忆框架接入点（REST），属于联调阶段工作。
+- provider：默认 `builtin`（自持整套机制，本地意识根 + vault + SQLite）；`mem0` 可选（人格与知识库仍由本地提供，记忆读写走 Mem0 服务）。
