@@ -1,5 +1,6 @@
 import path from 'node:path';
 import { promises as fs } from 'node:fs';
+import * as identity from '../identity.js';
 import { createLogger, sha256 } from '../util.js';
 import * as db from './db.js';
 import * as store from './store.js';
@@ -103,6 +104,18 @@ export async function rebuildIndex() {
         const existing = d
           .prepare('SELECT id, hash FROM memory_index_sources WHERE path = ? AND source = ?')
           .get(rel, source);
+        const placeholderCore =
+          source === 'consciousness' && identity.CORE_FILES.includes(rel) && identity.isPlaceholderDoc(info.text);
+        const pieces = placeholderCore ? [] : chunkText(info.text);
+        if (!pieces.length) {
+          // 空文件与占位文档不入索引；若曾有旧条目则一并清掉
+          if (existing) {
+            d.prepare('DELETE FROM memory_index_chunks WHERE source_id = ?').run(existing.id);
+            d.prepare('DELETE FROM memory_index_sources WHERE id = ?').run(existing.id);
+            deleted += 1;
+          }
+          continue;
+        }
         if (existing && existing.hash === hash) {
           skipped += 1;
           continue;
@@ -118,7 +131,6 @@ export async function rebuildIndex() {
         const insertChunk = d.prepare(
           'INSERT OR REPLACE INTO memory_index_chunks (id, source_id, seq, start_line, end_line, hash, text) VALUES (?, ?, ?, ?, ?, ?, ?)',
         );
-        const pieces = chunkText(info.text);
         pieces.forEach((c, idx) => {
           insertChunk.run(sha256(`${key}:${idx}`).slice(0, 24), sourceId, idx, c.startLine, c.endLine, sha256(c.text), c.text);
         });
