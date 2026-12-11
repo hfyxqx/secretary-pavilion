@@ -1,8 +1,13 @@
 import path from 'node:path';
-import { DATA_DIR, getConfig } from './config.js';
+import { getConfig } from './config.js';
+import { consciousnessRoot } from './consciousness/store.js';
 import { atomicWrite, ensureDir, estimateTokens, readFileIfExists, sha256 } from './util.js';
 
-export const IDENTITY_DIR = path.join(DATA_DIR, 'consciousness');
+/** 核心文档目录跟随 consciousness.root（避免与 store 解析出的根分裂）。 */
+export function identityDir() {
+  return consciousnessRoot();
+}
+
 export const CORE_FILES = ['SOUL.md', 'IDENTITY.md', 'AGENTS.md', 'USER.md', 'MEMORY.md', 'DREAMS.md'];
 
 const PLACEHOLDERS = {
@@ -24,9 +29,9 @@ export function isCoreFile(file) {
 }
 
 export async function ensureIdentity() {
-  await ensureDir(IDENTITY_DIR);
+  await ensureDir(identityDir());
   for (const file of CORE_FILES) {
-    const full = path.join(IDENTITY_DIR, file);
+    const full = path.join(identityDir(), file);
     const exists = await readFileIfExists(full);
     if (exists === null) await atomicWrite(full, PLACEHOLDERS[file] || `# ${file}\n\n`);
   }
@@ -34,7 +39,7 @@ export async function ensureIdentity() {
 
 export async function readDoc(file) {
   if (!isCoreFile(file)) throw new Error(`非法核心文档: ${file}`);
-  return (await readFileIfExists(path.join(IDENTITY_DIR, file))) ?? '';
+  return (await readFileIfExists(path.join(identityDir(), file))) ?? '';
 }
 
 export async function readAll() {
@@ -45,7 +50,7 @@ export async function readAll() {
 
 export async function writeDoc(file, content, mode = 'replace') {
   if (!isCoreFile(file)) throw new Error(`非法核心文档: ${file}`);
-  const full = path.join(IDENTITY_DIR, file);
+  const full = path.join(identityDir(), file);
   let next = content ?? '';
   if (mode === 'append') {
     const prev = (await readFileIfExists(full)) ?? '';

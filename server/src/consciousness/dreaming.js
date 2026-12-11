@@ -7,6 +7,7 @@ import { callUpstreamOnce } from '../upstream.js';
 import { atomicWrite, createLogger, ensureDir, readFileIfExists, todayStr, timeStr } from '../util.js';
 import * as corpus from './corpus.js';
 import * as db from './db.js';
+import * as events from './events.js';
 import * as memoryWrite from './memoryWrite.js';
 import * as store from './store.js';
 
@@ -178,8 +179,12 @@ export async function runDreamPipeline({ date = todayStr(), dryRun = false } = {
       return { ok: true, skipped: 'empty', corpus: { lines: 0 } };
     }
     const corpusText = (await readFileIfExists(slice.file)) ?? '';
+    // 清单/规格：整理前快照核心文档，便于回溯
+    await snapshotCore();
 
+    let stage = 'light';
     // ---- Light ----
+    let t0 = Date.now();
     const lightText = await callUpstreamOnce(
       [
         { role: 'system', content: LIGHT_INSTRUCTION },
@@ -193,21 +198,25 @@ export async function runDreamPipeline({ date = todayStr(), dryRun = false } = {
       .filter(Boolean)
       .slice(0, maxCandidates);
     await writeStage(date, 'light', renderLight(date, candidates));
-    // Light 成功消费语料后才推进游标，避免失败丢语料（P6）
-    db.kvSet('corpus.cursorTs', String(slice.maxTs || corpusCursor));
+    await events.appendLlmLog({ task: 'dream', stage, model: getConfig().upstream?.model, ms: Date.now() - t0, ok: true });
 
     if (!candidates.length) {
       await writeStage(date, 'rem', renderRem(date, {}));
       await writeStage(date, 'deep', renderDeep(date, []));
       await appendDreamDiary(`- ${todayStr()} ${timeStr()} 梦境：Light 无候选，Promoted 0（空跑）`);
+      // 完整跑完（含空跑）才推进语料游标
+      db.kvSet('corpus.cursorTs', String(slice.maxTs || corpusCursor));
       return { ok: true, promoted: 0, candidates: 0, skipped: 'no-candidates' };
     }
 
     // ---- REM ----
+    stage = 'rem';
+    t0 = Date.now();
     const remText = await callUpstreamOnce(
       [{ role: 'system', content: REM_INSTRUCTION }, { role: 'user', content: renderLight(date, candidates) }],
       { maxTokens: 900, timeoutMs: 120000, sessionKey: `sp-task:dream:rem:${date}` },
     );
+    await events.appendLlmLog({ task: 'dream', stage, model: getConfig().upstream?.model, ms: Date.now() - t0, ok: true });
     const remObj = parseJsonBlock(remText) || {};
     const rem = {
       patterns: Array.isArray(remObj.patterns) ? remObj.patterns.map(String) : [],
@@ -217,6 +226,8 @@ export async function runDreamPipeline({ date = todayStr(), dryRun = false } = {
     await writeStage(date, 'rem', renderRem(date, rem));
 
     // ---- Deep ----
+    stage = 'deep';
+    t0 = Date.now();
     const deepText = await callUpstreamOnce(
       [
         { role: 'system', content: DEEP_INSTRUCTION },
@@ -232,6 +243,7 @@ export async function runDreamPipeline({ date = todayStr(), dryRun = false } = {
       ],
       { maxTokens: 1400, timeoutMs: 120000, sessionKey: `sp-task:dream:deep:${date}` },
     );
+    await events.appendLlmLog({ task: 'dream', stage, model: getConfig().upstream?.model, ms: Date.now() - t0, ok: true });
     const deepObj = parseJsonBlock(deepText);
     const rawScored = Array.isArray(deepObj?.scored) ? deepObj.scored : [];
 
@@ -285,9 +297,16 @@ export async function runDreamPipeline({ date = todayStr(), dryRun = false } = {
       `- ${todayStr()} ${timeStr()} 梦境：Light ${candidates.length} 候选 / REM ${rem.patterns.length + rem.repeatedThemes.length} 主题 / Deep 晋级 ${promoted}${deduped ? `（重复 ${deduped}）` : ''}（阈值 ${minConfidence}）`,
     );
     log.info(`梦境完成 candidates=${candidates.length} promoted=${promoted} deduped=${deduped}`);
+    // 三段全部成功（含写盘/DREAMS）后才推进游标；REM/Deep 失败则保留语料次日重试
+    db.kvSet('corpus.cursorTs', String(slice.maxTs || corpusCursor));
     return { ok: true, candidates: candidates.length, promoted, deduped, scored, corpus: { lines: slice.lines, sessions: slice.sessions }, dryRun };
   } catch (e) {
     log.warn('梦境失败:', e.message);
+    try {
+      await events.appendLlmLog({ task: 'dream', stage: 'error', ok: false, error: e.message });
+    } catch {
+      // ignore
+    }
     return { error: e.message };
   } finally {
     dreaming = false;

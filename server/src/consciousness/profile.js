@@ -5,6 +5,7 @@ import * as notes from '../memory/notes.js';
 import { callUpstreamOnce } from '../upstream.js';
 import { atomicWrite, createLogger, ensureDir, todayStr, timeStr } from '../util.js';
 import * as db from './db.js';
+import * as events from './events.js';
 import * as memoryWrite from './memoryWrite.js';
 import * as store from './store.js';
 
@@ -12,9 +13,9 @@ const log = createLogger('consciousness:profile');
 
 const PROFILE_INSTRUCTION = [
   '你是画像回顾器。',
-  '输入：当前 USER.md + 最近一周的每日记忆。',
+  '输入：当前 USER.md + 最近一周的每日记忆；输入开头会给出“路径：<笔记文件>”。',
   '任务：维护「关于用户」的画像：挑出值得写入 USER.md 的稳定偏好/画像/沟通习惯（不要事件流水）。',
-  '每条给出 text（一句话、只记一件事）、confidence 0–1、evidence 数组 [{"file":"...","line":n}]（必须能在输入中找到）。',
+  '每条给出 text（一句话、只记一件事）、confidence 0–1、evidence 数组 [{"file":"<路径给出的笔记文件>","line":<该文件中的行号>}]；该行内容必须与候选有重叠，否则不会写入。',
   '只输出 JSON：{"user":[{"text":"...","confidence":0.8,"evidence":[{"file":"...","line":2}]}]}。不要解释。',
 ].join('\n');
 
@@ -39,6 +40,7 @@ export async function runProfileReview({ date = todayStr() } = {}) {
   const dates = await notes.listDates();
   const evidenceFile = dates.length ? `memory/${dates[0]}.md` : `memory/${date}.md`;
   try {
+    const t0 = Date.now();
     const text = await callUpstreamOnce(
       [
         { role: 'system', content: PROFILE_INSTRUCTION },
@@ -55,6 +57,13 @@ export async function runProfileReview({ date = todayStr() } = {}) {
       ],
       { maxTokens: 1400, timeoutMs: 120000, sessionKey: `sp-task:profile:${date}` },
     );
+    await events.appendLlmLog({
+      task: 'profile',
+      stage: 'review',
+      model: (await import('../config.js')).getConfig().upstream?.model,
+      ms: Date.now() - t0,
+      ok: true,
+    });
     const obj = parseJson(text);
     const items = Array.isArray(obj?.user) ? obj.user : [];
     const results = [];

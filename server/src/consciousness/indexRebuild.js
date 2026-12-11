@@ -104,8 +104,10 @@ function insertDoc(h, doc, pieces, vectors, model) {
     const info = insertChunk.run(id, doc.path, doc.source, lineStart, lineEnd, sha256(piece.text), model, piece.text, blob, Date.now());
     const rowid = Number(info.lastInsertRowid);
     insertFts.run(rowid, piece.text, id, doc.path, doc.source, model, lineStart, lineEnd);
-    insertVecRow.run(id, rowid);
-    if (f32) vec.vecUpsert(rowid, f32);
+    if (f32) {
+      insertVecRow.run(id, rowid);
+      vec.vecUpsert(rowid, f32);
+    }
   });
   h.prepare('INSERT INTO memory_index_paths_fts (rowid, path, source) VALUES (?, ?, ?)').run(sourceId, doc.path, doc.source);
   if (doc.source === 'sessions') {
@@ -126,6 +128,15 @@ export function purgeOrphanVectors() {
     h.prepare('DELETE FROM memory_index_chunks_vec_rowids WHERE id NOT IN (SELECT id FROM memory_index_chunks)').run()
       .changes || 0,
   );
+  // paths_fts 的 rowid 与 sources.id 对齐；孤儿行会占用未来复用的 id（FTS5 主键冲突）
+  try {
+    removed += Number(
+      h.prepare('DELETE FROM memory_index_paths_fts WHERE rowid NOT IN (SELECT id FROM memory_index_sources)').run()
+        .changes || 0,
+    );
+  } catch {
+    // ignore
+  }
   if (vec.vectorBackend() === 'vec0') {
     try {
       const vecRows = h.prepare('SELECT chunk_rowid AS rowid FROM memory_index_chunks_vec').all();
@@ -149,9 +160,14 @@ export function purgeOrphanVectors() {
 export function verifyCounts() {
   if (!db.isReady()) return { chunks: 0, fts: 0, vecRows: 0, vec0: null, equal: false, ready: false };
   const h = db.getDb();
+  const sources = Number(h.prepare('SELECT COUNT(*) AS n FROM memory_index_sources').get().n);
   const chunks = Number(h.prepare('SELECT COUNT(*) AS n FROM memory_index_chunks').get().n);
   const fts = Number(h.prepare('SELECT COUNT(*) AS n FROM memory_index_chunks_fts').get().n);
+  const vecExpected = Number(
+    h.prepare('SELECT COUNT(*) AS n FROM memory_index_chunks WHERE LENGTH(embedding) > 0').get().n,
+  );
   const vecRows = Number(h.prepare('SELECT COUNT(*) AS n FROM memory_index_chunks_vec_rowids').get().n);
+  const pathsFts = Number(h.prepare('SELECT COUNT(*) AS n FROM memory_index_paths_fts').get().n);
   let vec0 = null;
   if (vec.vectorBackend() === 'vec0') {
     try {
@@ -160,8 +176,12 @@ export function verifyCounts() {
       vec0 = -1;
     }
   }
-  const equal = chunks === fts && chunks === vecRows && (vec0 === null || chunks === vec0);
-  return { chunks, fts, vecRows, vec0, equal, ready: true };
+  const equal =
+    chunks === fts &&
+    vecRows === vecExpected &&
+    (vec0 === null || vec0 === vecExpected) &&
+    pathsFts === sources;
+  return { sources, chunks, fts, vecExpected, vecRows, vec0, pathsFts, equal, ready: true };
 }
 
 export function indexStats() {
@@ -232,17 +252,14 @@ export async function rebuildIndex({ reason = 'manual', force = false } = {}) {
     const hasVectors = flatVectors.some(Boolean);
     const model = hasVectors ? currentScope.model : 'none';
 
-    if (full) {
-      vec.dropVecTable();
-      await vec.init(currentScope.dims);
-    }
-
     let offset = 0;
     const inserted = [];
     db.transaction(() => {
       if (!full) {
         for (const row of removed) deleteSourceChunks(h, row);
       } else {
+        // vec0 表重建放进事务：DDL 可回滚，避免“表已清空但事务失败”
+        vec.resetVecTable(currentScope.dims);
         h.exec('DELETE FROM memory_index_chunks_vec_rowids');
         h.exec('DELETE FROM memory_index_paths_fts');
         h.exec('DELETE FROM memory_index_chunks');

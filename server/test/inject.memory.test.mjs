@@ -67,6 +67,17 @@ test('记忆写入：查重/剥离日期/拒绝推导/证据校验/上限淘汰'
   assert.ok(text3.includes('用户住在杭州'));
   assert.ok(!text3.includes('2026-12-11 用户住在杭州'), '核心文件不写日期');
 
+  // 更具体的新事实应 supersede 旧行，而不是被当重复丢弃
+  const r3b = await appendMemory({ file: 'MEMORY.md', text: '用户住在杭州西湖区', entry: 'manual' });
+  assert.equal(r3b.ok, true);
+  assert.equal(r3b.superseded, true, '更具体的事实应替换旧行');
+  const text3b = await identity.readDoc('MEMORY.md');
+  assert.ok(text3b.includes('用户住在杭州西湖区'));
+  assert.ok(!text3b.includes('- 用户住在杭州\n'), '旧行应被替换');
+  // 反向（新内容更笼统）仍判重复，避免降级已有细节
+  const r3c = await appendMemory({ file: 'MEMORY.md', text: '用户住在杭州', entry: 'manual' });
+  assert.equal(r3c.deduped, true, '较笼统的重复不应覆盖更具体的条目');
+
   const r4 = await appendMemory({ file: 'MEMORY.md', text: '因为用户说了所以要记住', entry: 'manual' });
   assert.equal(r4.ok, false, '拒绝推导句');
 

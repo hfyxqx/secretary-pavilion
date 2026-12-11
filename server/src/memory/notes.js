@@ -1,11 +1,17 @@
 import path from 'node:path';
-import { DATA_DIR } from '../config.js';
+import { consciousnessRoot } from '../consciousness/store.js';
 import { atomicWrite, readFileIfExists, todayStr, timeStr } from '../util.js';
 
-export const NOTES_DIR = path.join(DATA_DIR, 'consciousness', 'memory');
+/** 每日笔记目录跟随 consciousness.root/memory。 */
+export function notesDir() {
+  return path.join(consciousnessRoot(), 'memory');
+}
+
+const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 
 function notePath(date) {
-  return path.join(NOTES_DIR, `${date}.md`);
+  const day = DATE_RE.test(String(date)) ? String(date) : todayStr();
+  return path.join(notesDir(), `${day}.md`);
 }
 
 export async function appendNote(text, { date = todayStr(), source = '' } = {}) {
@@ -20,13 +26,14 @@ export async function appendNote(text, { date = todayStr(), source = '' } = {}) 
 }
 
 export async function readNote(date) {
+  if (!DATE_RE.test(String(date))) return '';
   return (await readFileIfExists(notePath(date))) ?? '';
 }
 
 export async function listDates() {
   const { promises: fs } = await import('node:fs');
   try {
-    return (await fs.readdir(NOTES_DIR))
+    return (await fs.readdir(notesDir()))
       .filter((f) => /^\d{4}-\d{2}-\d{2}\.md$/.test(f))
       .map((f) => f.replace(/\.md$/, ''))
       .sort()

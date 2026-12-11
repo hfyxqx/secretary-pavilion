@@ -7,6 +7,7 @@ import * as archive from './archive.js';
 import * as events from './events.js';
 import * as index from './index.js';
 import * as kbGateway from './kbGateway.js';
+import { deleteSourceChunks } from './indexRebuild.js';
 import * as registry from './registry.js';
 import * as store from './store.js';
 import * as transcript from './transcript.js';
@@ -71,7 +72,8 @@ export async function lintStructure() {
       if (!fm.uid) findings.L1.push(rel);
       if (layer === '20-对话' && fm.source === 'session' && String(fm.archived) !== 'true') findings.L2.push(rel);
       if (layer === '20-对话') {
-        const fmDate = String(fm.created || '').slice(0, 10);
+        // 规则：文件名日期=导出日；因此与 exported_at 比较（created 是会话开始日，本就会不同）
+        const fmDate = String(fm.exported_at || '').slice(0, 10);
         const nameDate = (/^(\d{4}-\d{2}-\d{2})-/.exec(path.basename(full)) || [])[1];
         if (fmDate && nameDate && fmDate !== nameDate) findings.L5.push(rel);
       }
@@ -116,11 +118,12 @@ function parseJson(text) {
 export async function runDailyMaintenance({ date = todayStr(), dryRun = false } = {}) {
   const result = { date, dryRun, steps: {} };
 
-  // 0) 事件消费 + 组件日志滚动
+  // 0) 事件消费 + 组件/模型日志滚动 + 健康报告滚动
   try {
     const consumed = await events.consumeEvents({ handler: registry.applyEvent });
     const rolled = await events.rollComponents(getConfig().consciousness?.knowledge?.componentLogDays || 90);
-    result.steps.consume = { ok: true, consumed, rolled };
+    const healthRolled = await events.rollHealth(getConfig().consciousness?.knowledge?.healthDays || 180);
+    result.steps.consume = { ok: true, consumed, rolled, healthRolled };
   } catch (e) {
     result.steps.consume = { ok: false, error: e.message };
   }
@@ -257,15 +260,8 @@ export async function runDailyMaintenance({ date = todayStr(), dryRun = false } 
       for (const row of rows) {
         const sid = String(row.path).slice('sessions:'.length);
         if (transcript.isDeadSession(sid)) {
-          const chunkRows = h
-            .prepare('SELECT chunk_rowid AS rowid FROM memory_index_chunks WHERE path = ? AND source = ?')
-            .all(row.path, row.source || 'sessions');
-          const vecModule = await import('./vec.js');
-          if (vecModule.vectorBackend() === 'vec0' && chunkRows.length) {
-            vecModule.vecDeleteByChunkRowids(chunkRows.map((r) => Number(r.rowid)));
-          }
-          h.prepare('DELETE FROM memory_index_chunks WHERE path = ? AND source = ?').run(row.path, row.source || 'sessions');
-          h.prepare('DELETE FROM memory_index_sources WHERE id = ?').run(row.id);
+          // 统一走 deleteSourceChunks：同时清 chunks / vec_rowids / vec0 / paths_fts / index_state
+          deleteSourceChunks(h, row);
           deadRemoved += 1;
         }
       }
@@ -302,6 +298,7 @@ export async function runDailyMaintenance({ date = todayStr(), dryRun = false } 
       if (!inputs.length) {
         result.steps.themes = { ok: true, pages: 0, skipped: 'no-inputs' };
       } else {
+        const themeT0 = Date.now();
         const text = await callUpstreamOnce(
           [
             { role: 'system', content: THEME_INSTRUCTION },
@@ -314,6 +311,13 @@ export async function runDailyMaintenance({ date = todayStr(), dryRun = false } 
           ],
           { maxTokens: 1600, timeoutMs: 120000, sessionKey: `sp-task:theme:${date}` },
         );
+        await events.appendLlmLog({
+          task: 'knowledge',
+          stage: 'themes',
+          model: getConfig().upstream?.model,
+          ms: Date.now() - themeT0,
+          ok: true,
+        });
         const obj = parseJson(text);
         const pages = Array.isArray(obj?.pages) ? obj.pages.slice(0, maxPages) : [];
         const regMap = await registry.loadRegistry();
@@ -360,6 +364,25 @@ export async function runDailyMaintenance({ date = todayStr(), dryRun = false } 
         .map(([k, v]) => `${k}=${v?.ok === false ? 'ERR' : 'ok'}`)
         .join(' ')}`,
     );
+    // 清单 §5.3：双向对齐/维护报告每轮一份，保留
+    try {
+      const fsMod = await import('node:fs');
+      const reportsDir = path.join(store.vaultRoot(), '90-系统', 'reports');
+      await ensureDir(reportsDir);
+      await fsMod.promises.appendFile(
+        path.join(reportsDir, `maintenance-${todayStr()}.jsonl`),
+        `${JSON.stringify({
+          ts: Date.now(),
+          date,
+          ok: result.ok,
+          failedSteps: result.failedSteps,
+          steps: Object.fromEntries(Object.entries(result.steps).map(([k, v]) => [k, v?.ok !== false])),
+        })}\n`,
+        'utf8',
+      );
+    } catch {
+      // 报告失败不影响维护结果
+    }
   }
   log.info(
     `知识库维护 ${dryRun ? '(dry-run) ' : ''}${result.ok ? '全部完成' : `失败步骤: ${result.failedSteps.join(',')}`}`,

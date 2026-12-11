@@ -79,6 +79,30 @@ export function dropVecTable() {
   cacheKey = '';
 }
 
+/**
+ * 同步重建 vec0 表（供全量重建在事务内调用；DDL 可随事务回滚，避免“表已清空但事务失败”）。
+ * 非 vec0 后端为 no-op。
+ */
+export function resetVecTable(dimsIn) {
+  if (backend !== 'vec0') return { backend, rebuilt: false };
+  dims = Math.max(1, Number(dimsIn) || dims || 1024);
+  const h = db.getDb();
+  if (!h) return { backend: 'blob', rebuilt: false };
+  try {
+    h.exec(`DROP TABLE IF EXISTS ${VEC_TABLE}`);
+    h.exec(
+      `CREATE VIRTUAL TABLE IF NOT EXISTS ${VEC_TABLE} USING vec0(chunk_rowid INTEGER PRIMARY KEY, embedding FLOAT[${dims}])`,
+    );
+    cache = null;
+    cacheKey = '';
+    return { backend, rebuilt: true };
+  } catch (e) {
+    backend = 'blob';
+    db.metaSet('index.vectorBackend', 'blob');
+    return { backend, rebuilt: false, reason: e.message };
+  }
+}
+
 export function vecUpsert(chunkRowid, f32) {
   if (backend !== 'vec0') return;
   const h = db.getDb();

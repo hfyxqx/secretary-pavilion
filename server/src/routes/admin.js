@@ -320,7 +320,9 @@ export async function adminRoutes(req, res, url) {
     return true;
   }
   if (url.pathname === '/v1/admin/consciousness/rebuild-index' && req.method === 'POST') {
-    const result = await indexEngine.rebuildIndex();
+    const body = await readJSON(req).catch(() => ({}));
+    const force = Boolean(body.full || body.force) || url.searchParams.get('force') === '1';
+    const result = await indexEngine.rebuildIndex({ force, reason: force ? 'manual-full' : 'manual' });
     sendJSON(res, 200, { ok: true, result });
     return true;
   }

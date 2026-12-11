@@ -93,6 +93,25 @@ export async function appendMemory({ file, text, entry = 'manual', evidence = []
     return n && (n === norm || n.includes(norm) || norm.includes(n));
   });
   if (existing >= 0) {
+    const existingNorm = normalizeLine(lines[existing]);
+    if (existingNorm !== norm && norm.includes(existingNorm)) {
+      // 新事实更具体：以新行替换旧行（superseded），保留演进而不是静默丢弃
+      const replaced = lines[existing];
+      lines[existing] = `- ${raw}`;
+      const limit0 = Number(getConfig().consciousness?.injectionLimits?.[file]) || 0;
+      const evicted0 = [];
+      if (limit0 > 0) {
+        while (estimateTokens(lines.join('\n')) > limit0) {
+          const bullets = lines.map((l, i) => (l.startsWith('- ') && i !== lines.length - 1 ? i : -1)).filter((i) => i >= 0);
+          if (!bullets.length) break;
+          const [drop] = bullets;
+          evicted0.push(normalizeLine(lines[drop]));
+          lines.splice(drop, 1);
+        }
+      }
+      await identity.writeDoc(file, `${lines.join('\n').replace(/\s+$/, '')}\n`, 'replace');
+      return { ok: true, deduped: false, superseded: true, replacedLine: normalizeLine(replaced), evicted: evicted0, confidence, entry };
+    }
     return { ok: true, deduped: true, confidence, entry, evicted: [] };
   }
 

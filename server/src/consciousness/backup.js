@@ -91,7 +91,18 @@ async function writeGitignore(dataDir) {
 export async function backupNow({ reason = 'scheduled' } = {}) {
   if (!db.isReady()) return { skipped: 'db-unavailable' };
   const backupsRoot = path.join(DATA_DIR, 'backups');
-  const dir = path.join(backupsRoot, stamp());
+  const baseStamp = stamp();
+  let dir = path.join(backupsRoot, baseStamp);
+  for (let i = 2; ; i += 1) {
+    let exists = true;
+    try {
+      await fs.access(dir);
+    } catch {
+      exists = false;
+    }
+    if (!exists) break;
+    dir = path.join(backupsRoot, `${baseStamp}-${i}`);
+  }
   await ensureDir(dir);
 
   const sqlitePath = path.join(dir, 'consciousness.sqlite');
@@ -117,7 +128,9 @@ export async function backupNow({ reason = 'scheduled' } = {}) {
 
   // 保留最近 N 份
   const keep = Math.max(1, Number(getConfig().consciousness?.backup?.keep) || 5);
-  const dirs = (await fs.readdir(backupsRoot).catch(() => [])).filter((d) => /^\d{4}-\d{2}-\d{2}T/.test(d)).sort();
+  const dirs = (await fs.readdir(backupsRoot).catch(() => []))
+    .filter((d) => /^\d{4}-\d{2}-\d{2}[-T]/.test(d))
+    .sort();
   const removed = [];
   for (const old of dirs.slice(0, Math.max(0, dirs.length - keep))) {
     await fs.rm(path.join(backupsRoot, old), { recursive: true, force: true });

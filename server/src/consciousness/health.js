@@ -35,6 +35,7 @@ async function scanLayers(layers) {
  */
 export async function healthReport({ date = todayStr() } = {}) {
   if (!db.isReady()) return { skipped: 'db-unavailable' };
+  const safeDate = /^\d{4}-\d{2}-\d{2}$/.test(String(date)) ? String(date) : todayStr();
   const h = db.getDb();
   const checks = [];
 
@@ -180,11 +181,11 @@ export async function healthReport({ date = todayStr() } = {}) {
     checks.push({ name: '组件日志', ok: false, detail: e.message });
   }
 
-  const rel = `90-系统/Health/${date}.md`;
+  const rel = `90-系统/Health/${safeDate}.md`;
   const file = path.join(store.vaultRoot(), rel);
   await ensureDir(path.dirname(file));
   const markdown = [
-    `# 健康巡检 ${date}`,
+    `# 健康巡检 ${safeDate}`,
     '',
     '> 只读巡检：只生成本报告，不修改任何库内容。',
     '',

@@ -9,6 +9,16 @@ export const PROMPTS_DIR = path.join(DATA_DIR, 'prompts');
 const UNIFIED_FILE = path.join(PROMPTS_DIR, 'unified.md');
 const UNIFIED_META_FILE = path.join(PROMPTS_DIR, 'unified.meta.json');
 
+/** 端标识用于拼文件名，必须先清洗，防止路径穿越。 */
+function sanitizeEnd(endId) {
+  const clean = String(endId || '')
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9._-]/g, '_')
+    .slice(0, 64);
+  return clean || 'unknown';
+}
+
 async function personaBrief() {
   try {
     const p = await getEngine().persona();
@@ -86,9 +96,10 @@ let dirty = false;
 export async function capture(endId, systemContents, meta = {}) {
   await ensureDir(PROMPTS_DIR);
   if (!systemContents?.length) return false;
-  const file = path.join(PROMPTS_DIR, `${endId}.json`);
+  const safeEnd = sanitizeEnd(endId);
+  const file = path.join(PROMPTS_DIR, `${safeEnd}.json`);
   const text = await readFileIfExists(file);
-  let rec = text ? JSON.parse(text) : { endId, history: [] };
+  let rec = text ? JSON.parse(text) : { endId: safeEnd, history: [] };
   let changed = false;
   for (const content of systemContents) {
     const trimmed = String(content || '').trim();
@@ -156,12 +167,12 @@ export async function latestKeeps() {
 }
 
 export async function readKeep(endId) {
-  return (await readFileIfExists(path.join(PROMPTS_DIR, `keep-${endId}.md`))) ?? '';
+  return (await readFileIfExists(path.join(PROMPTS_DIR, `keep-${sanitizeEnd(endId)}.md`))) ?? '';
 }
 
 export async function writeKeep(endId, content) {
   await ensureDir(PROMPTS_DIR);
-  await atomicWrite(path.join(PROMPTS_DIR, `keep-${endId}.md`), String(content ?? ''));
+  await atomicWrite(path.join(PROMPTS_DIR, `keep-${sanitizeEnd(endId)}.md`), String(content ?? ''));
   scheduleUnify();
 }
 

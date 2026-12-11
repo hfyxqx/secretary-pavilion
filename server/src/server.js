@@ -85,8 +85,13 @@ async function main() {
   prompt.scheduleUnify();
 
   const cfg = getConfig();
-  server.listen(cfg.port, cfg.host, () => {
-    log.info(`代理已启动 http://${cfg.host}:${cfg.port}`);
+  let bindHost = cfg.host;
+  if (!cfg.authToken && !['127.0.0.1', 'localhost', '::1'].includes(String(cfg.host || '').toLowerCase())) {
+    bindHost = '127.0.0.1';
+    log.warn('未设置 authToken：为安全起见仅绑定本机 127.0.0.1（局域网不可直连；设置口令后可用原 host）');
+  }
+  server.listen(cfg.port, bindHost, () => {
+    log.info(`代理已启动 http://${bindHost}:${cfg.port}`);
     log.info(`上游: ${cfg.upstream.baseUrl}  模型: ${cfg.upstream.model}`);
     if (aborted.length) log.info(`上次遗留未完结调用 ${aborted.length} 个，将在相关会话装配时补配对`);
     if (!cfg.authToken) log.warn('未设置 authToken，局域网内任何设备可访问（调试模式）');
