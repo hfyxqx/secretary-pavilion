@@ -78,7 +78,7 @@ function applyPromotions(current, items) {
     added.push(`- ${item.text}`);
   }
   if (!added.length && !removed.length) return { text: current, added: 0, removed: 0 };
-  const stamp = new Date().toISOString().slice(0, 16).replace('T', ' ');
+  const stamp = `${todayStr()} ${timeStr()}`;
   const next = [...keptLines];
   if (added.length) {
     next.push('', `## 整理于 ${stamp}`, ...added);
@@ -176,17 +176,22 @@ export async function dream({ days } = {}) {
     const memoryText = await identity.readDoc('MEMORY.md');
     const userText = await identity.readDoc('USER.md');
     const payload = [
-      DREAM_INSTRUCTION,
       `# 当前 MEMORY.md\n${memoryText || '（空）'}`,
       `# 当前 USER.md\n${userText || '（空）'}`,
       `# 最近每日笔记\n${recent.join('\n')}`,
     ].join('\n\n');
 
-    const text = await callUpstreamOnce([{ role: 'user', content: payload }], {
-      maxTokens: 1400,
-      timeoutMs: 120000,
-      sessionKey: `secretary-pavilion-dream-${Date.now()}`,
-    });
+    const text = await callUpstreamOnce(
+      [
+        { role: 'system', content: DREAM_INSTRUCTION },
+        { role: 'user', content: payload },
+      ],
+      {
+        maxTokens: 1400,
+        timeoutMs: 120000,
+        sessionKey: `secretary-pavilion-dream-${Date.now()}`,
+      },
+    );
     const intents = parseIntents(text);
     if (!intents) return { skipped: 'unparsable' };
 

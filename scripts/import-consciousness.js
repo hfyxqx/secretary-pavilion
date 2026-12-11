@@ -1,8 +1,8 @@
 #!/usr/bin/env node
 // 一次性意识迁移：把外部意识层内容搬进本项目（只读源）。
 // 用法：
-//   node scripts/import-consciousness.js --source "G:\小墨意识层"            # dry-run，只出报告
-//   node scripts/import-consciousness.js --source "G:\小墨意识层" --apply    # 实际复制
+//   node scripts/import-consciousness.js --source "X:\path\to\意识层"            # dry-run，只出报告
+//   node scripts/import-consciousness.js --source "X:\path\to\意识层" --apply    # 实际复制
 //   node scripts/import-consciousness.js --source ... --apply --backfill-sessions
 //   node scripts/import-consciousness.js --source ... --apply --force --include-scripts
 import path from 'node:path';

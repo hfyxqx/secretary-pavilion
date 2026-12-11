@@ -192,7 +192,7 @@ export function searchIndex(query, limit = 5) {
     }
     if (score > 0) {
       hits.push({
-        date: row.source === 'wiki' ? row.path : `memory/${row.path}`,
+        date: row.path,
         line: snippet(String(row.text || ''), terms[0]),
         score,
       });

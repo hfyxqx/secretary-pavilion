@@ -28,7 +28,11 @@ function decide(messages) {
     return { kind: 'text', content: '["mock 记忆：用户在内部测试中使用双端代理"]' };
   }
   if (sys.includes('记忆整理器')) {
-    return { kind: 'text', content: '{"memory":["mock 整理：用户偏好自动化测试"],"user":[],"diary":"mock 整理完成"}' };
+    return {
+      kind: 'text',
+      content:
+        '{"promote":{"memory":[{"text":"mock 整理：用户偏好自动化测试","replaces":[]}],"user":[]},"diary":"mock 整理完成"}',
+    };
   }
   if (sys.includes('分类器') || sys.includes('多端智能体代理')) {
     const src = messages.find((m) => m.role === 'user')?.content || '';
