@@ -42,7 +42,7 @@ export async function persona() {
 export async function recall(query, limit = 5) {
   const merged = [];
   const seen = new Set();
-  for (const hit of index.searchIndex(query, limit)) {
+  for (const hit of await index.searchIndex(query, limit)) {
     const key = `${hit.date}|${hit.line}`;
     if (seen.has(key)) continue;
     seen.add(key);
