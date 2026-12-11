@@ -2,7 +2,9 @@ import { getConfig } from './config.js';
 import { composeInjection } from './identity.js';
 import { annotateSource } from './marker.js';
 import { getSystemPrompt } from './prompt.js';
-import { estimateMessagesTokens } from './util.js';
+import { createLogger, estimateMessagesTokens } from './util.js';
+
+const log = createLogger('context');
 
 function repairOrphans(messages) {
   const out = [];
@@ -59,8 +61,9 @@ export async function buildContext(session, { requesterEnd, latestUserContent })
   try {
     const injection = await composeInjection();
     if (injection.text && injection.text.trim()) systemParts.push({ role: 'system', content: injection.text });
-  } catch {
-    // 注入失败不阻断
+  } catch (e) {
+    // 不阻断对话，但必须可观测（P4：静默注入失败会让模型“突然失忆”）
+    log.warn('核心文档注入失败:', e.message);
   }
 
   const systemPrompt = await getSystemPrompt();
@@ -75,8 +78,8 @@ export async function buildContext(session, { requesterEnd, latestUserContent })
     if (hits.length) {
       recallBlock = `【相关记忆（每日/项目/知识库/索引）】\n${hits.map((h) => `- (${h.date}) ${h.line}`).join('\n')}`;
     }
-  } catch {
-    // 记忆检索失败不阻断
+  } catch (e) {
+    log.warn('记忆检索失败（不阻断对话）:', e.message);
   }
   if (recallBlock) systemParts.push({ role: 'system', content: recallBlock });
 

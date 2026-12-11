@@ -170,9 +170,11 @@ export async function runDreamPipeline({ date = todayStr(), dryRun = false } = {
     const maxCandidates = Math.max(1, Number(cfg.maxCandidates) || 40);
     const minConfidence = Number.isFinite(Number(cfg.minPromoteConfidence)) ? Number(cfg.minPromoteConfidence) : 0.6;
 
-    const slice = await corpus.buildCorpusSlice({ date });
+    const corpusCursor = Number(db.kvGet('corpus.cursorTs')) || 0;
+    const slice = await corpus.buildCorpusSlice({ date, sinceTs: corpusCursor });
     if (!slice || !slice.file) {
-      log.info('梦境：无语料，空跑（不调模型）');
+      if (slice && Number(slice.maxTs) > corpusCursor) db.kvSet('corpus.cursorTs', String(slice.maxTs));
+      log.info('梦境：无新语料，空跑（不调模型）');
       return { ok: true, skipped: 'empty', corpus: { lines: 0 } };
     }
     const corpusText = (await readFileIfExists(slice.file)) ?? '';
@@ -191,6 +193,8 @@ export async function runDreamPipeline({ date = todayStr(), dryRun = false } = {
       .filter(Boolean)
       .slice(0, maxCandidates);
     await writeStage(date, 'light', renderLight(date, candidates));
+    // Light 成功消费语料后才推进游标，避免失败丢语料（P6）
+    db.kvSet('corpus.cursorTs', String(slice.maxTs || corpusCursor));
 
     if (!candidates.length) {
       await writeStage(date, 'rem', renderRem(date, {}));
@@ -241,7 +245,7 @@ export async function runDreamPipeline({ date = todayStr(), dryRun = false } = {
       let evidenceOk = candidate.evidence.length > 0;
       if (evidenceOk) {
         for (const ev of candidate.evidence) {
-          if (!(await memoryWrite.resolveEvidence(ev))) {
+          if (!(await memoryWrite.resolveEvidence(ev, candidate.text))) {
             evidenceOk = false;
             break;
           }

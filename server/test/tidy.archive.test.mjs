@@ -49,6 +49,8 @@ test('归档→删除→判死→恢复；归档未删不算死；sha 篡改拒�
   sessionNodes.pinNode(nodeE.session_key, true);
   // F：main 小会话 → 保护
   transcript.appendEvent({ sessionId: 'sF', endId: 'main', content: '主', at: now - 5 * H });
+  // G：伪装成普通端的自动任务会话（首条 [cron:）→ 只归档不删（P8 兜底判据）
+  transcript.appendEvent({ sessionId: 'sG', endId: 'desktop', content: '[cron: nightly] 自动任务内容', at: now - 30 * H });
 
   const out = await tidy.tidy({ now });
   const deletedIds = out.deleted.map((x) => x.sessionId);
@@ -58,6 +60,8 @@ test('归档→删除→判死→恢复；归档未删不算死；sha 篡改拒�
   assert.ok(archivedIds.includes('sC'));
   assert.ok(archivedIds.includes('sD'), 'cron 会话只归档不删');
   assert.ok(!deletedIds.includes('sD'));
+  assert.ok(archivedIds.includes('sG'), '首条含 [cron: 的会话应识别为自动任务，只归档');
+  assert.ok(!deletedIds.includes('sG'));
   assert.ok(out.protected.some((x) => x.sessionId === 'sE'));
   assert.ok(out.protected.some((x) => x.sessionId === 'sF'));
 

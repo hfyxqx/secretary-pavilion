@@ -48,7 +48,8 @@ test('记忆写入：查重/剥离日期/拒绝推导/证据校验/上限淘汰'
   const { appendMemory } = await import('../src/consciousness/memoryWrite.js');
   const { ensureSkeleton } = await import('../src/consciousness/bootstrap.js');
   await ensureSkeleton();
-
+  // 本文件前两个用例写过占位/重复字符，这里重置为可校验的已知内容
+  await identity.writeDoc('MEMORY.md', '# 长期记忆\n\n', 'replace');
   const base = await identity.readDoc('MEMORY.md');
   assert.ok(base.length > 0);
 
@@ -74,11 +75,18 @@ test('记忆写入：查重/剥离日期/拒绝推导/证据校验/上限淘汰'
 
   const r6 = await appendMemory({
     file: 'MEMORY.md',
-    text: '带证据的晋级内容',
+    text: '长期记忆补充：核心偏好',
     entry: 'deep',
     evidence: [{ file: 'MEMORY.md', line: 1 }],
   });
-  assert.equal(r6.ok, true);
+  assert.equal(r6.ok, true, '证据行与内容有重叠应通过');
+  const r6b = await appendMemory({
+    file: 'MEMORY.md',
+    text: '完全无关的内容',
+    entry: 'deep',
+    evidence: [{ file: 'MEMORY.md', line: 1 }],
+  });
+  assert.equal(r6b.ok, false, '证据行与内容无关应拒绝（P7）');
 
   // 上限淘汰
   for (let i = 0; i < 20; i += 1) {

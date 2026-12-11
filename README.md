@@ -2,7 +2,7 @@
 
 一个智能体意识，在手机和电脑两端同步使用。做法：在模型 API 中间放一个「代理」，两端的模型端点都指向它。代理把没有智能的基座模型变成「智能体的大脑」——**默认自带一整套意识机制**（人格文档、每日记忆、项目档案、知识库、夜间整理回路），会话、记忆、身份、工具路由全部由代理掌管。
 
-意识采用双层结构：**SQLite 是权威层，Obsidian 知识库是镜像层**，夜间任务维持两边同步——与 OpenClaw 的机制同构，但完全自持、无需外部 App。
+意识采用双层结构：**SQLite 是权威层，Obsidian 知识库是镜像层**，夜间任务维持两边同步——完全自持、无需外部 App。
 
 ## 结构
 
@@ -93,14 +93,14 @@ API Key 建议走环境变量（`UPSTREAM_API_KEY`），也可在配置页直接
 - 任一方式启用前会要求生成访问口令；客户端连接远程地址时须携带 `Authorization: Bearer <口令>`。
 - 排障：个别网络会拦截 `*.trycloudflare.com` 的本机 DNS 解析，这不影响手机/其他网络访问；内置 Tailscale 无需公网 DNS。
 
-## 核心机制（对照《脱离OpenClaw复刻清单》全量口径）
+## 核心机制
 
 六部件已全部落地（A 原文存储 / B 注入 / C 蒸馏 / D 检索 / E 知识库双向维护 / F 运维）：
 
 - **A 会话原文（唯一事实源）**：`transcript_events` 只追加；`session_nodes` 逻辑会话（归档/固定/闲置时间）；两种归档——`session_transcript_archives`（zstd + sha256，reason=deleted|archived）与 `session_transcript_cold_archives`（大会话分片）；`session_transcript_index_state` 续接。删除 = 先压档再移除事件（可恢复）；归档 ≠ 删除；**cron/subagent 会话只归档不删**。
 - **B 注入层**：SOUL→AGENTS→USER→MEMORY→IDENTITY **每轮无条件注入**，带每文件字符上限（4k/16k/2k/4k/500）；统一提示词只负责“手/环境”部分（meta v3）。核心文档唯一写入口 `memoryWrite`：一条一事、不写推导、查重、不加日期、超上限淘汰最旧并回报；三入口（梦境晋级 / `记住：` / 手动按钮）格式一致。
 - **C 蒸馏层**：`memory/YYYY-MM-DD.md` 每日原日志 → `.dreams/session-corpus/` 语料切片（近两天 user/assistant，滤 cron）→ **Light / REM / Deep 三段**（各自落盘 `memory/dreaming/*`），候选带 confidence 与证据（文件:行号）；证据不可解析或低于阈值不晋级；**宁可空跑（Promoted 0）**；每周日 22:00 画像回顾。
-- **D 检索层**：索引源严格限定为 `transcript_events`（sessions）与知识库独有分区（10/30/40/45/50）——**20-对话/daily/dreaming/corpus/核心文档不入索引**；400/80 token 分块；FTS5(trigram)+触发器 + 向量通道（sqlite-vec vec0，缺失自动回退 BLOB+余弦；嵌入默认 Ollama bge-m3，可配 OpenAI 兼容端点）；meta（model/dims/chunkingVersion/scopeHash）变更即全量重建；**召回 = 向量 → FTS → MEMORY 判断 → 回原文**（已归档/已删明确标注）；索引去尸 + 孤儿向量行清理。
+- **D 检索层**：索引源严格限定为 `transcript_events`（sessions）与知识库独有分区（10/30/40/45/50）——**20-对话/daily/dreaming/corpus/核心文档不入索引**；已归档会话**保留索引并标注 `archived`**（有意设计：已结束的对话最需要被回顾，同权召回）。400/80 token 分块；FTS5(trigram)+触发器 + 向量通道（sqlite-vec vec0，缺失自动回退 BLOB+余弦；嵌入默认 Ollama bge-m3，可配 OpenAI 兼容端点）；meta（model/dims/chunkingVersion/scopeHash）变更即全量重建；**召回 = 向量 → FTS → MEMORY 判断 → 回原文**（已归档/已删明确标注）；索引去尸 + 孤儿向量行清理。
 - **E 知识库与双向维护**：唯一写入网关（uid → 校验 → 落盘 → 注册表 → 事件流）；`vault/90-系统/{Registry,Events,Logs,Health,reports,Vectors}`；**规则层 `00-规则/`**（`_index/权限/触发/命名/分区规则/synthesis-rules/retention` 七个权威文件，由 bootstrap 播种）与各分区四行 README 指针——规则/README **不入索引、不参与注册表与 lint**；20-对话 导出按规则（**导出日命名**、`uid/type/source/created/session_id/archived` frontmatter、`🧑 用户/🌙 智能体` 正文）；45-派生分 `Synthesis/`（跨素材）与 `Memory/`（预留）。每日维护链：事件消费 → 六步（补漏 → 双向对齐（**外部删 20-对话 md → 会话压档后从原文移除**；去残留/重复/孤儿）→ 注册表自愈 → 去空段 → 索引去尸 → 主题派生（**≥2 个可解析源 uid**、每轮限 N 页））→ **结构 lint（只报告）**。
 - **F 运维层**：`events` 每 15 分钟消费（失败进死信）；23:00 会话整理（**token×idle 分档**：<60k&>2h 删 / 60–100k&>6h 归档 / ≥100k&>24h 归档；pinned、main、指定键永不处理）；23:15 知识库维护；23:30 梦境；08:30 健康巡检（**只报告不修改**：注册表/溯源/三表行数/死块/未审文档/归档体积/**规则查重**）；周日 22:00 画像；每 3 天备份（SQLite VACUUM INTO + md 复制 + `data/` 本地 Git 版本，索引/日志 gitignore）。
 - SQLite 权威层 `data/state/consciousness.sqlite`（node:sqlite，WAL）；Obsidian vault 仍为人类可读镜像层。

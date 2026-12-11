@@ -54,7 +54,7 @@ function startMock() {
     if (sys.includes('梦境整理器·Light')) {
       corpusRel = (/路径：(.+)/.exec(user) || [])[1] || 'missing.txt';
       content = JSON.stringify({
-        candidates: [{ text: '用户偏好本地部署', confidence: 0.9, kind: 'memory', evidence: [{ file: corpusRel.trim(), line: 2 }] }],
+        candidates: [{ text: '用户偏好本地部署', confidence: 0.9, kind: 'memory', evidence: [{ file: corpusRel.trim(), line: 4 }] }],
       });
     } else if (sys.includes('梦境整理器·REM')) {
       content = JSON.stringify({ patterns: ['本地优先'], repeatedThemes: ['本地部署'], contradictions: [] });
@@ -66,7 +66,7 @@ function startMock() {
             score: 0.9,
             confidence: 0.9,
             kind: 'memory',
-            evidence: [{ file: corpusRel.trim(), line: 2 }],
+            evidence: [{ file: corpusRel.trim(), line: 4 }],
             promote: true,
           },
         ],
@@ -137,7 +137,7 @@ async function main() {
     const now = Date.now();
     const H = 3600000;
     appendEvent({ sessionId: 'e2eDel', endId: 'desktop', type: 'user', content: '本地部署更合适（可删除会话）', at: now - 3 * H });
-    appendEvent({ sessionId: 'e2eArc', endId: 'desktop', type: 'user', content: `字`.repeat(150), at: now - 7 * H });
+    appendEvent({ sessionId: 'e2eArc', endId: 'desktop', type: 'user', content: `本地部署更合适。${'字'.repeat(150)}`, at: now - 7 * H });
     appendEvent({ sessionId: 'e2eArc', endId: 'desktop', type: 'assistant', content: '记录完毕', at: now - 7 * H });
     appendEvent({ sessionId: 'e2eMain', endId: 'main', type: 'user', content: '主会话不应被动', at: now - 5 * H });
 

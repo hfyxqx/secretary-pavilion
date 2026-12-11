@@ -106,11 +106,12 @@ test('检索层：会话取原文、KB 独有分区、trigram、回原文、删�
     const kbOriginal = await openOriginal(kbHit);
     assert.ok(kbOriginal.content.includes('Motrix'));
 
-    // 归档（未删）→ 召回标注 archived，块保留
+    // 归档（未删）→ 召回标注 archived，块保留；第二次重建必须是增量（P1/scopeHash 回归）
     const nodes = await import('../src/consciousness/sessionNodes.js');
     const node = nodes.nodeBySessionId('sIdx');
     nodes.markNodeArchived(node.session_key);
-    await idx.rebuildIndex({});
+    const rebuild2 = await idx.rebuildIndex({});
+    assert.equal(rebuild2.full, false, 'scopeHash 应命中，走增量重建');
     const recalled2 = await recallSearch('本地部署', { topK: 5 });
     const hit2 = recalled2.hits.find((h) => h.sessionId === 'sIdx');
     assert.equal(Boolean(hit2?.archived), true, '归档会话召回应标注 archived');
@@ -119,11 +120,21 @@ test('检索层：会话取原文、KB 独有分区、trigram、回原文、删�
     const archive = await import('../src/consciousness/archive.js');
     archive.archiveSession({ sessionId: 'sIdx', sessionKey: node.session_key, reason: 'deleted' });
     archive.removeEvents('sIdx');
-    await idx.rebuildIndex({});
+    const rebuild3 = await idx.rebuildIndex({});
+    assert.equal(rebuild3.full, false, '删除会话后重建仍是增量');
+    assert.ok(rebuild3.removed >= 1, '死会话源应被移除');
+    assert.equal(rebuild3.counts.equal, true, '三表行数必须一致');
     const remaining = Number(
       db.getDb().prepare("SELECT COUNT(*) AS n FROM memory_index_chunks WHERE path = 'sessions:sIdx'").get().n,
     );
     assert.equal(remaining, 0, '删会话后索引块必须清掉（规则1）');
+    const orphanRowids = Number(
+      db
+        .getDb()
+        .prepare('SELECT COUNT(*) AS n FROM memory_index_chunks_vec_rowids WHERE id NOT IN (SELECT id FROM memory_index_chunks)')
+        .get().n,
+    );
+    assert.equal(orphanRowids, 0, 'vec_rowids 不得留孤儿（KB 正常块允许存在）');
     const recalled3 = await recallSearch('本地部署', { topK: 5 });
     assert.ok(!recalled3.hits.some((h) => h.sessionId === 'sIdx'));
 

@@ -89,12 +89,16 @@ export async function healthReport({ date = todayStr() } = {}) {
   try {
     let deadSources = 0;
     let deadChunks = 0;
-    const rows = h.prepare("SELECT id, path FROM memory_index_sources WHERE path LIKE 'sessions:%'").all();
+    const rows = h.prepare("SELECT id, path, source FROM memory_index_sources WHERE path LIKE 'sessions:%'").all();
     for (const row of rows) {
       const sid = String(row.path).slice('sessions:'.length);
       if (transcript.isDeadSession(sid)) {
         deadSources += 1;
-        deadChunks += Number(h.prepare('SELECT COUNT(*) AS n FROM memory_index_chunks WHERE source_id = ?').get(row.id).n);
+        deadChunks += Number(
+          h
+            .prepare('SELECT COUNT(*) AS n FROM memory_index_chunks WHERE path = ? AND source = ?')
+            .get(row.path, row.source || 'sessions').n,
+        );
       }
     }
     checks.push({ name: '索引死块', ok: deadChunks === 0, detail: `死源=${deadSources} 死块=${deadChunks}` });

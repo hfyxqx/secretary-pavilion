@@ -7,6 +7,13 @@ import * as vault from './vault.js';
 
 const log = createLogger('consciousness:tidy');
 
+const AUTO_SESSION_RE = /^(Write a dream diary entry|\[cron:|\[OpenClaw heartbeat poll\]|\[System\])/i;
+
+function looksAutoSession(sessionId) {
+  const firstUser = transcript.eventsFor(sessionId).find((e) => e.type === 'user');
+  return AUTO_SESSION_RE.test(String(firstUser?.content || '').trim());
+}
+
 /**
  * 清单 6.2 会话整理：
  *  tokens < 60k 且闲置 > 2h → 删除（先归档 reason=deleted，可恢复）
@@ -42,7 +49,8 @@ export async function tidy({ now = Date.now(), dryRun = false } = {}) {
       node.kind === 'cron' ||
       node.kind === 'subagent' ||
       String(node.end_id || '').startsWith('cron') ||
-      String(node.session_key || '').startsWith('cron:');
+      String(node.session_key || '').startsWith('cron:') ||
+      looksAutoSession(sid); // 兜底：调用方没带 kind 时按首条消息特征识别自动任务会话（P8）
     const isMain = protectEnds.has(node.end_id) || String(node.session_key || '').endsWith(':main');
 
     if (node.pinned_at || protectKeys.has(node.session_key) || isMain) {

@@ -54,10 +54,19 @@ export async function exportIndexMeta(reason = 'manual') {
   return file;
 }
 
-function deleteSourceChunks(h, sourceRow) {
-  const rows = h.prepare('SELECT chunk_rowid AS rowid FROM memory_index_chunks WHERE source_id = ?').all(sourceRow.id);
+export function deleteSourceChunks(h, sourceRow) {
+  const rows = h
+    .prepare('SELECT chunk_rowid AS rowid, id FROM memory_index_chunks WHERE path = ? AND source = ?')
+    .all(sourceRow.path, sourceRow.source || (String(sourceRow.path).startsWith('sessions:') ? 'sessions' : 'kb'));
   if (vec.vectorBackend() === 'vec0' && rows.length) vec.vecDeleteByChunkRowids(rows.map((r) => Number(r.rowid)));
-  h.prepare('DELETE FROM memory_index_chunks WHERE source_id = ?').run(sourceRow.id);
+  if (rows.length) {
+    const delRowid = h.prepare('DELETE FROM memory_index_chunks_vec_rowids WHERE id = ?');
+    for (const row of rows) delRowid.run(row.id);
+  }
+  h.prepare('DELETE FROM memory_index_chunks WHERE path = ? AND source = ?').run(
+    sourceRow.path,
+    sourceRow.source || (String(sourceRow.path).startsWith('sessions:') ? 'sessions' : 'kb'),
+  );
   try {
     h.prepare('DELETE FROM memory_index_paths_fts WHERE rowid = ?').run(sourceRow.id);
   } catch {
@@ -186,11 +195,12 @@ export async function rebuildIndex({ reason = 'manual', force = false } = {}) {
 
     const currentScope = scope();
     const hash = scopeHash();
-    const metaHash = db.metaGet('index.scopeHash');
+    // 注意：writeMeta 写入的键是 scopeHash（无 index. 前缀）
+    const metaHash = db.metaGet('scopeHash');
     const full = force || metaHash !== hash;
 
     const docs = [...sources.collectSessionDocs(), ...(await sources.collectKbDocs())];
-    const existingRows = h.prepare('SELECT id, path, hash FROM memory_index_sources').all();
+    const existingRows = h.prepare('SELECT id, path, source, hash FROM memory_index_sources').all();
     const existing = new Map(existingRows.map((r) => [r.path, r]));
     const docPaths = new Set(docs.map((d) => d.path));
 

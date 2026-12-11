@@ -13,6 +13,11 @@ import * as vault from './vault.js';
  */
 export const KB_INDEX_LAYERS = ['10-素材', '30-背景', '40-知识', '45-派生', '50-文献'];
 
+/**
+ * 会话索引源：只从 transcript_events 读。
+ * 注：已归档（archived）会话仍入索引——这是有意设计：已结束的对话恰恰最需要被回顾；
+ * 召回结果用 hit.archived 标注，与活会话同权（不做降权），供上层展示区分。
+ */
 export function collectSessionDocs({ onlyChanged = false } = {}) {
   if (!db.isReady()) return [];
   const h = db.getDb();

@@ -23,7 +23,7 @@ test('梦境三段：Light/REM/Deep 落盘、证据校验、晋级 MEMORY；空�
     if (sys.includes('梦境整理器·Light')) {
       chatCalls += 1;
       lastCorpus = (/路径：(.+)/.exec(user) || [])[1] || 'missing.txt';
-      reply({ candidates: [{ text: '用户偏好本地部署', confidence: 0.9, kind: 'memory', evidence: [{ file: lastCorpus.trim(), line: 2 }] }] });
+      reply({ candidates: [{ text: '用户偏好本地部署', confidence: 0.9, kind: 'memory', evidence: [{ file: lastCorpus.trim(), line: 4 }] }] });
       return;
     }
     if (sys.includes('梦境整理器·Deep')) {
@@ -35,7 +35,7 @@ test('梦境三段：Light/REM/Deep 落盘、证据校验、晋级 MEMORY；空�
             score: 0.9,
             confidence: 0.9,
             kind: 'memory',
-            evidence: [{ file: lastCorpus.trim(), line: badEvidence ? 999 : 2 }],
+            evidence: [{ file: lastCorpus.trim(), line: badEvidence ? 999 : 4 }],
             promote: true,
           },
         ],
@@ -93,8 +93,10 @@ test('梦境三段：Light/REM/Deep 落盘、证据校验、晋级 MEMORY；空�
     assert.ok(corpusText.includes('本地部署'));
     assert.ok(!corpusText.includes('定时任务内部流程'), 'cron 会话应从语料剔除');
 
-    // 证据不可解析 → 不晋级
+    // 证据不可解析 → 不晋级（重置游标模拟下一轮仍有语料）
     badEvidence = true;
+    const db = await import('../src/consciousness/db.js');
+    db.kvSet('corpus.cursorTs', '0');
     const before = await identity.readDoc('MEMORY.md');
     const bad = await dreaming.runDreamPipeline({ date });
     assert.equal(bad.promoted, 0);

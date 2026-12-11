@@ -23,8 +23,11 @@ function stripDate(text) {
     .trim();
 }
 
-/** 证据解析：{file,line} 中文件存在且该行非空。 */
-export async function resolveEvidence(evidence) {
+/**
+ * 证据解析：{file,line} 中文件存在且该行非空；
+ * 传入候选 text 时还要求该行与 text 有实际字符重叠（避免“行号对但内容无关”也算通过，P7）。
+ */
+export async function resolveEvidence(evidence, text = '') {
   const file = String(evidence?.file || '');
   const line = Number(evidence?.line);
   if (!file || !Number.isFinite(line) || line < 1) return false;
@@ -32,10 +35,29 @@ export async function resolveEvidence(evidence) {
     ? [file]
     : [path.resolve(REPO_ROOT, file), path.resolve(store.consciousnessRoot(), file), path.resolve(DATA_DIR, file)];
   for (const candidate of candidates) {
-    const text = await readFileIfExists(candidate);
-    if (text === null) continue;
-    const lines = text.split(/\r?\n/);
-    if (line <= lines.length && lines[line - 1].trim()) return true;
+    const content = await readFileIfExists(candidate);
+    if (content === null) continue;
+    const lines = content.split(/\r?\n/);
+    if (line > lines.length) continue;
+    const lineText = lines[line - 1];
+    if (!lineText.trim()) continue;
+    if (!text) return true;
+    const norm = (s) => String(s).replace(/\s+/g, ' ').trim();
+    const target = norm(text);
+    const lineNorm = norm(lineText);
+    if (!target) return true;
+    if (lineNorm.includes(target) || target.includes(lineNorm)) return true;
+    const grams = new Set();
+    for (let i = 0; i < target.length - 1; i += 1) {
+      const gram = target.slice(i, i + 2);
+      if (/[\u4e00-\u9fff]/.test(gram)) grams.add(gram);
+    }
+    for (const word of target.split(/[^\p{L}\p{N}]+/u).filter((w) => w.length >= 3)) grams.add(word.toLowerCase());
+    const low = lineNorm.toLowerCase();
+    for (const gram of grams) {
+      if (low.includes(gram)) return true;
+    }
+    return false;
   }
   return false;
 }
@@ -60,7 +82,7 @@ export async function appendMemory({ file, text, entry = 'manual', evidence = []
   if (raw.includes('\n') || raw.includes('\r')) return { ok: false, error: '一条只记一件事（只接受单行）' };
   if (EXPLAIN_RE.test(raw)) return { ok: false, error: '核心文件只留结论，不写推导/原因' };
   for (const ev of evidence) {
-    if (!(await resolveEvidence(ev))) return { ok: false, error: `证据不可解析: ${ev?.file}:${ev?.line}` };
+    if (!(await resolveEvidence(ev, raw))) return { ok: false, error: `证据不可解析或与内容无关: ${ev?.file}:${ev?.line}` };
   }
 
   const current = await identity.readDoc(file);

@@ -42,18 +42,21 @@ export async function persona() {
 export async function recall(query, limit = 5) {
   const merged = [];
   const seen = new Set();
+  // 索引通道用 RRF（≈1/(60+rank)），notes 通道是裸计数；这里把 notes 也折算成 RRF 量纲，
+  // 且给索引通道 10% 的微弱优势（语义优先），避免“字面重复最多”的笔记压过语义命中（P3）。
   for (const hit of await index.searchIndex(query, limit)) {
     const key = `${hit.date}|${hit.line}`;
     if (seen.has(key)) continue;
     seen.add(key);
     merged.push(hit);
   }
-  for (const hit of await notes.searchNotes(query, limit)) {
+  const noteHits = await notes.searchNotes(query, limit);
+  noteHits.forEach((hit, rank) => {
     const key = `${hit.date}|${hit.line}`;
-    if (seen.has(key)) continue;
+    if (seen.has(key)) return;
     seen.add(key);
-    merged.push(hit);
-  }
+    merged.push({ ...hit, score: (1 / (60 + rank)) * 0.9 });
+  });
   merged.sort((a, b) => b.score - a.score);
   return merged.slice(0, limit);
 }

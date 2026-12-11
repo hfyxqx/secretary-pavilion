@@ -253,16 +253,18 @@ export async function runDailyMaintenance({ date = todayStr(), dryRun = false } 
       const idxModule = await import('./indexRebuild.js');
       const db = await import('./db.js');
       const h = db.getDb();
-      const rows = h.prepare("SELECT id, path FROM memory_index_sources WHERE path LIKE 'sessions:%'").all();
+      const rows = h.prepare("SELECT id, path, source FROM memory_index_sources WHERE path LIKE 'sessions:%'").all();
       for (const row of rows) {
         const sid = String(row.path).slice('sessions:'.length);
         if (transcript.isDeadSession(sid)) {
-          const chunkRows = h.prepare('SELECT chunk_rowid AS rowid FROM memory_index_chunks WHERE source_id = ?').all(row.id);
+          const chunkRows = h
+            .prepare('SELECT chunk_rowid AS rowid FROM memory_index_chunks WHERE path = ? AND source = ?')
+            .all(row.path, row.source || 'sessions');
           const vecModule = await import('./vec.js');
           if (vecModule.vectorBackend() === 'vec0' && chunkRows.length) {
             vecModule.vecDeleteByChunkRowids(chunkRows.map((r) => Number(r.rowid)));
           }
-          h.prepare('DELETE FROM memory_index_chunks WHERE source_id = ?').run(row.id);
+          h.prepare('DELETE FROM memory_index_chunks WHERE path = ? AND source = ?').run(row.path, row.source || 'sessions');
           h.prepare('DELETE FROM memory_index_sources WHERE id = ?').run(row.id);
           deadRemoved += 1;
         }
