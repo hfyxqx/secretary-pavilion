@@ -1,55 +1,9 @@
 import path from 'node:path';
 import { createLogger, ensureDir } from '../util.js';
 import * as store from './store.js';
+import { migrate } from './schema.js';
 
 const log = createLogger('consciousness:db');
-
-const DDL = `
-CREATE TABLE IF NOT EXISTS sessions (
-  session_id TEXT PRIMARY KEY,
-  end_id TEXT,
-  created_at INTEGER,
-  updated_at INTEGER,
-  fingerprint TEXT,
-  exported_at INTEGER,
-  archived_at INTEGER,
-  export_path TEXT
-);
-CREATE TABLE IF NOT EXISTS transcript_events (
-  session_id TEXT NOT NULL,
-  seq INTEGER NOT NULL,
-  role TEXT NOT NULL,
-  event_json TEXT NOT NULL,
-  created_at INTEGER,
-  archived_at INTEGER,
-  PRIMARY KEY (session_id, seq)
-);
-CREATE TABLE IF NOT EXISTS memory_index_sources (
-  id INTEGER PRIMARY KEY AUTOINCREMENT,
-  path TEXT NOT NULL,
-  source TEXT NOT NULL,
-  hash TEXT,
-  mtime REAL,
-  size INTEGER,
-  UNIQUE (path, source)
-);
-CREATE TABLE IF NOT EXISTS memory_index_chunks (
-  id TEXT PRIMARY KEY,
-  source_id INTEGER NOT NULL,
-  seq INTEGER NOT NULL,
-  start_line INTEGER,
-  end_line INTEGER,
-  hash TEXT,
-  text TEXT,
-  FOREIGN KEY (source_id) REFERENCES memory_index_sources (id) ON DELETE CASCADE
-);
-CREATE INDEX IF NOT EXISTS idx_chunks_source ON memory_index_chunks (source_id);
-CREATE TABLE IF NOT EXISTS state_kv (
-  key TEXT PRIMARY KEY,
-  value TEXT,
-  updated_at INTEGER
-);
-`;
 
 let handle = null;
 let ready = false;
@@ -61,6 +15,10 @@ function prepareStatements() {
     kvGet: handle.prepare('SELECT value FROM state_kv WHERE key = ?'),
     kvSet: handle.prepare(
       'INSERT INTO state_kv (key, value, updated_at) VALUES (?, ?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at',
+    ),
+    metaGet: handle.prepare('SELECT value FROM memory_index_meta WHERE key = ?'),
+    metaSet: handle.prepare(
+      'INSERT INTO memory_index_meta (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value',
     ),
   };
 }
@@ -79,7 +37,7 @@ export async function open() {
     return { ready, reason };
   }
   try {
-    handle = new DatabaseSync(file);
+    handle = new DatabaseSync(file, { allowExtension: true });
     try {
       handle.exec('PRAGMA journal_mode = WAL;');
     } catch {
@@ -88,10 +46,10 @@ export async function open() {
     handle.exec('PRAGMA synchronous = NORMAL;');
     handle.exec('PRAGMA busy_timeout = 5000;');
     handle.exec('PRAGMA foreign_keys = ON;');
-    handle.exec(DDL);
+    migrate(handle);
     prepareStatements();
     ready = true;
-    log.info(`状态库已打开 ${file}`);
+    log.info(`状态库已打开 ${file} (schema v2)`);
   } catch (e) {
     ready = false;
     reason = `状态库打开失败: ${e.message}`;
@@ -112,6 +70,38 @@ export function status() {
   return { ready, reason, file: store.dbFile() };
 }
 
+/** 同步事务：BEGIN IMMEDIATE / COMMIT / ROLLBACK。 */
+export function transaction(fn) {
+  if (!ready) throw new Error('状态库不可用');
+  handle.exec('BEGIN IMMEDIATE');
+  try {
+    const result = fn(handle);
+    handle.exec('COMMIT');
+    return result;
+  } catch (e) {
+    try {
+      handle.exec('ROLLBACK');
+    } catch {
+      // ignore
+    }
+    throw e;
+  }
+}
+
+/**
+ * 进程内写锁：重建索引等长时间异步任务与聊天入库互斥。
+ * 数据库调用本身是同步的，锁的作用是串行化“异步准备 + 同步换表”的组合操作。
+ */
+let writeChain = Promise.resolve();
+export function withWriteLock(fn) {
+  const run = writeChain.then(fn, fn);
+  writeChain = run.then(
+    () => undefined,
+    () => undefined,
+  );
+  return run;
+}
+
 export function kvGet(key) {
   if (!ready || !stmts) return null;
   const row = stmts.kvGet.get(key);
@@ -121,5 +111,17 @@ export function kvGet(key) {
 export function kvSet(key, value) {
   if (!ready || !stmts) return false;
   stmts.kvSet.run(key, String(value), Date.now());
+  return true;
+}
+
+export function metaGet(key) {
+  if (!ready || !stmts) return null;
+  const row = stmts.metaGet.get(key);
+  return row ? row.value : null;
+}
+
+export function metaSet(key, value) {
+  if (!ready || !stmts) return false;
+  stmts.metaSet.run(key, String(value));
   return true;
 }

@@ -5,6 +5,7 @@
 //   run:both      -> 同时调用两端
 // 其余直接回复。含工具结果时直接收尾。
 import http from 'node:http';
+import crypto from 'node:crypto';
 
 const PORT = Number(process.env.MOCK_UPSTREAM_PORT || 19901);
 
@@ -26,6 +27,82 @@ function decide(messages) {
   }
   if (sys.includes('记忆抽取器')) {
     return { kind: 'text', content: '["mock 记忆：用户在内部测试中使用双端代理"]' };
+  }
+  if (sys.includes('梦境整理器·Light')) {
+    const src = messages.find((m) => m.role === 'user')?.content || '';
+    const file = (/路径：(.+)/.exec(src) || [])[1] || 'mock-corpus.txt';
+    return {
+      kind: 'text',
+      content: JSON.stringify({
+        candidates: [
+          {
+            text: 'mock 梦境候选：用户偏好自动化测试',
+            confidence: 0.9,
+            evidence: [{ file: file.trim(), line: 2 }],
+            kind: 'memory',
+          },
+        ],
+      }),
+    };
+  }
+  if (sys.includes('梦境整理器·REM')) {
+    return {
+      kind: 'text',
+      content: JSON.stringify({
+        patterns: ['mock 模式：测试偏好重复出现'],
+        contradictions: [],
+        repeatedThemes: ['自动化测试'],
+      }),
+    };
+  }
+  if (sys.includes('梦境整理器·Deep')) {
+    const src = messages.find((m) => m.role === 'user')?.content || '';
+    const fileMatches = [...src.matchAll(/evidence[^\n]*?"file"\s*:\s*"([^"]+)"/g)].map((m) => m[1]);
+    const file = fileMatches[0] || 'mock-corpus.txt';
+    return {
+      kind: 'text',
+      content: JSON.stringify({
+        scored: [
+          {
+            text: 'mock 梦境候选：用户偏好自动化测试',
+            score: 0.9,
+            confidence: 0.9,
+            evidence: [{ file, line: 2 }],
+            promote: true,
+          },
+        ],
+      }),
+    };
+  }
+  if (sys.includes('画像回顾器')) {
+    const src = messages.find((m) => m.role === 'user')?.content || '';
+    const file = (/路径：(.+)/.exec(src) || [])[1] || 'mock-notes.md';
+    return {
+      kind: 'text',
+      content: JSON.stringify({
+        user: [
+          {
+            text: 'mock 画像：用户重视本地可控与可恢复',
+            confidence: 0.8,
+            evidence: [{ file: file.trim(), line: 1 }],
+          },
+        ],
+      }),
+    };
+  }
+  if (sys.includes('主题派生器')) {
+    return {
+      kind: 'text',
+      content: JSON.stringify({
+        pages: [
+          {
+            title: 'mock 派生：测试主题',
+            content: '# mock 派生：测试主题\n\n由 mock 生成的派生页。',
+            sources: [],
+          },
+        ],
+      }),
+    };
   }
   if (sys.includes('记忆整理器')) {
     return {
@@ -114,8 +191,23 @@ function splitText(text, size = 12) {
   return out;
 }
 
+function mockEmbed(text, dims) {
+  const hash = crypto.createHash('sha256').update(String(text)).digest();
+  let seed = hash.readUInt32LE(0) || 1;
+  const vec = new Array(dims);
+  let norm2 = 0;
+  for (let i = 0; i < dims; i += 1) {
+    seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+    const v = (seed / 4294967296) * 2 - 1;
+    vec[i] = v;
+    norm2 += v * v;
+  }
+  const norm = Math.sqrt(norm2) || 1;
+  return vec.map((v) => v / norm);
+}
+
 const server = http.createServer(async (req, res) => {
-  if (req.method !== 'POST' || !req.url.startsWith('/v1/chat/completions')) {
+  if (req.method !== 'POST' || (!req.url.startsWith('/v1/chat/completions') && !req.url.startsWith('/v1/embeddings'))) {
     res.writeHead(404, { 'Content-Type': 'application/json' });
     res.end(JSON.stringify({ error: { message: 'mock upstream: not found' } }));
     return;
@@ -128,6 +220,19 @@ const server = http.createServer(async (req, res) => {
   } catch {
     res.writeHead(400);
     res.end('bad json');
+    return;
+  }
+  if (req.url.startsWith('/v1/embeddings')) {
+    const inputs = Array.isArray(body.input) ? body.input : [String(body.input ?? '')];
+    const dims = Number(body.dimensions) || Number(process.env.MOCK_EMBED_DIMS) || 1024;
+    res.writeHead(200, { 'Content-Type': 'application/json' });
+    res.end(
+      JSON.stringify({
+        object: 'list',
+        model: body.model || 'mock-embed',
+        data: inputs.map((text, index) => ({ object: 'embedding', index, embedding: mockEmbed(text, dims) })),
+      }),
+    );
     return;
   }
   const messages = Array.isArray(body.messages) ? body.messages : [];

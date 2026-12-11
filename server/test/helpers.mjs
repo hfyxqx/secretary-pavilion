@@ -1,0 +1,45 @@
+import os from 'node:os';
+import path from 'node:path';
+import { mkdtempSync } from 'node:fs';
+
+/** 在 test 文件顶部、任何 src 模块动态 import 之前调用。 */
+export function useTempData() {
+  const dir = mkdtempSync(path.join(os.tmpdir(), 'secretary-pavilion-test-'));
+  process.env.INTELLIGENT_PROXY_DATA = dir;
+  return dir;
+}
+
+export async function loadTempConfig(dataDir) {
+  const { loadConfig, getConfig } = await import('../src/config.js');
+  await loadConfig();
+  const cfg = getConfig();
+  cfg.consciousness.root = path.join(dataDir, 'consciousness');
+  cfg.consciousness.vault = path.join(dataDir, 'wiki');
+  cfg.consciousness.db = path.join(dataDir, 'state', 'consciousness.sqlite');
+  return cfg;
+}
+
+/** 起一个本地 mock HTTP 服务，返回 {url, close, calls}。 */
+export async function startMockServer(handler) {
+  const http = await import('node:http');
+  const calls = [];
+  const server = http.createServer(async (req, res) => {
+    let raw = '';
+    for await (const c of req) raw += c;
+    let body = {};
+    try {
+      body = raw ? JSON.parse(raw) : {};
+    } catch {
+      body = {};
+    }
+    calls.push({ url: req.url, body });
+    await handler(req, res, body);
+  });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const addr = server.address();
+  return {
+    url: `http://127.0.0.1:${addr.port}`,
+    calls,
+    close: () => new Promise((resolve) => server.close(resolve)),
+  };
+}

@@ -6,7 +6,9 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
 export const SERVER_ROOT = path.resolve(__dirname, '..');
 export const REPO_ROOT = path.resolve(SERVER_ROOT, '..');
-export const DATA_DIR = path.join(REPO_ROOT, 'data');
+export const DATA_DIR = process.env.INTELLIGENT_PROXY_DATA
+  ? path.resolve(process.env.INTELLIGENT_PROXY_DATA)
+  : path.join(REPO_ROOT, 'data');
 export const CONFIG_FILE = path.join(SERVER_ROOT, 'config.json');
 
 export const DEFAULTS = {
@@ -33,9 +35,42 @@ export const DEFAULTS = {
     root: 'data/consciousness',
     vault: 'data/wiki',
     db: 'data/state/consciousness.sqlite',
-    schedule: { enabled: true, tidy: '23:00', index: '23:15', dream: '23:30', catchUp: true },
+    schedule: {
+      enabled: true,
+      tidy: '23:00',
+      knowledge: '23:15',
+      dream: '23:30',
+      health: '08:30',
+      eventsMinutes: 15,
+      profile: 'Sun 22:00',
+      catchUp: true,
+    },
     consolidateDays: 3,
     coreTokenBudget: 12000,
+    injectionLimits: { 'SOUL.md': 4000, 'AGENTS.md': 16000, 'USER.md': 2000, 'MEMORY.md': 4000, 'IDENTITY.md': 500 },
+    embedding: {
+      provider: 'ollama',
+      baseUrl: 'http://127.0.0.1:11434',
+      model: 'bge-m3',
+      dims: 1024,
+      apiKey: '',
+      batch: 16,
+    },
+    vector: { backend: 'auto' },
+    tidy: {
+      deleteBelowTokens: 60000,
+      deleteIdleHours: 2,
+      archiveMidIdleHours: 6,
+      archiveHighIdleHours: 24,
+      highTokens: 100000,
+      protectEnds: ['main'],
+      protectedSessionKeys: [],
+      coldEvents: 50000,
+      coldBytes: 8388608,
+    },
+    dreaming: { corpusDays: 2, minPromoteConfidence: 0.6, maxCandidates: 40 },
+    knowledge: { themesPerRun: 2, componentLogDays: 90, healthDays: 180 },
+    backup: { everyDays: 3, keep: 5 },
     mem0: { baseUrl: '', apiKey: '' },
   },
   consolidateIntervalMs: 1800000,

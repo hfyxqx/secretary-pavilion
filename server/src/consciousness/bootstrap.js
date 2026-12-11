@@ -1,8 +1,10 @@
 import path from 'node:path';
+import { getConfig } from '../config.js';
 import { atomicWrite, createLogger, ensureDir, readFileIfExists } from '../util.js';
 import * as identity from '../identity.js';
 import * as db from './db.js';
 import * as store from './store.js';
+import * as vec from './vec.js';
 
 const log = createLogger('bootstrap');
 
@@ -72,8 +74,11 @@ export async function ensureSkeleton() {
   }
 
   const dbState = await db.open();
+  if (dbState.ready) {
+    await vec.init(Number(getConfig().consciousness?.embedding?.dims) || 1024);
+  }
   log.info(
-    `意识骨架就绪 root=${root} vault=${vaultDir} db=${dbState.ready ? 'ready' : `unavailable(${dbState.reason})`}`,
+    `意识骨架就绪 root=${root} vault=${vaultDir} db=${dbState.ready ? `ready(${vec.vectorBackend()})` : `unavailable(${dbState.reason})`}`,
   );
-  return { root, vault: vaultDir, db: dbState };
+  return { root, vault: vaultDir, db: dbState, vector: vec.vectorBackend() };
 }
