@@ -108,34 +108,42 @@ export async function renderConfig(main: HTMLElement): Promise<void> {
   };
   numField('contextLimit', '上下文预算（token 数）', cfg.contextLimit);
   numField('toolTimeoutMs', '工具执行超时（毫秒）', cfg.toolTimeoutMs);
-  numField('consolidateIntervalMs', '记忆整理间隔（毫秒，0 表示关闭定时）', cfg.consolidateIntervalMs);
   numField('unifyDebounceMs', '提示词自动重建延迟（毫秒）', cfg.unifyDebounceMs);
 
-  card.appendChild(el('h3', { style: 'margin-top:18px' }, '智能体意识'));
+  card.appendChild(el('h3', { style: 'margin-top:18px' }, '意识机制'));
   const cons = cfg.consciousness || {};
   card.appendChild(el('label', {}, '人格与记忆引擎'));
   const provider = el('select', {});
   for (const [id, label] of [
-    ['builtin', '内置（代理自己维护）'],
-    ['layer', '意识层（只读接入）'],
-    ['mem0', 'Mem0 记忆服务'],
+    ['builtin', '内置（默认自带整套机制）'],
+    ['mem0', 'Mem0 记忆服务（可选）'],
   ] as Array<[string, string]>) {
     const opt = el('option', { value: id }, label);
     if ((cons.provider || 'builtin') === id) opt.setAttribute('selected', 'selected');
     provider.appendChild(opt);
   }
   card.appendChild(provider);
-  card.appendChild(el('label', {}, '外部意识目录（旧模式，后续版本移除）'));
-  const layerRoot = el('input', { placeholder: 'data/consciousness' });
-  layerRoot.value = cons.layer?.root || '';
-  card.appendChild(layerRoot);
-  card.appendChild(el('label', {}, 'Mem0 服务地址'));
+  card.appendChild(el('label', {}, 'Mem0 服务地址（仅 Mem0 引擎使用）'));
   const mem0Base = el('input', { placeholder: 'http://127.0.0.1:18888' });
   mem0Base.value = cons.mem0?.baseUrl || '';
   card.appendChild(mem0Base);
   card.appendChild(el('label', {}, 'Mem0 密钥（留空沿用已保存的）'));
   const mem0Key = el('input', { type: 'password', placeholder: '粘贴密钥' });
   card.appendChild(mem0Key);
+
+  card.appendChild(el('label', {}, '夜间任务时间：会话整理 / 重建索引 / 整理提升（HH:mm）'));
+  const scheduleRow = el('div', { class: 'row' });
+  const schedTidy = el('input', { placeholder: '23:00' });
+  schedTidy.value = cons.schedule?.tidy || '23:00';
+  const schedIndex = el('input', { placeholder: '23:15' });
+  schedIndex.value = cons.schedule?.index || '23:15';
+  const schedDream = el('input', { placeholder: '23:30' });
+  schedDream.value = cons.schedule?.dream || '23:30';
+  scheduleRow.appendChild(schedTidy);
+  scheduleRow.appendChild(schedIndex);
+  scheduleRow.appendChild(schedDream);
+  card.appendChild(scheduleRow);
+  numField('consciousness.consolidateDays', '整理窗口天数', cons.consolidateDays ?? 3);
 
   card.appendChild(el('label', {}, '访问口令（客户端接入用的口令，****** 表示已设置）'));
   const tokenInput = el('input', { type: 'password', placeholder: '留空保持不变' });
@@ -198,12 +206,16 @@ export async function renderConfig(main: HTMLElement): Promise<void> {
       },
       contextLimit: Number(inputs.contextLimit.value) || 128000,
       toolTimeoutMs: Number(inputs.toolTimeoutMs.value) || 60000,
-      consolidateIntervalMs: Number(inputs.consolidateIntervalMs.value) || 0,
       unifyDebounceMs: Number(inputs.unifyDebounceMs.value) || 30000,
       consciousness: {
         provider: provider.value,
-        layer: { root: layerRoot.value.trim() },
         mem0: { baseUrl: mem0Base.value.trim() },
+        schedule: {
+          tidy: schedTidy.value.trim() || '23:00',
+          index: schedIndex.value.trim() || '23:15',
+          dream: schedDream.value.trim() || '23:30',
+        },
+        consolidateDays: Number(inputs['consciousness.consolidateDays'].value) || 3,
       },
     };
     const mem0KeyVal = mem0Key.value.trim();

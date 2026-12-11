@@ -20,7 +20,7 @@ const VIEWS: Record<ViewKey, (main: HTMLElement) => Promise<void>> = {
 
 const NAV_LABELS: Record<ViewKey, string> = {
   overview: '概览',
-  consciousness: '智能体意识',
+  consciousness: '意识机制',
   sessions: '对话记录',
   identity: '人格与身份',
   memory: '记忆',

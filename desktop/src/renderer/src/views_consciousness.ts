@@ -9,6 +9,16 @@ interface EngineInfo {
   personaPreview?: string;
 }
 
+interface ScheduleStatus {
+  enabled?: boolean;
+  running?: string | null;
+  times?: { tidy?: string; index?: string; dream?: string };
+  catchUp?: boolean;
+  db?: { ready?: boolean; reason?: string; file?: string };
+  index?: { sources?: number; chunks?: number; lastRun?: any };
+  lastRuns?: Record<string, any>;
+}
+
 const DOC_NAMES: Record<string, string> = {
   'SOUL.md': '人格',
   'IDENTITY.md': '身份',
@@ -29,7 +39,7 @@ const TABS = [
 type TabKey = (typeof TABS)[number]['key'];
 
 export async function renderConsciousness(main: HTMLElement): Promise<void> {
-  const root = page('智能体意识', '代理的意识本体：人格、记忆、知识库与接入引擎，都在这里看和管');
+  const root = page('意识机制', '秘书阁默认自带的整套意识：核心文档、每日记忆、项目档案、知识库，以及 SQLite 权威层与 Obsidian 镜像层的双向同步');
   main.replaceChildren(root);
 
   const data = await api('/v1/admin/consciousness');
@@ -40,21 +50,35 @@ export async function renderConsciousness(main: HTMLElement): Promise<void> {
   const provider = (data.data?.provider || 'builtin') as string;
   const info = (data.data?.info || { ready: false }) as EngineInfo;
   const details = info.details || {};
+  const sched = (data.data?.maintenance?.schedule || {}) as ScheduleStatus;
 
   const head = el('div', { class: 'card' });
   const titleRow = el('div', { class: 'row' });
   titleRow.appendChild(el('h3', { style: 'margin:0' }, esc(info.label || provider)));
   titleRow.appendChild(el('span', { class: `tag ${info.ready ? 'ok' : 'off'}` }, info.ready ? '已就绪' : '未就绪'));
+  if (sched.db?.ready) titleRow.appendChild(el('span', { class: 'tag ok' }, 'SQLite 已连接'));
+  else titleRow.appendChild(el('span', { class: 'tag off' }, 'SQLite 不可用'));
   head.appendChild(titleRow);
+
   const tags = el('div', { class: 'row', style: 'margin-top:10px' });
   if (typeof details.persona === 'number') tags.appendChild(el('span', { class: 'tag' }, `人格 ${details.persona} 份`));
   if (typeof details.daily === 'number') tags.appendChild(el('span', { class: 'tag' }, `每日记忆 ${details.daily} 篇`));
   if (typeof details.projects === 'number') tags.appendChild(el('span', { class: 'tag' }, `项目档案 ${details.projects} 篇`));
   if (typeof details.kb === 'number') tags.appendChild(el('span', { class: 'tag' }, `知识库 ${details.kb} 篇`));
-  if (!tags.children.length) tags.appendChild(el('span', { class: 'muted', style: 'font-size:12px' }, '代理自己维护（内置），尚无外部文档'));
+  if (typeof details.indexChunks === 'number') tags.appendChild(el('span', { class: 'tag' }, `索引 ${details.indexChunks} 块`));
   head.appendChild(tags);
-  if (details.root) head.appendChild(el('div', { class: 'muted mono', style: 'font-size:12px;margin-top:8px' }, esc(String(details.root))));
-  if (info.error) head.appendChild(el('div', { class: 'muted', style: 'font-size:12px;margin-top:6px;color:var(--err)' }, esc(info.error)));
+
+  const paths = [
+    ['意识根', 'data/consciousness'],
+    ['知识库 vault', 'data/wiki'],
+    ['状态库', sched.db?.file || 'data/state/consciousness.sqlite'],
+  ];
+  for (const [k, v] of paths) {
+    head.appendChild(el('div', { class: 'muted mono', style: 'font-size:12px;margin-top:6px' }, `${k}: ${esc(String(v))}`));
+  }
+  if (!sched.db?.ready && sched.db?.reason) {
+    head.appendChild(el('div', { class: 'muted', style: 'font-size:12px;margin-top:6px;color:var(--err)' }, esc(String(sched.db.reason))));
+  }
   root.appendChild(head);
 
   const tabRow = el('div', { class: 'tabs' });
@@ -66,11 +90,11 @@ export async function renderConsciousness(main: HTMLElement): Promise<void> {
       btn.classList.toggle('active', (btn as HTMLElement).dataset.tab === active);
     }
     body.replaceChildren();
-    if (active === 'persona') void renderPersonaTab(body, provider);
+    if (active === 'persona') void renderPersonaTab(body);
     else if (active === 'daily') void renderDailyTab(body);
-    else if (active === 'projects') void renderProjectsTab(body, provider);
-    else if (active === 'kb') void renderKbTab(body, provider);
-    else renderControlTab(body, () => void renderConsciousness(main));
+    else if (active === 'projects') void renderProjectsTab(body);
+    else if (active === 'kb') void renderKbTab(body);
+    else renderControlTab(body, sched, () => void renderConsciousness(main));
   };
 
   for (const t of TABS) {
@@ -90,7 +114,7 @@ function loading(): HTMLElement {
   return el('div', { class: 'muted', style: 'padding:16px 4px' }, '加载中…');
 }
 
-async function renderPersonaTab(body: HTMLElement, provider: string): Promise<void> {
+async function renderPersonaTab(body: HTMLElement): Promise<void> {
   body.replaceChildren(loading());
   const r = await api('/v1/admin/identity');
   if (!r.ok) {
@@ -98,14 +122,13 @@ async function renderPersonaTab(body: HTMLElement, provider: string): Promise<vo
     return;
   }
   const stats: Array<{ file: string; chars: number; tokens: number }> = r.data?.stats || [];
-  const engine = r.data?.engine || {};
   body.replaceChildren();
 
-  if (engine.editable === false) {
-    const note = el('div', { class: 'card', style: 'margin-bottom:14px' });
-    note.appendChild(el('div', { class: 'muted', style: 'font-size:12px;line-height:1.7' }, `文档来源：${esc(engine.label || '意识层')}（只读，代理不会写入）。要修改请到意识层/OpenClaw 侧编辑。`));
-    body.appendChild(note);
-  }
+  const note = el('div', { class: 'card', style: 'margin-bottom:14px' });
+  note.appendChild(
+    el('div', { class: 'muted', style: 'font-size:12px;line-height:1.7' }, '核心文档由秘书阁本地维护：可以直接编辑，夜间整理会按规则改写提升。每轮对话与整理都会影响注入模型的统一提示词。'),
+  );
+  body.appendChild(note);
 
   const split = el('div', { class: 'split' });
   const side = el('div', { class: 'side list' });
@@ -115,9 +138,7 @@ async function renderPersonaTab(body: HTMLElement, provider: string): Promise<vo
   split.appendChild(view);
   body.appendChild(split);
 
-  let selected = '';
   const openFile = async (file: string): Promise<void> => {
-    selected = file;
     for (const item of side.querySelectorAll('.list-item')) {
       item.classList.toggle('active', (item as HTMLElement).dataset.file === file);
     }
@@ -132,15 +153,9 @@ async function renderPersonaTab(body: HTMLElement, provider: string): Promise<vo
     headRow.appendChild(el('h3', { style: 'margin:0' }, esc(DOC_NAMES[file] || file)));
     headRow.appendChild(el('span', { class: 'muted mono', style: 'font-size:12px' }, esc(file)));
     view.appendChild(headRow);
-    const editable = out.data?.editable !== false;
     const area = el('textarea', { rows: '18', style: 'margin-top:12px' });
     area.value = out.data?.content || '';
-    if (!editable) area.setAttribute('readonly', 'readonly');
     view.appendChild(area);
-    if (!editable) {
-      view.appendChild(el('div', { class: 'muted', style: 'font-size:12px;margin-top:8px' }, '意识层文档只读：请到意识层/OpenClaw 侧修改。'));
-      return;
-    }
     const row = el('div', { class: 'row', style: 'margin-top:12px' });
     const save = el('button', { class: 'btn' }, '保存');
     row.appendChild(save);
@@ -161,16 +176,15 @@ async function renderPersonaTab(body: HTMLElement, provider: string): Promise<vo
     side.appendChild(item);
   }
   if (!stats.length) side.appendChild(el('div', { class: 'empty' }, '没有文档'));
-  void provider;
 }
 
 async function renderDailyTab(body: HTMLElement): Promise<void> {
   body.replaceChildren();
 
   const searchCard = el('div', { class: 'card' });
-  searchCard.appendChild(el('h3', { style: 'margin-top:0' }, '跨层检索（每日 + 项目 + 知识库）'));
+  searchCard.appendChild(el('h3', { style: 'margin-top:0' }, '跨层检索（每日 + 项目 + 知识库 + 索引）'));
   const row = el('div', { class: 'row' });
-  const input = el('input', { placeholder: '关键词，例如：微信 / ComfyUI / 生日' });
+  const input = el('input', { placeholder: '关键词，例如：模型 / ComfyUI / 生日' });
   const btn = el('button', { class: 'btn ghost' }, '查找');
   row.appendChild(input);
   row.appendChild(btn);
@@ -192,7 +206,7 @@ async function renderDailyTab(body: HTMLElement): Promise<void> {
     }
     for (const h of list) {
       const item = el('div', { class: 'list-item', style: 'cursor:default' });
-      item.appendChild(el('div', { class: 'row' }, `<span class="tag">${esc(h.date)}</span><span class="muted" style="font-size:12px">相关度 ${h.score}</span>`));
+      item.appendChild(el('div', { class: 'row' }, `<span class="tag">${esc(String(h.date))}</span><span class="muted" style="font-size:12px">相关度 ${h.score}</span>`));
       item.appendChild(el('div', { style: 'font-size:12.5px;line-height:1.6;margin-top:6px;word-break:break-word' }, esc(String(h.line || '').slice(0, 220))));
       hits.appendChild(item);
     }
@@ -206,7 +220,7 @@ async function renderDailyTab(body: HTMLElement): Promise<void> {
   results.appendChild(el('h3', { style: 'margin-top:0' }, '每日记忆'));
   const split = el('div', { class: 'split' });
   const side = el('div', { class: 'side list' });
-  const view = el('div', { class: 'pre' }, '选择左侧日期查看当天记忆；检索结果也可能来自项目档案与知识库');
+  const view = el('div', { class: 'pre' }, '选择左侧日期查看当天记忆');
   split.appendChild(side);
   split.appendChild(view);
   results.appendChild(split);
@@ -237,14 +251,10 @@ async function renderDailyTab(body: HTMLElement): Promise<void> {
   void openDate(dates[0]);
 }
 
-async function renderProjectsTab(body: HTMLElement, provider: string): Promise<void> {
+async function renderProjectsTab(body: HTMLElement): Promise<void> {
   body.replaceChildren();
-  if (provider !== 'layer') {
-    body.appendChild(el('div', { class: 'empty' }, '当前引擎没有项目档案（项目档案来自「意识层」）'));
-    return;
-  }
   const card = el('div', { class: 'card' });
-  card.appendChild(el('h3', { style: 'margin-top:0' }, '项目档案（只读）'));
+  card.appendChild(el('h3', { style: 'margin-top:0' }, '项目档案'));
   const split = el('div', { class: 'split' });
   const side = el('div', { class: 'side list' });
   const view = el('div', { class: 'pre' }, '选择左侧项目查看档案');
@@ -280,12 +290,8 @@ async function renderProjectsTab(body: HTMLElement, provider: string): Promise<v
   void open(items[0].name);
 }
 
-async function renderKbTab(body: HTMLElement, provider: string): Promise<void> {
+async function renderKbTab(body: HTMLElement): Promise<void> {
   body.replaceChildren();
-  if (provider !== 'layer') {
-    body.appendChild(el('div', { class: 'empty' }, '当前引擎没有知识库（知识库来自「意识层」）'));
-    return;
-  }
 
   const searchCard = el('div', { class: 'card' });
   searchCard.appendChild(el('h3', { style: 'margin-top:0' }, '知识库检索'));
@@ -322,7 +328,7 @@ async function renderKbTab(body: HTMLElement, provider: string): Promise<void> {
   });
 
   const browse = el('div', { class: 'card' });
-  browse.appendChild(el('h3', { style: 'margin-top:0' }, '按层浏览（只读）'));
+  browse.appendChild(el('h3', { style: 'margin-top:0' }, '按层浏览（data/wiki · 可用独立 Obsidian 打开）'));
   const layerRow = el('div', { class: 'row' });
   browse.appendChild(layerRow);
   const split = el('div', { class: 'split', style: 'margin-top:12px' });
@@ -379,7 +385,7 @@ async function renderKbTab(body: HTMLElement, provider: string): Promise<void> {
   void openLayer(layers[0].name);
 }
 
-function renderControlTab(body: HTMLElement, onSaved: () => void): void {
+function renderControlTab(body: HTMLElement, sched: ScheduleStatus, onSaved: () => void): void {
   body.replaceChildren();
   void (async () => {
     const data = await api('/v1/admin/consciousness');
@@ -390,13 +396,51 @@ function renderControlTab(body: HTMLElement, onSaved: () => void): void {
     const cons = data.data?.config || {};
     const current = cons.provider || 'builtin';
     const engines: Array<{ id: string; label: string }> = data.data?.engines || [];
+    const schedule = (data.data?.maintenance?.schedule || sched || {}) as ScheduleStatus;
+
+    const statusCard = el('div', { class: 'card' });
+    statusCard.appendChild(el('h3', { style: 'margin-top:0' }, '同步回路'));
+    const times = schedule.times || {};
+    statusCard.appendChild(
+      el(
+        'div',
+        { class: 'muted', style: 'font-size:12px;line-height:1.8' },
+        `夜间任务：会话整理 ${esc(times.tidy || '-')} → 重建索引 ${esc(times.index || '-')} → 整理提升 ${esc(times.dream || '-')}；SQLite ${schedule.db?.ready ? '正常' : '不可用'}；索引 ${schedule.index?.chunks ?? 0} 块。`,
+      ),
+    );
+    const runs = schedule.lastRuns || {};
+    for (const task of ['tidy', 'index', 'dream'] as const) {
+      const rec = runs[task];
+      statusCard.appendChild(
+        el('div', { class: 'muted mono', style: 'font-size:11.5px;margin-top:4px' }, `${task}: ${rec ? `${rec.date} ${rec.startedHM}` : '尚未运行'}`),
+      );
+    }
+    const actionRow = el('div', { class: 'row', style: 'margin-top:12px' });
+    const mk = (label: string, task: string) => {
+      const btn = el('button', { class: 'btn ghost' }, label);
+      btn.addEventListener('click', async () => {
+        btn.setAttribute('disabled', 'disabled');
+        const old = btn.textContent;
+        btn.textContent = '执行中…';
+        const r = await api('/v1/admin/consciousness/maintenance', 'POST', { task });
+        btn.removeAttribute('disabled');
+        btn.textContent = old;
+        toast(r.ok ? `${label}完成` : r.error || '执行失败', !r.ok);
+        if (r.ok) onSaved();
+      });
+      return btn;
+    };
+    actionRow.appendChild(mk('立即整理会话', 'tidy'));
+    actionRow.appendChild(mk('重建索引', 'index'));
+    actionRow.appendChild(mk('立即整理提升', 'dream'));
+    statusCard.appendChild(actionRow);
+    body.appendChild(statusCard);
 
     const card = el('div', { class: 'card' });
     card.appendChild(el('h3', { style: 'margin-top:0' }, '接入引擎'));
     const descs: Record<string, string> = {
-      builtin: '代理自己维护人格与记忆：每日笔记 + 定期整理进 MEMORY/USER。',
-      layer: '直接读取独立的意识层目录（只读）：人格、每日记忆、项目档案、知识库全套可用。',
-      mem0: '人格仍由本地文档提供，记忆的写入与检索交给 Mem0 服务。',
+      builtin: '默认自带整套机制：本地人格 + 每日记忆 + 项目档案 + 知识库，SQLite 权威层与 Obsidian 镜像层自动同步。',
+      mem0: '人格与知识库仍由本地提供，记忆的写入与检索交给 Mem0 服务（不启用本地整理回路）。',
     };
     const select = el('select', {});
     for (const eng of engines) {
@@ -407,20 +451,6 @@ function renderControlTab(body: HTMLElement, onSaved: () => void): void {
     card.appendChild(el('label', {}, '人格与记忆引擎'));
     card.appendChild(select);
     const desc = el('div', { class: 'muted', style: 'font-size:12px;margin-top:6px;line-height:1.7' });
-    const syncDesc = (): void => {
-      desc.textContent = descs[select.value] || '';
-      layerBox.style.display = select.value === 'layer' ? '' : 'none';
-      mem0Box.style.display = select.value === 'mem0' ? '' : 'none';
-    };
-    card.appendChild(desc);
-
-    const layerBox = el('div');
-    layerBox.appendChild(el('label', {}, '外部意识目录（旧模式，后续版本移除）'));
-    const rootInput = el('input', { placeholder: 'data/consciousness' });
-    rootInput.value = cons.layer?.root || '';
-    layerBox.appendChild(rootInput);
-    card.appendChild(layerBox);
-
     const mem0Box = el('div');
     mem0Box.appendChild(el('label', {}, 'Mem0 服务地址'));
     const mem0Base = el('input', { placeholder: 'http://127.0.0.1:18888' });
@@ -429,7 +459,12 @@ function renderControlTab(body: HTMLElement, onSaved: () => void): void {
     mem0Box.appendChild(el('label', {}, 'Mem0 密钥（留空沿用已保存的）'));
     const mem0Key = el('input', { type: 'password', placeholder: '粘贴密钥' });
     mem0Box.appendChild(mem0Key);
+    card.appendChild(desc);
     card.appendChild(mem0Box);
+    const syncDesc = (): void => {
+      desc.textContent = descs[select.value] || '';
+      mem0Box.style.display = select.value === 'mem0' ? '' : 'none';
+    };
     select.addEventListener('change', syncDesc);
     syncDesc();
 
@@ -443,8 +478,21 @@ function renderControlTab(body: HTMLElement, onSaved: () => void): void {
     card.appendChild(resultBox);
     body.appendChild(card);
 
-    const showInfo = (info: EngineInfo): void => {
+    testBtn.addEventListener('click', async () => {
+      testBtn.setAttribute('disabled', 'disabled');
+      testBtn.textContent = '检查中…';
+      const r = await api('/v1/admin/consciousness/test', 'POST', {
+        provider: select.value,
+        baseUrl: mem0Base.value.trim(),
+      });
+      testBtn.removeAttribute('disabled');
+      testBtn.textContent = '检查连接';
       resultBox.replaceChildren();
+      if (!r.ok) {
+        resultBox.appendChild(el('div', { class: 'status-box err' }, esc(r.error || '检查失败')));
+        return;
+      }
+      const info = (r.data?.info || { ready: false }) as EngineInfo;
       if (!info.ready) {
         resultBox.appendChild(el('div', { class: 'status-box err' }, esc(info.error || '引擎未就绪')));
         return;
@@ -453,31 +501,9 @@ function renderControlTab(body: HTMLElement, onSaved: () => void): void {
       const d = info.details || {};
       if (typeof d.persona === 'number') {
         resultBox.appendChild(
-          el('div', { class: 'muted', style: 'font-size:12px;margin-top:6px' }, `人格文档 ${d.persona} 份 · 每日记忆 ${d.daily ?? 0} 篇 · 项目档案 ${d.projects ?? 0} 篇 · 知识库 ${d.kb ?? 0} 篇`),
+          el('div', { class: 'muted', style: 'font-size:12px;margin-top:6px' }, `人格文档 ${d.persona} 份 · 每日记忆 ${d.daily ?? 0} 篇 · 项目档案 ${d.projects ?? 0} 篇 · 知识库 ${d.kb ?? 0} 篇 · 索引 ${d.indexChunks ?? 0} 块`),
         );
       }
-      if (info.personaPreview) {
-        const pre = el('div', { class: 'pre', style: 'max-height:160px;margin-top:10px' });
-        pre.textContent = info.personaPreview;
-        resultBox.appendChild(pre);
-      }
-    };
-
-    testBtn.addEventListener('click', async () => {
-      testBtn.setAttribute('disabled', 'disabled');
-      testBtn.textContent = '检查中…';
-      const r = await api('/v1/admin/consciousness/test', 'POST', {
-        provider: select.value,
-        root: rootInput.value.trim(),
-        baseUrl: mem0Base.value.trim(),
-      });
-      testBtn.removeAttribute('disabled');
-      testBtn.textContent = '检查连接';
-      if (!r.ok) {
-        resultBox.replaceChildren(el('div', { class: 'status-box err' }, esc(r.error || '检查失败')));
-        return;
-      }
-      showInfo((r.data?.info || { ready: false }) as EngineInfo);
     });
 
     saveBtn.addEventListener('click', async () => {
@@ -486,7 +512,6 @@ function renderControlTab(body: HTMLElement, onSaved: () => void): void {
       const patch: any = {
         consciousness: {
           provider: select.value,
-          layer: { root: rootInput.value.trim() },
           mem0: { baseUrl: mem0Base.value.trim() },
         },
       };

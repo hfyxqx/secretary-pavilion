@@ -1,5 +1,5 @@
 import { api, el, esc } from '../shared.js';
-import { bigButton, ghostButton, markStep, statusBox, stepActions, type WizardCtx } from './run.js';
+import { bigButton, markStep, statusBox, stepActions, type WizardCtx } from './run.js';
 
 interface EngineInfo {
   id?: string;
@@ -7,7 +7,6 @@ interface EngineInfo {
   ready: boolean;
   error?: string;
   details?: Record<string, any>;
-  personaPreview?: string;
 }
 
 interface DocStat {
@@ -27,18 +26,12 @@ interface ProbeResult {
   error?: string;
 }
 
-interface Maintenance {
-  consolidateSupported?: boolean;
-  consolidateIntervalMs?: number;
-  recallTopK?: number;
-}
-
 interface ConsciousnessData {
   provider?: string;
-  config?: { layer?: { root?: string }; mem0?: { baseUrl?: string } };
+  config?: { mem0?: { baseUrl?: string } };
   preview?: string;
-  layerProbe?: EngineInfo | null;
-  maintenance?: Maintenance;
+  info?: EngineInfo;
+  maintenance?: { schedule?: { times?: { tidy?: string; index?: string; dream?: string }; db?: { ready?: boolean } } };
 }
 
 const DOC_NAMES: Record<string, string> = {
@@ -52,22 +45,16 @@ const DOC_NAMES: Record<string, string> = {
 
 const CARDS: Array<{ id: string; title: string; badge: string; desc: string }> = [
   {
-    id: 'layer',
-    title: '意识层',
-    badge: '只读接入',
-    desc: '意识 = 核心文档 + 记忆引擎的合称。直接接入现成的意识层：人格、每日记忆、项目档案、知识库全套可用；代理只读，不会改动它。',
-  },
-  {
     id: 'builtin',
-    title: '内置',
-    badge: '代理自己维护',
-    desc: '不导入现成意识：核心文档与记忆引擎都由代理本地维护，随对话与整理慢慢长出来。',
+    title: '内置意识',
+    badge: '默认自带 · 整套机制',
+    desc: '秘书阁自带的完整意识：核心文档 + 每日记忆 + 项目档案 + 知识库；SQLite 是权威层，Obsidian 知识库是镜像层，夜间三条任务自动同步与整理。',
   },
   {
     id: 'mem0',
     title: 'Mem0',
-    badge: '记忆服务',
-    desc: '核心文档仍由代理本地提供，记忆引擎换成 Mem0 服务。',
+    badge: '记忆服务（可选）',
+    desc: '人格与知识库仍由本地提供；记忆的写入与检索交给 Mem0 服务，本地的夜间整理回路不启用。',
   },
 ];
 
@@ -75,59 +62,11 @@ export async function renderStepConsciousness(ctx: WizardCtx): Promise<void> {
   const p = ctx.panel;
   const data = await api<ConsciousnessData>('/v1/admin/consciousness');
   const cons = data.data?.config || {};
-  const current = data.data?.provider || 'builtin';
-  const savedPreview = String(data.data?.preview || '');
-  const layerProbe = (data.data?.layerProbe || null) as EngineInfo | null;
-  const maintenance = (data.data?.maintenance || {}) as Maintenance;
+  const initial = data.data?.provider || 'builtin';
+  const schedule = data.data?.maintenance?.schedule || {};
 
-  let provider = current;
-  let autoNote = '';
-  if (current === 'builtin' && !savedPreview.trim() && layerProbe?.ready) {
-    provider = 'layer';
-    autoNote = '检测到本机有意识层目录，已默认选上；想用别的可以直接换。';
-  }
-
-  let layerRoot = String(cons.layer?.root || '');
+  let provider = initial === 'mem0' ? 'mem0' : 'builtin';
   let mem0Base = String(cons.mem0?.baseUrl || '');
-  let mem0Key = '';
-  let layerCustomOpen = false;
-
-  // ---------- 第一屏：卡片接入 ----------
-
-  const layerExtra = (): HTMLElement => {
-    const box = el('div');
-    const probeRow = el('div', { class: 'ec-probe' });
-    if (layerProbe?.ready) {
-      const d = layerProbe.details || {};
-      probeRow.appendChild(el('span', { class: 'tag ok' }, '检测到'));
-      probeRow.appendChild(el('span', { class: 'tag' }, `人格 ${d.persona ?? 0} 份`));
-      probeRow.appendChild(el('span', { class: 'tag' }, `每日记忆 ${d.daily ?? 0} 篇`));
-      probeRow.appendChild(el('span', { class: 'tag' }, `项目 ${d.projects ?? 0} 篇`));
-      probeRow.appendChild(el('span', { class: 'tag' }, `知识库 ${d.kb ?? 0} 篇`));
-    } else {
-      probeRow.appendChild(el('span', { class: 'tag off' }, '本机未检测到意识层'));
-    }
-    box.appendChild(probeRow);
-    const toggle = el('button', { class: 'link-toggle', type: 'button' }, layerCustomOpen ? '收起目录设置' : '自定义目录…');
-    toggle.addEventListener('click', (e) => {
-      e.stopPropagation();
-      layerCustomOpen = !layerCustomOpen;
-      drawCards();
-    });
-    box.appendChild(toggle);
-    if (layerCustomOpen) {
-      const extra = el('div', { class: 'ec-extra' });
-      extra.appendChild(el('label', {}, '意识目录'));
-      const input = el('input', { placeholder: 'data/consciousness' });
-      input.value = layerRoot;
-      input.addEventListener('input', () => {
-        layerRoot = input.value;
-      });
-      extra.appendChild(input);
-      box.appendChild(extra);
-    }
-    return box;
-  };
 
   const mem0Extra = (): HTMLElement => {
     const extra = el('div', { class: 'ec-extra' });
@@ -138,13 +77,6 @@ export async function renderStepConsciousness(ctx: WizardCtx): Promise<void> {
       mem0Base = baseIn.value;
     });
     extra.appendChild(baseIn);
-    extra.appendChild(el('label', {}, 'Mem0 密钥（可选，留空沿用已保存的）'));
-    const keyIn = el('input', { type: 'password', placeholder: '粘贴密钥' });
-    keyIn.value = mem0Key;
-    keyIn.addEventListener('input', () => {
-      mem0Key = keyIn.value;
-    });
-    extra.appendChild(keyIn);
     return extra;
   };
 
@@ -158,7 +90,6 @@ export async function renderStepConsciousness(ctx: WizardCtx): Promise<void> {
     if (selected) head.appendChild(el('span', { class: 'ec-sel' }, '✓ 已选'));
     node.appendChild(head);
     node.appendChild(el('div', { class: 'ec-desc' }, esc(card.desc)));
-    if (card.id === 'layer') node.appendChild(layerExtra());
     if (card.id === 'mem0' && selected) node.appendChild(mem0Extra());
     const select = (): void => {
       if (provider === card.id) return;
@@ -166,7 +97,7 @@ export async function renderStepConsciousness(ctx: WizardCtx): Promise<void> {
       drawCards();
     };
     node.addEventListener('click', (e) => {
-      if ((e.target as HTMLElement).closest('.ec-extra') || (e.target as HTMLElement).closest('.link-toggle')) return;
+      if ((e.target as HTMLElement).closest('.ec-extra')) return;
       select();
     });
     node.addEventListener('keydown', (e) => {
@@ -180,45 +111,39 @@ export async function renderStepConsciousness(ctx: WizardCtx): Promise<void> {
 
   const drawCards = (): void => {
     p.replaceChildren();
-    p.appendChild(el('h2', { class: 'step-title' }, '先给代理装上「自己」'));
+    p.appendChild(el('h2', { class: 'step-title' }, '先确认秘书阁的「意识」'));
     p.appendChild(
       el(
         'p',
         { class: 'step-lead' },
-        '意识是核心文档与记忆引擎的合称，决定它是谁、记得什么。挑一个来源接入——接好之后，你会先看到这份意识的全面信息（核心文档是否准确完整、之后的记忆怎么维护），再决定用不用。',
+        '意识是核心文档与记忆机制的合称，决定它是谁、记得什么。默认使用内置整套机制；接好之后，你会先看到这份意识的全面信息，再决定用不用。',
       ),
     );
 
     for (const card of CARDS) p.appendChild(makeCard(card));
 
     const resultBox = el('div');
-    if (autoNote) resultBox.appendChild(el('div', { class: 'muted', style: 'font-size:12px;margin-top:8px' }, esc(autoNote)));
     p.appendChild(resultBox);
 
-    const attachBtn = bigButton('接入这个意识');
+    const attachBtn = bigButton('检查并接入');
     p.appendChild(stepActions(attachBtn));
 
     attachBtn.addEventListener('click', async () => {
       resultBox.replaceChildren();
-      if (provider === 'layer' && !layerRoot.trim()) {
-        resultBox.appendChild(statusBox('err', '请填写意识层目录'));
-        return;
-      }
       if (provider === 'mem0' && !mem0Base.trim()) {
         resultBox.appendChild(statusBox('err', '请填写 Mem0 服务地址'));
         return;
       }
       attachBtn.disabled = true;
-      attachBtn.textContent = '接入中…';
+      attachBtn.textContent = '检查中…';
       const r = await api<ProbeResult>('/v1/admin/consciousness/test', 'POST', {
         provider,
-        root: layerRoot.trim(),
         baseUrl: mem0Base.trim(),
       });
       attachBtn.disabled = false;
-      attachBtn.textContent = '接入这个意识';
+      attachBtn.textContent = '检查并接入';
       if (!r.ok) {
-        resultBox.appendChild(statusBox('err', r.error || '接入失败'));
+        resultBox.appendChild(statusBox('err', r.error || '检查失败'));
         return;
       }
       const info = (r.data?.info || { ready: false }) as EngineInfo;
@@ -230,37 +155,22 @@ export async function renderStepConsciousness(ctx: WizardCtx): Promise<void> {
     });
   };
 
-  // ---------- 第二屏：接入后的全面信息 ----------
-
   const logicRows = (prov: string): Array<[string, string, string]> => {
-    const minutes = Math.max(1, Math.round((maintenance.consolidateIntervalMs || 0) / 60000));
-    const topK = maintenance.recallTopK || 5;
-    if (prov === 'layer') {
-      return [
-        ['每轮对话后', '收录要点', '每轮结束后由代理抽取值得记住的信息（最多 5 条），写进代理自己的本地笔记；不会写回这份意识。'],
-        ['不做整理', '整理提升', '人格、每日记忆、项目档案、知识库都由这份意识自己的维护流程管理（直接更新意识层目录），代理只读；代理的本地笔记不做提升，只用于回忆。'],
-        ['每次对话开始', '回忆注入', `代理本地笔记 + 意识层（每日 / 项目 / 知识库）一起检索，按相关度合并取前 ${topK} 条拼进上下文。`],
-      ];
-    }
     if (prov === 'mem0') {
       return [
         ['每轮对话后', '写入 Mem0', '把这一轮的对话交给 Mem0 服务，由它自己抽取与保存。'],
-        ['不做整理', '整理提升', '维护由 Mem0 服务负责，代理不在本地写笔记、也不做提升。'],
-        ['每次对话开始', '回忆注入', `向 Mem0 检索相关记忆，取前 ${topK} 条注入上下文；Mem0 不可用时退回本地笔记检索。`],
+        ['维护', '由 Mem0 负责', '秘书阁不在本地写笔记、也不做夜间整理；核心文档仍由本地提供。'],
+        ['每次对话开始', '回忆注入', '向 Mem0 检索相关记忆注入上下文；Mem0 不可用时退回本地笔记检索。'],
       ];
     }
     return [
+      ['每轮对话后', '收录要点', '代理从这一轮对话里挑出值得记住的（偏好、身份事实、重要决定、进行中的事项），追加到当天的每日笔记；同时把对话事件写入 SQLite 权威层。'],
       [
-        '每轮对话后',
-        '收录要点',
-        '代理单独请求模型，从这一轮对话里挑出值得记住的（偏好、身份事实、重要决定、进行中的事项），每轮最多 5 条，追加到当天的每日笔记。',
+        `夜间 ${schedule.times?.tidy || '23:00'} / ${schedule.times?.index || '23:15'} / ${schedule.times?.dream || '23:30'}`,
+        '三条同步任务',
+        '会话整理：把未归档对话导出为知识库「20-对话」的 md；重建索引：把意识根与知识库增量分块入 SQLite；整理提升：读最近几天每日笔记，按规则改写 MEMORY / USER 并写入 DREAMS 日志。',
       ],
-      [
-        `每 ${minutes} 分钟`,
-        '整理提升',
-        '把最近 2 天的笔记交给模型归类：事件 / 决定 / 稳定事实 → 长期记忆；偏好 / 画像 / 沟通习惯 → 关于你；整理过程 → 整理日志。同一时间只跑一份，不会重复整理。',
-      ],
-      ['每次对话开始', '回忆注入', `拿用户这句话去每日笔记里检索，最相关的前 ${topK} 条拼进上下文。`],
+      ['每次对话开始', '回忆注入', 'SQLite 索引检索 + 每日笔记词频检索合并，取最相关的前几条拼进上下文。'],
     ];
   };
 
@@ -273,7 +183,7 @@ export async function renderStepConsciousness(ctx: WizardCtx): Promise<void> {
     head.appendChild(el('span', { class: 'attach-check' }, '✓'));
     head.appendChild(el('h2', { class: 'step-title', style: 'margin:0' }, esc(`已接入：${info.label || prov}`)));
     head.appendChild(el('span', { class: 'tag ok' }, '已就绪'));
-    const changeBtn = ghostButton('更换引擎');
+    const changeBtn = bigButton('更换引擎');
     changeBtn.style.marginLeft = 'auto';
     head.appendChild(changeBtn);
     wrap.appendChild(head);
@@ -281,7 +191,7 @@ export async function renderStepConsciousness(ctx: WizardCtx): Promise<void> {
       el(
         'p',
         { class: 'step-lead', style: 'margin:8px 0 16px' },
-        '下面是它的全面信息：先检查核心文档是否准确、完整，再了解之后的记忆是怎么维护的。',
+        '下面是它的全面信息：先检查核心文档是否准确、完整，再了解之后的记忆怎么维护。',
       ),
     );
 
@@ -291,6 +201,7 @@ export async function renderStepConsciousness(ctx: WizardCtx): Promise<void> {
     if (typeof d.daily === 'number') chips.appendChild(el('span', { class: 'tag' }, `每日记忆 ${d.daily} 篇`));
     if (typeof d.projects === 'number') chips.appendChild(el('span', { class: 'tag' }, `项目档案 ${d.projects} 篇`));
     if (typeof d.kb === 'number') chips.appendChild(el('span', { class: 'tag' }, `知识库 ${d.kb} 篇`));
+    if (typeof d.indexChunks === 'number') chips.appendChild(el('span', { class: 'tag' }, `索引 ${d.indexChunks} 块`));
     if (chips.children.length) wrap.appendChild(chips);
 
     const docCard = el('div', { class: 'card' });
@@ -332,25 +243,12 @@ export async function renderStepConsciousness(ctx: WizardCtx): Promise<void> {
             pre.textContent = doc.content;
             bodyBox.appendChild(pre);
             if (doc.truncated) bodyBox.appendChild(el('div', { class: 'muted', style: 'font-size:11.5px;margin-top:6px' }, '内容较长，这里只显示前一部分；完整内容接入后可在管理台查看。'));
-          } else if (prov === 'layer') {
-            bodyBox.appendChild(el('div', { class: 'muted', style: 'font-size:12px;line-height:1.7' }, '这份意识的核心文档现在是空的或缺失，可以去意识层目录里补上。'));
           } else {
-            bodyBox.appendChild(el('div', { class: 'muted', style: 'font-size:12px;line-height:1.7' }, '现在是占位，会随着对话与整理慢慢长出来。'));
+            bodyBox.appendChild(el('div', { class: 'muted', style: 'font-size:12px;line-height:1.7' }, '这份文档现在为空，可以接入后在管理台里补上。'));
           }
         }
       });
       docCard.appendChild(rowWrap);
-    }
-
-    const allPlaceholder = prov !== 'layer' && docs.length > 0 && docs.every((x) => x.placeholder || !x.chars);
-    if (allPlaceholder) {
-      docCard.appendChild(
-        el(
-          'div',
-          { class: 'muted', style: 'font-size:12px;margin-top:10px;line-height:1.7' },
-          '内置的人格现在还是占位——它会随着第 4 步筛选与之后的定期整理慢慢长出来。想马上用现成的意识，可以点右上角「更换引擎」选意识层。',
-        ),
-      );
     }
     wrap.appendChild(docCard);
 
@@ -374,33 +272,13 @@ export async function renderStepConsciousness(ctx: WizardCtx): Promise<void> {
       logicList.appendChild(item);
     }
     flowCard.appendChild(logicList);
-
-    const minutes = Math.max(1, Math.round((maintenance.consolidateIntervalMs || 0) / 60000));
-    const line = el('div', { class: 'maint-line' });
-    let dotCls = 'off';
-    let text = '';
-    if (prov === 'builtin') {
-      const enabled = (maintenance.consolidateIntervalMs || 0) > 0 && maintenance.consolidateSupported !== false;
-      dotCls = enabled ? '' : 'warn';
-      text = enabled
-        ? `自动维护检查通过：整理功能运行中，每 ${minutes} 分钟整理一次`
-        : '自动维护检查：整理功能当前是关闭的（间隔为 0），接入后可以在管理台里开启';
-    } else if (prov === 'layer') {
-      text = '自动维护检查：不适用——整理由这份意识自己的维护流程负责（意识层目录更新即生效），代理只读不改';
-    } else {
-      text = '自动维护检查：不适用——记忆由 Mem0 服务自行管理与维护';
-    }
-    line.appendChild(el('span', { class: `maint-dot ${dotCls}`.trim() }));
-    line.appendChild(el('span', {}, esc(text)));
-    flowCard.appendChild(line);
     wrap.appendChild(flowCard);
 
     const errBox = el('div');
     wrap.appendChild(errBox);
 
     const useBtn = bigButton('就用这个意识');
-    const actions = stepActions(useBtn);
-    wrap.appendChild(actions);
+    wrap.appendChild(stepActions(useBtn));
 
     changeBtn.addEventListener('click', () => drawCards());
     useBtn.addEventListener('click', async () => {
@@ -409,12 +287,9 @@ export async function renderStepConsciousness(ctx: WizardCtx): Promise<void> {
       const patch: any = {
         consciousness: {
           provider: prov,
-          layer: { root: layerRoot.trim() },
           mem0: { baseUrl: mem0Base.trim() },
         },
       };
-      const key = mem0Key.trim();
-      if (key) patch.consciousness.mem0.apiKey = key;
       const r = await api('/v1/admin/config', 'PUT', patch);
       if (!r.ok) {
         useBtn.disabled = false;
