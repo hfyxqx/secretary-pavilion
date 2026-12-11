@@ -42,7 +42,7 @@ export async function recall(query, limit = 5) {
       const res = await fetch(`${url}/memories/search`, {
         method: 'POST',
         headers: headers(),
-        body: JSON.stringify({ query, user_id: 'intelligent-proxy', limit }),
+        body: JSON.stringify({ query, user_id: 'secretary-pavilion', limit }),
       });
       if (res.ok) {
         const json = await res.json();
@@ -72,7 +72,7 @@ export async function afterTurn({ userMsg, assistantMsg }) {
         { role: 'user', content: userMsg },
         { role: 'assistant', content: assistantMsg },
       ],
-      user_id: 'intelligent-proxy',
+      user_id: 'secretary-pavilion',
     }),
   });
   if (!res.ok) return { ok: false, error: `Mem0 add 失败 ${res.status}` };

@@ -116,7 +116,7 @@ async function runAnalyzeStreaming(
   const id = `an_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
   let result: AnalyzeResult | null = null;
   let error = '';
-  const off = window.intelligentProxy.onStreamEvent((evt: any) => {
+  const off = window.secretaryPavilion.onStreamEvent((evt: any) => {
     if (!evt || evt.id !== id) return;
     if (evt.type === 'evt') {
       const p = evt.payload || {};
@@ -129,7 +129,7 @@ async function runAnalyzeStreaming(
     }
   });
   try {
-    await window.intelligentProxy.startStream({
+    await window.secretaryPavilion.startStream({
       id,
       baseUrl: s.baseUrl,
       token: s.token,

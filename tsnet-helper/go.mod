@@ -1,4 +1,4 @@
-module intelligent-proxy-tsnet
+module secretary-pavilion-tsnet
 
 go 1.27.4
 

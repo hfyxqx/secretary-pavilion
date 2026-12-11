@@ -87,7 +87,7 @@ export async function renderStepConsciousness(ctx: WizardCtx): Promise<void> {
     autoNote = '检测到本机有意识层目录，已默认选上；想用别的可以直接换。';
   }
 
-  let layerRoot = String(cons.layer?.root || 'G:\\小墨意识层');
+  let layerRoot = String(cons.layer?.root || '');
   let mem0Base = String(cons.mem0?.baseUrl || '');
   let mem0Key = '';
   let layerCustomOpen = false;
@@ -117,8 +117,8 @@ export async function renderStepConsciousness(ctx: WizardCtx): Promise<void> {
     box.appendChild(toggle);
     if (layerCustomOpen) {
       const extra = el('div', { class: 'ec-extra' });
-      extra.appendChild(el('label', {}, '意识层目录（只读，代理不会写入）'));
-      const input = el('input', { placeholder: 'G:\\小墨意识层' });
+      extra.appendChild(el('label', {}, '意识目录'));
+      const input = el('input', { placeholder: 'data/consciousness' });
       input.value = layerRoot;
       input.addEventListener('input', () => {
         layerRoot = input.value;

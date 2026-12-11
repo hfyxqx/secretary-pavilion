@@ -415,8 +415,8 @@ function renderControlTab(body: HTMLElement, onSaved: () => void): void {
     card.appendChild(desc);
 
     const layerBox = el('div');
-    layerBox.appendChild(el('label', {}, '意识层目录（只读，代理不会写入）'));
-    const rootInput = el('input', { placeholder: 'G:\\小墨意识层' });
+    layerBox.appendChild(el('label', {}, '外部意识目录（旧模式，后续版本移除）'));
+    const rootInput = el('input', { placeholder: 'data/consciousness' });
     rootInput.value = cons.layer?.root || '';
     layerBox.appendChild(rootInput);
     card.appendChild(layerBox);

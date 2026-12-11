@@ -22,7 +22,7 @@ export async function chatRoutes(req, res, url) {
     const cfg = getConfig();
     sendJSON(res, 200, {
       object: 'list',
-      data: [{ id: cfg.upstream.model, object: 'model', owned_by: 'intelligent-proxy' }],
+      data: [{ id: cfg.upstream.model, object: 'model', owned_by: 'secretary-pavilion' }],
     });
     return true;
   }

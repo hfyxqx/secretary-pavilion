@@ -359,7 +359,7 @@ export async function adminRoutes(req, res, url) {
         ...(getConfig().upstream?.extraHeaders || {}),
       };
       if (/opencode/i.test(base) && !testHeaders['x-opencode-session']) {
-        testHeaders['x-opencode-session'] = `ses_${crypto.createHash('sha256').update('intelligent-proxy:test').digest('hex').slice(0, 32)}`;
+        testHeaders['x-opencode-session'] = `ses_${crypto.createHash('sha256').update('secretary-pavilion:test').digest('hex').slice(0, 32)}`;
       }
       const upstreamRes = await fetch(`${base}/chat/completions`, {
         method: 'POST',

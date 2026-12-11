@@ -613,7 +613,7 @@ async function analyzeCore(endId, emit) {
             { role: 'system', content: segInstruction },
             { role: 'user', content: `当前片段来自 agent 软件：${cap.software || '未知'}\n` + listing },
           ],
-          { maxTokens: 5000, timeoutMs: 120000, sessionKey: `intelligent-proxy-classify-${endId}-${Date.now()}-${start}` },
+          { maxTokens: 5000, timeoutMs: 120000, sessionKey: `secretary-pavilion-classify-${endId}-${Date.now()}-${start}` },
           (sofar) => report({ type: 'line', text: `分类中：${sofar.slice(-120)}` }),
         );
         const arr = parseIndexJSON(text);
@@ -663,7 +663,7 @@ async function analyzeCore(endId, emit) {
             { role: 'system', content: TRANSLATE_INSTRUCTION },
             { role: 'user', content: listing },
           ],
-          { maxTokens: 4500, timeoutMs: 90000, sessionKey: `intelligent-proxy-translate-${endId}-${Date.now()}-${batch[0]}` },
+          { maxTokens: 4500, timeoutMs: 90000, sessionKey: `secretary-pavilion-translate-${endId}-${Date.now()}-${batch[0]}` },
           (sofar) => report({ type: 'line', text: `翻译中：${sofar.slice(-120)}` }),
         );
         const map = parseIndexZh(text);
@@ -706,7 +706,7 @@ export async function analyzeSegmentationStreaming(endId, emit) {
 }
 
 const REPLACE_FALLBACK = [
-  '（系统提示词已由 Intelligent Proxy 统一管理。身份、人格与长期记忆会在每次对话时自动注入，此处无需重复。）',
+  '（系统提示词已由秘书阁统一管理。身份、人格与长期记忆会在每次对话时自动注入，此处无需重复。）',
   '',
   '请保留本客户端原有的界面操作、工具调用与格式约定；其余内容可以清空。',
 ].join('\n');

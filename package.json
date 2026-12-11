@@ -1,8 +1,11 @@
 {
-  "name": "intelligent-proxy",
+  "name": "secretary-pavilion",
   "private": true,
   "version": "0.1.0",
   "type": "module",
+  "engines": {
+    "node": ">=24"
+  },
   "scripts": {
     "server": "node server/src/server.js",
     "mock:upstream": "node scripts/mock-upstream.js",

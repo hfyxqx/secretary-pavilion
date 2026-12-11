@@ -125,8 +125,8 @@ export async function renderConfig(main: HTMLElement): Promise<void> {
     provider.appendChild(opt);
   }
   card.appendChild(provider);
-  card.appendChild(el('label', {}, '意识层目录（只读，代理不会写入）'));
-  const layerRoot = el('input', { placeholder: 'G:\\小墨意识层' });
+  card.appendChild(el('label', {}, '外部意识目录（旧模式，后续版本移除）'));
+  const layerRoot = el('input', { placeholder: 'data/consciousness' });
   layerRoot.value = cons.layer?.root || '';
   card.appendChild(layerRoot);
   card.appendChild(el('label', {}, 'Mem0 服务地址'));
@@ -163,7 +163,7 @@ export async function renderConfig(main: HTMLElement): Promise<void> {
   saveConn.addEventListener('click', () => {
     saveSettings({ baseUrl: baseInput.value.trim(), token: localToken.value.trim() });
     toast('已保存，正在重新连接');
-    window.dispatchEvent(new CustomEvent('intelligent-proxy:open-wizard'));
+    window.dispatchEvent(new CustomEvent('secretary-pavilion:open-wizard'));
   });
   root.appendChild(guide);
 
@@ -176,7 +176,7 @@ export async function renderConfig(main: HTMLElement): Promise<void> {
 
   rerun.addEventListener('click', async () => {
     await api('/v1/admin/setup', 'POST', { completed: false });
-    window.dispatchEvent(new CustomEvent('intelligent-proxy:open-wizard'));
+    window.dispatchEvent(new CustomEvent('secretary-pavilion:open-wizard'));
   });
 
   saveBtn.addEventListener('click', async () => {

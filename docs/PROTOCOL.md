@@ -177,7 +177,7 @@
 
 两种远程通道，均须先设置访问口令（authToken），远程接口与本地完全一致，只是地址不同：
 
-- **内置 Tailscale（默认）**：代理托管 `tools/intelligent-proxy-tsnet.exe`（Go + tsnet），把 `127.0.0.1:18787` 桥接进 tailnet（节点名默认 `intelligent-proxy`）。
+- **内置 Tailscale（默认）**：代理托管 `tools/secretary-pavilion-tsnet.exe`（Go + tsnet），把 `127.0.0.1:18787` 桥接进 tailnet（节点名默认 `secretary-pavilion`）。
   - 首次需在弹出/复制出的 Tailscale 登录链接里授权一次（或提供 `tskey-` 授权密钥免交互），状态目录 `data/tsnet/` 持久化。
   - 就绪后远程接口形如 `http://100.x.x.x:18787/v1/chat/completions`，客户端携带 `Authorization: Bearer <口令>` 即可。
 - **Cloudflare 隧道**：代理自动下载官方 cloudflared 并托管。

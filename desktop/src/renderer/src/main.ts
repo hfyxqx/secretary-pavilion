@@ -101,7 +101,7 @@ async function boot(autoTokenTried = false): Promise<void> {
     main.replaceChildren(
       bootScreen(
         '代理还没有启动',
-        '请双击桌面上的「Intelligent Proxy」图标启动本地服务，然后再点重试。',
+        '请双击桌面上的「秘书阁」图标启动本地服务，然后再点重试。',
         () => void boot(),
       ),
     );
@@ -112,7 +112,7 @@ async function boot(autoTokenTried = false): Promise<void> {
   if (!setup.ok) {
     if (setup.status === 401) {
       if (!autoTokenTried) {
-        const local = await window.intelligentProxy.getLocalToken();
+        const local = await window.secretaryPavilion.getLocalToken();
         if (local) {
           saveSettings({ token: local });
           return boot(true);
@@ -149,5 +149,5 @@ function stopExistingPoll(): void {
   void import('./wizard/run.js').then((m) => m.stopPoll());
 }
 
-window.addEventListener('intelligent-proxy:open-wizard', () => void boot());
+window.addEventListener('secretary-pavilion:open-wizard', () => void boot());
 void boot();

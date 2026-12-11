@@ -7,7 +7,7 @@ import { atomicWrite, createLogger, readFileIfExists } from './util.js';
 const log = createLogger('access');
 
 const TOOLS_DIR = path.join(REPO_ROOT, 'tools');
-const TSNET_EXE = path.join(TOOLS_DIR, 'intelligent-proxy-tsnet.exe');
+const TSNET_EXE = path.join(TOOLS_DIR, 'secretary-pavilion-tsnet.exe');
 const TSNET_DIR = path.join(DATA_DIR, 'tsnet');
 const CLOUDFLARED_EXE = path.join(TOOLS_DIR, 'cloudflared.exe');
 const ACCESS_FILE = path.join(DATA_DIR, 'access.json');
@@ -85,7 +85,7 @@ export function requireToken() {
 
 export async function generateToken() {
   const crypto = await import('node:crypto');
-  const token = `xm_${crypto.randomBytes(12).toString('hex')}`;
+  const token = `sp_${crypto.randomBytes(12).toString('hex')}`;
   await updateConfig({ authToken: token });
   return token;
 }

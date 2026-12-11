@@ -1,4 +1,4 @@
-// intelligent-proxy-tsnet: 把本地代理端口桥接进 Tailscale 网络（tsnet 内置，无需系统客户端）
+// secretary-pavilion-tsnet: 把本地代理端口桥接进 Tailscale 网络（tsnet 内置，无需系统客户端）
 // 输出协议（stdout，逐行）：
 //   AUTH_URL:<url>      需要登录时输出登录链接
 //   READY:{"ip":"...","dnsName":"..."}  加入 tailnet 完成
@@ -38,7 +38,7 @@ func envOr(key, fallback string) string {
 }
 
 func main() {
-	hostname := envOr("TSNET_HOSTNAME", "intelligent-proxy")
+	hostname := envOr("TSNET_HOSTNAME", "secretary-pavilion")
 	stateDir := envOr("TSNET_DIR", "data/tsnet")
 	target := envOr("TSNET_TARGET", "127.0.0.1:18787")
 	listenPort := envOr("TSNET_PORT", "18787")
