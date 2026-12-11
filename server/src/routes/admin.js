@@ -6,11 +6,15 @@ import * as identity from '../identity.js';
 import * as memory from '../memory/engine.js';
 import { ENGINE_META, currentProvider, getEngine } from '../engines/index.js';
 import * as builtinEngine from '../engines/builtin.js';
+import * as archiveEngine from '../consciousness/archive.js';
 import * as indexEngine from '../consciousness/index.js';
 import * as schedule from '../consciousness/schedule.js';
+import * as sessionNodes from '../consciousness/sessionNodes.js';
+import * as transcript from '../consciousness/transcript.js';
+import * as vaultEngine from '../consciousness/vault.js';
 import * as prompt from '../prompt.js';
 import { getSetup, updateSetup } from '../setup.js';
-import { getAuthFails, getRegistry, listSessions } from '../store.js';
+import { getAuthFails, getRegistry, getSession, listSessions, removeSessionJson } from '../store.js';
 import { listEndTools } from '../tools.js';
 import { estimateTokens, readJSON, sendError, sendJSON, sha256 } from '../util.js';
 
@@ -146,6 +150,72 @@ export async function adminRoutes(req, res, url) {
         editable: true,
       },
     });
+    return true;
+  }
+
+  // ---- 会话归档管理（清单 A 层） ----
+  const sessAction = /^\/v1\/admin\/sessions\/([^/]+)\/(archive|restore|pin)$/.exec(url.pathname);
+  if (sessAction && req.method === 'POST') {
+    const sid = decodeURIComponent(sessAction[1]);
+    const action = sessAction[2];
+    const body = await readJSON(req).catch(() => ({}));
+    const node = sessionNodes.nodeBySessionId(sid);
+    if (action === 'pin') {
+      if (!node) {
+        sendError(res, 404, '会话节点不存在', 'not_found');
+        return true;
+      }
+      sessionNodes.pinNode(node.session_key, Boolean(body.pinned));
+      sendJSON(res, 200, { ok: true, pinned: Boolean(body.pinned) });
+      return true;
+    }
+    if (action === 'restore') {
+      const out = await archiveEngine.restoreSession(sid);
+      sendJSON(res, out.ok ? 200 : 400, out);
+      return true;
+    }
+    // archive
+    const events = transcript.eventsFor(sid);
+    if (!events.length) {
+      sendError(res, 400, '会话没有可归档的事件', 'invalid_request_error');
+      return true;
+    }
+    const stored = await getSession(sid).catch(() => null);
+    const endId = node?.end_id || Object.keys(stored?.ends || {})[0];
+    const sessionKey = node?.session_key || sessionNodes.sessionKeyFor({ sessionId: sid, endId });
+    const exported = await vaultEngine.exportSession({
+      sessionId: sid,
+      endId,
+      events,
+      createdAt: events[0]?.createdAt,
+    });
+    const result = archiveEngine.archiveSession({ sessionId: sid, sessionKey, reason: 'archived' });
+    sessionNodes.markNodeArchived(sessionKey);
+    sendJSON(res, 200, { ok: true, path: exported, ...result });
+    return true;
+  }
+  const sessDelete = /^\/v1\/admin\/sessions\/([^/]+)$/.exec(url.pathname);
+  if (sessDelete && req.method === 'DELETE') {
+    const sid = decodeURIComponent(sessDelete[1]);
+    if (!transcript.hasEvents(sid)) {
+      sendError(res, 404, '会话没有可归档的内容', 'not_found');
+      return true;
+    }
+    const node = sessionNodes.nodeBySessionId(sid);
+    const stored = await getSession(sid).catch(() => null);
+    const endId = node?.end_id || Object.keys(stored?.ends || {})[0];
+    const sessionKey = node?.session_key || sessionNodes.sessionKeyFor({ sessionId: sid, endId });
+    const result = archiveEngine.archiveSession({ sessionId: sid, sessionKey, reason: 'deleted' });
+    archiveEngine.removeEvents(sid);
+    sessionNodes.markNodeArchived(sessionKey);
+    await removeSessionJson(sid).catch(() => {});
+    sendJSON(res, 200, { ok: true, ...result });
+    return true;
+  }
+  if (url.pathname === '/v1/admin/consciousness/archives' && req.method === 'GET') {
+    const reason = url.searchParams.get('reason') || '';
+    const limit = Number(url.searchParams.get('limit')) || 50;
+    sendJSON(res, 200, { items: archiveEngine.listArchives({ reason, limit }) });
     return true;
   }
 

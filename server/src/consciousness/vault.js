@@ -101,9 +101,10 @@ export async function readProject(name) {
 }
 
 function renderEvent(event) {
-  const text = String(event.text || '').trim();
+  const type = event.type || event.role || 'user';
+  const text = String(event.content ?? event.text ?? '').trim();
   if (!text) return '';
-  const who = event.role === 'user' ? '你' : '智能体';
+  const who = type === 'user' ? '你' : '智能体';
   const when = event.createdAt ? new Date(event.createdAt) : null;
   const stamp = when
     ? `${String(when.getHours()).padStart(2, '0')}:${String(when.getMinutes()).padStart(2, '0')}`

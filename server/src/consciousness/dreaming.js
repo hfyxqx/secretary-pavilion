@@ -232,23 +232,5 @@ export async function dream({ days } = {}) {
 }
 
 export async function tidy() {
-  if (!db.isReady()) return { skipped: 'db-unavailable' };
-  const sessions = transcript.listUnarchivedSessions();
-  const exported = [];
-  for (const session of sessions) {
-    const events = transcript.eventsFor(session.sessionId);
-    if (!events.length) continue;
-    const rel = await vault.exportSession({
-      sessionId: session.sessionId,
-      endId: session.endId,
-      events,
-      createdAt: session.createdAt,
-    });
-    if (rel) {
-      transcript.markArchived(session.sessionId, rel);
-      exported.push(rel);
-    }
-  }
-  log.info(`会话整理完成 sessions=${exported.length}`);
-  return { sessions: exported.length, files: exported.slice(0, 20) };
+  return (await import('./tidy.js')).tidy();
 }

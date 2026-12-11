@@ -1,0 +1,102 @@
+import { getConfig } from '../config.js';
+import { createLogger, estimateTokens } from '../util.js';
+import * as archive from './archive.js';
+import * as nodes from './sessionNodes.js';
+import * as transcript from './transcript.js';
+import * as vault from './vault.js';
+
+const log = createLogger('consciousness:tidy');
+
+/**
+ * 清单 6.2 会话整理：
+ *  tokens < 60k 且闲置 > 2h → 删除（先归档 reason=deleted，可恢复）
+ *  60k ≤ tokens < 100k 且闲置 > 6h → 归档
+ *  tokens ≥ 100k 且闲置 > 24h → 归档
+ * 永不处理：pinned、main 会话、protectedSessionKeys；cron/subagent 只归档不删。
+ */
+export async function tidy({ now = Date.now(), dryRun = false } = {}) {
+  const cfg = getConfig().consciousness?.tidy || {};
+  const delBelow = Number(cfg.deleteBelowTokens) || 60000;
+  const delIdle = Number(cfg.deleteIdleHours) || 2;
+  const midIdle = Number(cfg.archiveMidIdleHours) || 6;
+  const highIdle = Number(cfg.archiveHighIdleHours) || 24;
+  const highTokens = Number(cfg.highTokens) || 100000;
+  const protectEnds = new Set(cfg.protectEnds || ['main']);
+  const protectKeys = new Set(cfg.protectedSessionKeys || []);
+
+  const out = { dryRun, deleted: [], archived: [], skipped: [], protected: [] };
+
+  for (const node of nodes.allNodes()) {
+    const sid = node.current_session_id;
+    if (!sid) continue;
+    const events = transcript.eventsFor(sid);
+    if (!events.length) continue;
+    if (node.archived_at) {
+      out.skipped.push({ sessionId: sid, reason: 'already-archived' });
+      continue;
+    }
+    const tokens = events.reduce((n, e) => n + estimateTokens(e.content), 0);
+    const idleH = node.last_activity_at ? (now - node.last_activity_at) / 3600000 : Infinity;
+
+    const isCron =
+      node.kind === 'cron' ||
+      node.kind === 'subagent' ||
+      String(node.end_id || '').startsWith('cron') ||
+      String(node.session_key || '').startsWith('cron:');
+    const isMain = protectEnds.has(node.end_id) || String(node.session_key || '').endsWith(':main');
+
+    if (node.pinned_at || protectKeys.has(node.session_key) || isMain) {
+      out.protected.push({ sessionId: sid, sessionKey: node.session_key, reason: node.pinned_at ? 'pinned' : isMain ? 'main' : 'protected' });
+      continue;
+    }
+
+    let action = null;
+    if (isCron) {
+      if (idleH >= highIdle) action = 'archive';
+    } else if (tokens < delBelow && idleH > delIdle) {
+      action = 'delete';
+    } else if (tokens < highTokens && tokens >= delBelow && idleH > midIdle) {
+      action = 'archive';
+    } else if (tokens >= highTokens && idleH > highIdle) {
+      action = 'archive';
+    }
+
+    if (!action) {
+      out.skipped.push({ sessionId: sid, tokens: Math.round(tokens), idleH: Number(idleH.toFixed(2)), cron: isCron });
+      continue;
+    }
+
+    if (dryRun) {
+      (action === 'delete' ? out.deleted : out.archived).push({
+        sessionId: sid,
+        tokens: Math.round(tokens),
+        idleH: Number(idleH.toFixed(2)),
+        planned: true,
+      });
+      continue;
+    }
+
+    if (action === 'delete') {
+      const res = archive.archiveSession({ sessionId: sid, sessionKey: node.session_key, reason: 'deleted', at: now });
+      archive.removeEvents(sid);
+      nodes.markNodeArchived(node.session_key, now);
+      try {
+        const store = await import('../store.js');
+        if (typeof store.removeSessionJson === 'function') await store.removeSessionJson(sid);
+      } catch (e) {
+        log.warn('删除会话 JSON 失败:', e.message);
+      }
+      out.deleted.push({ sessionId: sid, tokens: Math.round(tokens), idleH: Number(idleH.toFixed(2)), archivedEvents: res.events });
+    } else {
+      const rel = await vault.exportSession({ sessionId: sid, endId: node.end_id, events, createdAt: events[0]?.createdAt });
+      archive.archiveSession({ sessionId: sid, sessionKey: node.session_key, reason: 'archived', at: now });
+      nodes.markNodeArchived(node.session_key, now);
+      out.archived.push({ sessionId: sid, tokens: Math.round(tokens), idleH: Number(idleH.toFixed(2)), path: rel });
+    }
+  }
+
+  log.info(
+    `tidy${dryRun ? '（dry-run）' : ''} deleted=${out.deleted.length} archived=${out.archived.length} skipped=${out.skipped.length} protected=${out.protected.length}`,
+  );
+  return out;
+}

@@ -102,6 +102,18 @@ export async function saveSession(session) {
   );
 }
 
+/** 删除会话 JSON（tidy 删除档 / 手动删除时调用；记忆权威在 transcript_events，见 archive）。 */
+export async function removeSessionJson(id) {
+  const safe = sanitizeSessionId(id);
+  sessionCache.delete(safe);
+  try {
+    await fs.unlink(path.join(SESSIONS_DIR, `${safe}.json`));
+    return true;
+  } catch (e) {
+    return e.code === 'ENOENT' ? false : Promise.reject(e);
+  }
+}
+
 export function createSession(id, endId, fingerprint) {
   const now = Date.now();
   return {
