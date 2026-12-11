@@ -100,43 +100,18 @@ export async function readProject(name) {
   return content === null ? null : { name: clean, content };
 }
 
-function renderEvent(event) {
-  const type = event.type || event.role || 'user';
-  const text = String(event.content ?? event.text ?? '').trim();
-  if (!text) return '';
-  const who = type === 'user' ? '你' : '智能体';
-  const when = event.createdAt ? new Date(event.createdAt) : null;
-  const stamp = when
-    ? `${String(when.getHours()).padStart(2, '0')}:${String(when.getMinutes()).padStart(2, '0')}`
-    : '';
-  return `**${who}**${stamp ? `（${stamp}）` : ''}\n\n${text}\n`;
-}
-
-export async function exportSession({ sessionId, endId, events, createdAt }) {
-  if (!events || !events.length) return null;
+export async function exportSession({ sessionId, endId, events: rows, createdAt }) {
+  if (!rows || !rows.length) return null;
   const base = store.vaultRoot();
-  const dir = path.join(base, '20-对话');
   const date = todayStr(createdAt ? new Date(createdAt) : new Date());
   const shortId = String(sessionId).replace(/[^A-Za-z0-9._-]/g, '').slice(0, 8) || 'session';
-  let file = path.join(dir, `${date}-${shortId}.md`);
+  let rel = `20-对话/${date}-${shortId}.md`;
   let n = 1;
-  while ((await readFileIfExists(file)) !== null) {
+  while ((await readFileIfExists(path.join(base, rel))) !== null) {
     n += 1;
-    file = path.join(dir, `${date}-${shortId}-${n}.md`);
+    rel = `20-对话/${date}-${shortId}-${n}.md`;
   }
-  const head = [
-    '---',
-    `session_id: ${sessionId}`,
-    `end_id: ${endId || ''}`,
-    `created_at: ${createdAt ? new Date(createdAt).toISOString() : ''}`,
-    `exported_at: ${new Date().toISOString()}`,
-    `messages: ${events.length}`,
-    '---',
-    '',
-    `# 会话 ${date} ${shortId}`,
-    '',
-  ].join('\n');
-  const body = events.map(renderEvent).filter(Boolean).join('\n');
-  await atomicWrite(file, `${head}${body}\n`);
-  return path.relative(base, file).replace(/\\/g, '/');
+  const { exportSessionMarkdown } = await import('./kbGateway.js');
+  const res = await exportSessionMarkdown({ sessionId, endId, events: rows, createdAt, rel });
+  return res.path;
 }

@@ -51,6 +51,7 @@ export async function ensureSkeleton() {
     'memory/dreaming/light',
     'memory/dreaming/rem',
     'memory/dreaming/deep',
+    '.dreams/session-corpus',
     'projects',
     'skills',
     'tools',
@@ -67,6 +68,9 @@ export async function ensureSkeleton() {
   const vaultDir = store.vaultRoot();
   await ensureDir(vaultDir);
   for (const layer of store.KB_LAYERS) await ensureDir(path.join(vaultDir, layer));
+  const systemDir = path.join(vaultDir, '90-系统');
+  const systemSubdirs = ['Registry', 'Events', 'Health', 'Logs/components', 'Logs/llm', 'Logs/failed'];
+  for (const sub of systemSubdirs) await ensureDir(path.join(systemDir, sub));
   const obsidianDir = path.join(vaultDir, '.obsidian');
   await ensureDir(obsidianDir);
   for (const [name, content] of Object.entries(OBSIDIAN_FILES)) {

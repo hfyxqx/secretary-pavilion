@@ -1,5 +1,6 @@
 import crypto from 'node:crypto';
 import os from 'node:os';
+import path from 'node:path';
 import * as access from '../access.js';
 import { getConfig, maskConfig, updateConfig, upstreamApiKey } from '../config.js';
 import * as identity from '../identity.js';
@@ -216,6 +217,48 @@ export async function adminRoutes(req, res, url) {
     const reason = url.searchParams.get('reason') || '';
     const limit = Number(url.searchParams.get('limit')) || 50;
     sendJSON(res, 200, { items: archiveEngine.listArchives({ reason, limit }) });
+    return true;
+  }
+  if (url.pathname === '/v1/admin/consciousness/archives/restore' && req.method === 'POST') {
+    const body = await readJSON(req).catch(() => ({}));
+    const out = await archiveEngine.restoreSession(String(body.sessionId || ''));
+    sendJSON(res, out.ok ? 200 : 400, out);
+    return true;
+  }
+  if (url.pathname === '/v1/admin/consciousness/health' && req.method === 'GET') {
+    const generate = url.searchParams.get('generate') === '1';
+    if (generate) {
+      const healthMod = await import('../consciousness/health.js');
+      const out = await healthMod.healthReport({ date: url.searchParams.get('date') || undefined });
+      sendJSON(res, 200, out);
+      return true;
+    }
+    const fs = await import('node:fs');
+    const storeMod = await import('../consciousness/store.js');
+    const healthDir = path.join(storeMod.vaultRoot(), '90-系统', 'Health');
+    const files = (await fs.promises.readdir(healthDir).catch(() => []))
+      .filter((f) => /^\d{4}-\d{2}-\d{2}\.md$/.test(f))
+      .sort();
+    const latest = files[files.length - 1] || null;
+    const content = latest ? await fs.promises.readFile(path.join(healthDir, latest), 'utf8').catch(() => '') : '';
+    sendJSON(res, 200, { latest, content });
+    return true;
+  }
+  if (url.pathname === '/v1/admin/consciousness/kb/objects' && req.method === 'GET') {
+    const registryMod = await import('../consciousness/registry.js');
+    const map = await registryMod.loadRegistry();
+    sendJSON(res, 200, { items: [...map.values()] });
+    return true;
+  }
+  if (url.pathname === '/v1/admin/consciousness/recall' && req.method === 'GET') {
+    const q = url.searchParams.get('q') || '';
+    const topK = Number(url.searchParams.get('topK')) || 8;
+    const { recallSearch, openOriginal } = await import('../consciousness/indexSearch.js');
+    const out = await recallSearch(q, { topK });
+    if (url.searchParams.get('open') === '1' && out.hits[0]) {
+      out.original = await openOriginal(out.hits[0]);
+    }
+    sendJSON(res, 200, out);
     return true;
   }
 
