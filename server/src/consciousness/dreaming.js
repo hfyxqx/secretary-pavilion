@@ -4,99 +4,119 @@ import { getConfig } from '../config.js';
 import * as identity from '../identity.js';
 import * as notes from '../memory/notes.js';
 import { callUpstreamOnce } from '../upstream.js';
-import { atomicWrite, createLogger, ensureDir, estimateTokens, readFileIfExists, todayStr, timeStr } from '../util.js';
+import { atomicWrite, createLogger, ensureDir, readFileIfExists, todayStr, timeStr } from '../util.js';
+import * as corpus from './corpus.js';
 import * as db from './db.js';
-import * as index from './index.js';
+import * as memoryWrite from './memoryWrite.js';
 import * as store from './store.js';
-import * as transcript from './transcript.js';
-import * as vault from './vault.js';
 
 const log = createLogger('consciousness:dreaming');
 
 const GEN_START = '<!-- secretary-pavilion:dreaming:diary:start -->';
 const GEN_END = '<!-- secretary-pavilion:dreaming:diary:end -->';
 
-const DREAM_INSTRUCTION = [
-  '你是记忆整理器（dreaming），不是对话助手。',
-  '输入：当前 MEMORY.md、当前 USER.md、最近几天的每日记忆笔记。',
-  '任务：从每日笔记里挑出值得进入长期记忆的内容，并给出修正/合并意图：',
-  '- memory：事件、决定、稳定事实 → 写入 MEMORY.md',
-  '- user：用户偏好、画像、沟通习惯 → 写入 USER.md',
-  '- 每条可带 replaces 数组：若某条新内容是在修正/替代已有条目，把被替代条目的关键片段放进 replaces，旧行会被删除后写入新行',
-  '- 重复或同义内容不要重复提升',
-  '- diary：本次整理的简要说明（一两句话）',
-  '只输出 JSON：{"promote":{"memory":[{"text":"...","replaces":["..."]}],"user":[{"text":"...","replaces":["..."]}]},"diary":"..."}',
-  '没有内容时用空数组。不要解释，不要 Markdown 代码块。',
+const LIGHT_INSTRUCTION = [
+  '你是梦境整理器·Light 阶段。',
+  '输入是最近两天的会话语料（每行 [会话#序号] 正文）。',
+  '任务：挑出可能值得进入长期记忆的候选，每条必须给出：',
+  '- text：一句话结论（只记一件事，不写原因）',
+  '- confidence：0–1',
+  '- kind：memory（事实/决定）或 user（关于用户的偏好/画像）',
+  '- evidence：数组，元素 {"file":"<语料路径>","line":<行号>}，必须能在输入中找到',
+  '只输出 JSON：{"candidates":[{"text":"...","confidence":0.8,"kind":"memory","evidence":[{"file":"...","line":3}]}]}',
+  '没有候选就输出 {"candidates":[]}。不要解释，不要代码块。',
+].join('\n');
+
+const REM_INSTRUCTION = [
+  '你是梦境整理器·REM 阶段。',
+  '输入是 Light 阶段的候选列表。任务：串联模式、找重复主题、找相互矛盾之处。',
+  '只输出 JSON：{"patterns":["..."],"repeatedThemes":["..."],"contradictions":["..."]}。不要解释。',
+].join('\n');
+
+const DEEP_INSTRUCTION = [
+  '你是梦境整理器·Deep 阶段。',
+  '输入是 REM 阶段结论 + 当前 MEMORY.md 与 USER.md。',
+  '任务：对候选打分并决定是否晋级。宁可空跑，也不灌垃圾；同一事实已在长期记忆里的不要重复晋级。',
+  '每条输出：{"text":"...","score":0–1,"confidence":0–1,"evidence":[{"file":"...","line":n}],"promote":true|false,"kind":"memory"|"user"}',
+  '只输出 JSON：{"scored":[...]}。',
 ].join('\n');
 
 let dreaming = false;
 
-function parseIntents(text) {
+function parseJsonBlock(text) {
+  const m = /\{[\s\S]*\}/.exec(String(text || ''));
+  if (!m) return null;
   try {
-    const m = /\{[\s\S]*\}/.exec(text);
-    if (!m) return null;
-    const obj = JSON.parse(m[0]);
-    const clean = (arr) =>
-      Array.isArray(arr)
-        ? arr
-            .filter((x) => x && typeof x.text === 'string' && x.text.trim())
-            .map((x) => ({
-              text: x.text.trim(),
-              replaces: Array.isArray(x.replaces) ? x.replaces.filter((r) => typeof r === 'string' && r.trim().length >= 4) : [],
-            }))
-        : [];
-    return {
-      memory: clean(obj?.promote?.memory),
-      user: clean(obj?.promote?.user),
-      diary: typeof obj.diary === 'string' ? obj.diary : '',
-    };
+    return JSON.parse(m[0]);
   } catch {
     return null;
   }
 }
 
-function normalizeLine(line) {
-  return line.replace(/^[-*]\s+/, '').replace(/\s+/g, ' ').trim();
+function normalizeCandidate(raw) {
+  const text = String(raw?.text || '').trim();
+  if (!text) return null;
+  const confidence = Number(raw?.confidence);
+  const evidence = Array.isArray(raw?.evidence)
+    ? raw.evidence
+        .filter((e) => e && typeof e.file === 'string' && Number.isFinite(Number(e.line)))
+        .map((e) => ({ file: String(e.file), line: Number(e.line) }))
+    : [];
+  return {
+    text,
+    confidence: Number.isFinite(confidence) ? Math.max(0, Math.min(1, confidence)) : 0,
+    kind: raw?.kind === 'user' ? 'user' : 'memory',
+    evidence,
+  };
 }
 
-function applyPromotions(current, items) {
-  const lines = current.replace(/\r?\n$/, '').split(/\r?\n/);
-  const removed = [];
-  const keptLines = lines.filter((line) => {
-    const norm = normalizeLine(line);
-    if (!norm) return true;
-    const hit = items.some((item) => item.replaces.some((r) => norm.includes(r.replace(/\s+/g, ' ').trim())));
-    if (hit) removed.push(norm);
-    return !hit;
-  });
-  const existing = new Set(keptLines.map((l) => normalizeLine(l)));
-  const added = [];
-  for (const item of items) {
-    const norm = normalizeLine(item.text);
-    if (!norm || existing.has(norm)) continue;
-    existing.add(norm);
-    added.push(`- ${item.text}`);
-  }
-  if (!added.length && !removed.length) return { text: current, added: 0, removed: 0 };
-  const stamp = `${todayStr()} ${timeStr()}`;
-  const next = [...keptLines];
-  if (added.length) {
-    next.push('', `## 整理于 ${stamp}`, ...added);
-  }
-  return { text: `${next.join('\n').replace(/\s+$/, '')}\n`, added: added.length, removed: removed.length };
+async function writeStage(date, stage, markdown) {
+  const rel = `memory/dreaming/${stage}/${date}.md`;
+  const file = path.join(store.consciousnessRoot(), rel);
+  await ensureDir(path.dirname(file));
+  await atomicWrite(file, markdown);
+  return rel;
 }
 
-function enforceBudget(text, budgetTokens) {
-  if (!budgetTokens || estimateTokens(text) <= budgetTokens) return { text, dropped: 0 };
-  const sections = text.split(/\n(?=## )/);
-  if (sections.length <= 2) return { text, dropped: 0 };
-  let dropped = 0;
-  // 保护第一个（头部）区块，从最旧的“## 整理于”区块开始淘汰
-  while (sections.length > 2 && estimateTokens(sections.join('\n')) > budgetTokens) {
-    sections.splice(1, 1);
-    dropped += 1;
-  }
-  return { text: `${sections.join('\n').replace(/\s+$/, '')}\n`, dropped };
+function renderLight(date, candidates) {
+  const body = candidates.length
+    ? candidates
+        .map(
+          (c, i) =>
+            `## 候选 ${i + 1}\n- 内容：${c.text}\n- 置信度：${c.confidence}\n- 类别：${c.kind}\n- 证据：${JSON.stringify(c.evidence)}`,
+        )
+        .join('\n\n')
+    : '（无候选：宁可空跑，也不往长期记忆里灌垃圾）';
+  return `# Light ${date}\n\n${body}\n`;
+}
+
+function renderRem(date, rem) {
+  const list = (arr) => (arr?.length ? arr.map((x) => `- ${x}`).join('\n') : '- （无）');
+  return [
+    `# REM ${date}`,
+    '',
+    '## 重复主题',
+    list(rem.repeatedThemes),
+    '',
+    '## 模式',
+    list(rem.patterns),
+    '',
+    '## 矛盾',
+    list(rem.contradictions),
+    '',
+  ].join('\n');
+}
+
+function renderDeep(date, scored) {
+  const body = scored.length
+    ? scored
+        .map(
+          (s) =>
+            `## ${s.promote ? '晋级' : '不晋级'}：${s.text}\n- score=${s.score} confidence=${s.confidence} kind=${s.kind}\n- evidence=${JSON.stringify(s.evidence)}\n${s.reason ? `- 原因：${s.reason}` : ''}`,
+        )
+        .join('\n\n')
+    : '（无打分结果）';
+  return `# Deep ${date}\n\n${body}\n`;
 }
 
 function setGeneratedRegion(text, inner) {
@@ -115,7 +135,7 @@ function generatedInner(text) {
   return text.slice(startIdx + GEN_START.length, endIdx).trim();
 }
 
-async function appendDreamDiary(line) {
+export async function appendDreamDiary(line) {
   const file = path.join(store.consciousnessRoot(), 'DREAMS.md');
   const current = (await readFileIfExists(file)) ?? '# 整理日志\n';
   const prev = generatedInner(current);
@@ -137,100 +157,145 @@ export async function snapshotCore() {
   return dir;
 }
 
-async function writeDreamArtifacts({ date, recentCount, promotions, diary }) {
-  const base = path.join(store.consciousnessRoot(), 'memory', 'dreaming');
-  const light = [
-    `# ${date} light`,
-    '',
-    `- 输入：最近 ${recentCount} 条每日笔记`,
-    `- 时间：${new Date().toISOString()}`,
-    '',
-  ].join('\n');
-  const rem = [`# ${date} rem`, '', diary || '（本次无整理说明）', ''].join('\n');
-  const deep = [
-    `# ${date} deep`,
-    '',
-    `## MEMORY 提升 ${promotions.memory.added} 条 / 修正 ${promotions.memory.removed} 条`,
-    ...promotions.memory.items.map((t) => `- ${t}`),
-    '',
-    `## USER 提升 ${promotions.user.added} 条 / 修正 ${promotions.user.removed} 条`,
-    ...promotions.user.items.map((t) => `- ${t}`),
-    '',
-  ].join('\n');
-  await atomicWrite(path.join(base, 'light', `${date}.md`), light);
-  await atomicWrite(path.join(base, 'rem', `${date}.md`), rem);
-  await atomicWrite(path.join(base, 'deep', `${date}.md`), deep);
-}
-
-export async function dream({ days } = {}) {
+/**
+ * 清单 C 层：Light → REM → Deep 三段蒸馏。
+ * 空语料 0 次模型调用；证据不可解析/置信度不足不晋级；宁可空跑。
+ */
+export async function runDreamPipeline({ date = todayStr(), dryRun = false } = {}) {
   if (!db.isReady()) return { skipped: 'db-unavailable' };
   if (dreaming) return { skipped: 'running' };
   dreaming = true;
   try {
-    const cfg = getConfig();
-    const windowDays = Math.max(1, Number(days || cfg.consciousness?.consolidateDays || 3));
-    const recent = await notes.recentNotes(windowDays, 400);
-    if (!recent.length) return { skipped: 'empty' };
+    const cfg = getConfig().consciousness?.dreaming || {};
+    const maxCandidates = Math.max(1, Number(cfg.maxCandidates) || 40);
+    const minConfidence = Number.isFinite(Number(cfg.minPromoteConfidence)) ? Number(cfg.minPromoteConfidence) : 0.6;
 
-    await snapshotCore();
-    const memoryText = await identity.readDoc('MEMORY.md');
-    const userText = await identity.readDoc('USER.md');
-    const payload = [
-      `# 当前 MEMORY.md\n${memoryText || '（空）'}`,
-      `# 当前 USER.md\n${userText || '（空）'}`,
-      `# 最近每日笔记\n${recent.join('\n')}`,
-    ].join('\n\n');
+    const slice = await corpus.buildCorpusSlice({ date });
+    if (!slice || !slice.file) {
+      log.info('梦境：无语料，空跑（不调模型）');
+      return { ok: true, skipped: 'empty', corpus: { lines: 0 } };
+    }
+    const corpusText = (await readFileIfExists(slice.file)) ?? '';
 
-    const text = await callUpstreamOnce(
+    // ---- Light ----
+    const lightText = await callUpstreamOnce(
       [
-        { role: 'system', content: DREAM_INSTRUCTION },
-        { role: 'user', content: payload },
+        { role: 'system', content: LIGHT_INSTRUCTION },
+        { role: 'user', content: `路径：${slice.path}\n\n${corpusText}` },
       ],
-      {
-        maxTokens: 1400,
-        timeoutMs: 120000,
-        sessionKey: `secretary-pavilion-dream-${Date.now()}`,
-      },
+      { maxTokens: 1400, timeoutMs: 120000, sessionKey: `sp-task:dream:light:${date}` },
     );
-    const intents = parseIntents(text);
-    if (!intents) return { skipped: 'unparsable' };
+    const lightObj = parseJsonBlock(lightText);
+    const candidates = (Array.isArray(lightObj?.candidates) ? lightObj.candidates : [])
+      .map(normalizeCandidate)
+      .filter(Boolean)
+      .slice(0, maxCandidates);
+    await writeStage(date, 'light', renderLight(date, candidates));
 
-    const mem = applyPromotions(memoryText, intents.memory);
-    const usr = applyPromotions(userText, intents.user);
-    const budget = Number(cfg.consciousness?.coreTokenBudget) || 12000;
-    const memFinal = enforceBudget(mem.text, budget);
-    const usrFinal = enforceBudget(usr.text, budget);
-    if (memFinal.text !== memoryText) await identity.writeDoc('MEMORY.md', memFinal.text, 'replace');
-    if (usrFinal.text !== userText) await identity.writeDoc('USER.md', usrFinal.text, 'replace');
+    if (!candidates.length) {
+      await writeStage(date, 'rem', renderRem(date, {}));
+      await writeStage(date, 'deep', renderDeep(date, []));
+      await appendDreamDiary(`- ${todayStr()} ${timeStr()} 梦境：Light 无候选，Promoted 0（空跑）`);
+      return { ok: true, promoted: 0, candidates: 0, skipped: 'no-candidates' };
+    }
 
-    const stamp = new Date().toISOString().slice(11, 16);
-    const diary = `- ${todayStr()} ${stamp} 整理：memory +${mem.added}/−${mem.removed}，user +${usr.added}/−${usr.removed}${intents.diary ? `；${intents.diary}` : ''}`;
-    await appendDreamDiary(diary);
-    await writeDreamArtifacts({
-      date: todayStr(),
-      recentCount: recent.length,
-      promotions: {
-        memory: { added: mem.added, removed: mem.removed, items: intents.memory.map((x) => x.text) },
-        user: { added: usr.added, removed: usr.removed, items: intents.user.map((x) => x.text) },
-      },
-      diary: intents.diary,
-    });
-
-    await index.rebuildIndex();
-    return {
-      ok: true,
-      promoted: { memory: mem.added, user: usr.added },
-      replaced: { memory: mem.removed, user: usr.removed },
-      droppedSections: { memory: memFinal.dropped, user: usrFinal.dropped },
+    // ---- REM ----
+    const remText = await callUpstreamOnce(
+      [{ role: 'system', content: REM_INSTRUCTION }, { role: 'user', content: renderLight(date, candidates) }],
+      { maxTokens: 900, timeoutMs: 120000, sessionKey: `sp-task:dream:rem:${date}` },
+    );
+    const remObj = parseJsonBlock(remText) || {};
+    const rem = {
+      patterns: Array.isArray(remObj.patterns) ? remObj.patterns.map(String) : [],
+      repeatedThemes: Array.isArray(remObj.repeatedThemes) ? remObj.repeatedThemes.map(String) : [],
+      contradictions: Array.isArray(remObj.contradictions) ? remObj.contradictions.map(String) : [],
     };
+    await writeStage(date, 'rem', renderRem(date, rem));
+
+    // ---- Deep ----
+    const deepText = await callUpstreamOnce(
+      [
+        { role: 'system', content: DEEP_INSTRUCTION },
+        {
+          role: 'user',
+          content: [
+            renderRem(date, rem),
+            '',
+            `# 当前 MEMORY.md\n${(await identity.readDoc('MEMORY.md')) || '（空）'}`,
+            `# 当前 USER.md\n${(await identity.readDoc('USER.md')) || '（空）'}`,
+          ].join('\n'),
+        },
+      ],
+      { maxTokens: 1400, timeoutMs: 120000, sessionKey: `sp-task:dream:deep:${date}` },
+    );
+    const deepObj = parseJsonBlock(deepText);
+    const rawScored = Array.isArray(deepObj?.scored) ? deepObj.scored : [];
+
+    const scored = [];
+    let promoted = 0;
+    let deduped = 0;
+    for (const raw of rawScored.slice(0, maxCandidates)) {
+      const candidate = normalizeCandidate(raw);
+      if (!candidate) continue;
+      const score = Number.isFinite(Number(raw?.score)) ? Number(raw.score) : candidate.confidence;
+      let evidenceOk = candidate.evidence.length > 0;
+      if (evidenceOk) {
+        for (const ev of candidate.evidence) {
+          if (!(await memoryWrite.resolveEvidence(ev))) {
+            evidenceOk = false;
+            break;
+          }
+        }
+      }
+      const confidenceOk = candidate.confidence >= minConfidence;
+      const wantsPromote = raw?.promote !== false;
+      const promote = wantsPromote && evidenceOk && confidenceOk && !dryRun;
+      let reason = '';
+      if (!wantsPromote) reason = '模型判定不晋级';
+      else if (!evidenceOk) reason = '证据不可解析，不晋级';
+      else if (!confidenceOk) reason = `置信度 ${candidate.confidence} < 阈值 ${minConfidence}`;
+
+      let writeResult = null;
+      if (promote) {
+        writeResult = await memoryWrite.appendMemory({
+          file: candidate.kind === 'user' ? 'USER.md' : 'MEMORY.md',
+          text: candidate.text,
+          entry: 'deep',
+          evidence: candidate.evidence,
+          confidence: candidate.confidence,
+        });
+        if (writeResult.ok && writeResult.deduped) {
+          deduped += 1;
+          reason = '长期记忆已有相同条目';
+        } else if (writeResult.ok) {
+          promoted += 1;
+        } else {
+          reason = writeResult.error || '写入失败';
+        }
+      }
+      scored.push({ ...candidate, score, promote: promote && writeResult?.ok && !writeResult?.deduped, reason });
+    }
+
+    await writeStage(date, 'deep', renderDeep(date, scored));
+    await appendDreamDiary(
+      `- ${todayStr()} ${timeStr()} 梦境：Light ${candidates.length} 候选 / REM ${rem.patterns.length + rem.repeatedThemes.length} 主题 / Deep 晋级 ${promoted}${deduped ? `（重复 ${deduped}）` : ''}（阈值 ${minConfidence}）`,
+    );
+    log.info(`梦境完成 candidates=${candidates.length} promoted=${promoted} deduped=${deduped}`);
+    return { ok: true, candidates: candidates.length, promoted, deduped, scored, corpus: { lines: slice.lines, sessions: slice.sessions }, dryRun };
   } catch (e) {
-    log.warn('整理提升失败:', e.message);
+    log.warn('梦境失败:', e.message);
     return { error: e.message };
   } finally {
     dreaming = false;
   }
 }
 
+/** 兼容旧调用：engines/builtin.consolidate / schedule 的 dream。 */
+export async function dream(opts = {}) {
+  return runDreamPipeline(opts);
+}
+
+/** 兼容旧调用：tidy 已迁移到 tidy.js。 */
 export async function tidy() {
   return (await import('./tidy.js')).tidy();
 }
