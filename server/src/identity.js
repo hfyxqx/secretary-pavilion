@@ -70,10 +70,19 @@ export async function stats() {
   return out;
 }
 
+const PLACEHOLDER_VALUES = new Set(Object.values(PLACEHOLDERS).map((s) => s.trim()));
+
+export function isPlaceholderDoc(text) {
+  return PLACEHOLDER_VALUES.has(String(text ?? '').trim());
+}
+
 export async function inputSnapshot() {
-  // 注入统一提示词的核心文档（不含整理日志）
+  // 注入统一提示词的核心文档（不含整理日志）；占位文档视为空
   const files = ['SOUL.md', 'IDENTITY.md', 'AGENTS.md', 'USER.md', 'MEMORY.md'];
   const docs = {};
-  for (const f of files) docs[f] = await readDoc(f);
+  for (const f of files) {
+    const text = await readDoc(f);
+    docs[f] = isPlaceholderDoc(text) ? '' : text;
+  }
   return docs;
 }
