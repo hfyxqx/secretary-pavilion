@@ -96,7 +96,7 @@ API Key 建议走环境变量（`UPSTREAM_API_KEY`），也可在配置页直接
 ## 核心机制
 
 - **意识根 `data/consciousness/`**：`SOUL / IDENTITY / AGENTS / USER / MEMORY / DREAMS` 六份核心文档 + `memory/YYYY-MM-DD.md` 每日记忆 + `projects/` 项目档案 + `memory/dreaming/` 整理中间产物；OpenClaw 同款空骨架（`HEARTBEAT.md`、`skills/`、`tools/`、`notes/`、`cron/jobs.json`、`channels.json`、`mcp.json`）一并就位。
-- **知识库 `data/wiki/`**：Obsidian vault，七层结构（00-规则 / 10-素材 / 20-对话 / 30-背景 / 40-知识 / 45-派生 / 50-文献 / 90-系统）。
+- **知识库 `data/wiki/`**：Obsidian vault，七层结构（00-规则 / 10-素材 / 20-对话 / 30-背景 / 40-知识 / 45-派生 / 50-文献 / 90-系统）。**新知识库从空结构开始，由维护机制逐步生长**（会话整理写入 20-对话，其余层供手工沉淀）；旧知识库内容默认不迁入。
 - **SQLite 权威层 `data/state/consciousness.sqlite`**（node:sqlite，WAL）：会话与对话事件、记忆分块索引、任务状态。
 - **同步回路**：回合结束 → 每日记忆 + transcript 入库；夜间 23:00 会话整理（导出知识库 20-对话）/ 23:15 重建索引 / 23:30 整理提升（按规则**改写** MEMORY、USER，写 DREAMS 与 dreaming 产物），时间可在设置页调整，也可在「意识机制 → 控制」手动触发。
 - **检索**：SQLite 索引检索 + 每日笔记词频检索合并注入上下文。
@@ -115,7 +115,8 @@ node scripts/import-consciousness.js --source "X:\path\to\意识层" --apply    
 node scripts/import-consciousness.js --source ... --apply --backfill-sessions # 同时回填历史会话
 ```
 
-- 源目录只读；人格 → 意识根、每日记忆 → `memory/`、项目 → `projects/`、知识库 → `data/wiki/` 同名层
+- 源目录只读；人格 → 意识根、每日记忆 → `memory/`、项目 → `projects/`、源根参考文档 → `consciousness/_imported/`
+- **知识库默认不迁入**：`data/wiki` 保持七层空结构，由内置维护机制逐步写入；确需搬旧知识库时加 `--include-kb`
 - 默认跳过样本自带的运行时工具（`_internal`、exe、管线/脚本/服务、`__pycache__`、`90-系统/Scripts`）
 - 已存在同名文件默认不覆盖（`--force` 强制）；报告写入 `data/migrate-report.md`
 
@@ -125,4 +126,4 @@ node scripts/import-consciousness.js --source ... --apply --backfill-sessions # 
 
 ## 验证状态
 
-本地闭环已通过：无工具对话、工具调用→执行→回填→终答、流式帧与进度事件、意识骨架 bootstrap、迁移导入（435 文件）、历史会话回填、tidy/index/dream 夜间回路、跨层检索、独立 Obsidian 隔离（系统实例零触碰）。真实双端联调与 Mem0 接入按计划留待下一阶段。
+本地闭环已通过：无工具对话、工具调用→执行→回填→终答、流式帧与进度事件、意识骨架 bootstrap、迁移导入（人格/记忆/项目 136 文件）、历史会话回填、tidy/index/dream 夜间回路、跨层检索、独立 Obsidian 隔离（系统实例零触碰）；知识库为空结构，由机制按对话逐步写入。真实双端联调与 Mem0 接入按计划留待下一阶段。

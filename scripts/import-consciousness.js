@@ -1,10 +1,12 @@
 #!/usr/bin/env node
 // 一次性意识迁移：把外部意识层内容搬进本项目（只读源）。
+// 默认只迁「人格 + 记忆（每日/项目）+ 参考文档」；知识库保持项目自己的空结构，
+// 由内置维护机制（会话导出 / 手工笔记）逐步生长。确需把旧知识库一并搬入时加 --include-kb。
 // 用法：
 //   node scripts/import-consciousness.js --source "X:\path\to\意识层"            # dry-run，只出报告
 //   node scripts/import-consciousness.js --source "X:\path\to\意识层" --apply    # 实际复制
 //   node scripts/import-consciousness.js --source ... --apply --backfill-sessions
-//   node scripts/import-consciousness.js --source ... --apply --force --include-scripts
+//   node scripts/import-consciousness.js --source ... --apply --force --include-scripts --include-kb
 import path from 'node:path';
 import { promises as fs } from 'node:fs';
 import { loadConfig, REPO_ROOT } from '../server/src/config.js';
@@ -20,13 +22,14 @@ const PLACEHOLDER_RE =
   /（空。由秘书阁在运行时整理。）|（空。由整理流程维护。）|（空。整理日志记录于此。）|（空。由智能体在运行时按自己的方式整理。）|（空。由记忆整理流程自动维护。）|（空。整理过程记录于此。）/;
 
 function parseArgs(argv) {
-  const args = { source: '', apply: false, force: false, includeScripts: false, backfillSessions: false, report: '' };
+  const args = { source: '', apply: false, force: false, includeScripts: false, includeKb: false, backfillSessions: false, report: '' };
   for (let i = 0; i < argv.length; i += 1) {
     const a = argv[i];
     if (a === '--source') args.source = argv[++i] || '';
     else if (a === '--apply') args.apply = true;
     else if (a === '--force') args.force = true;
     else if (a === '--include-scripts') args.includeScripts = true;
+    else if (a === '--include-kb') args.includeKb = true;
     else if (a === '--backfill-sessions') args.backfillSessions = true;
     else if (a === '--report') args.report = argv[++i] || '';
   }
@@ -102,12 +105,14 @@ async function main() {
     plan.push({ src: f, dst: path.join(root, 'projects', path.basename(f)), category: 'projects' });
   }
 
-  // 4) 知识库 7 层 → data/wiki 同名层
-  for (const layer of store.KB_LAYERS) {
-    const layerDir = path.join(source, '知识库', layer);
-    for (const f of await walkFiles(layerDir, args)) {
-      const rel = relPosix(layerDir, f);
-      plan.push({ src: f, dst: path.join(vault, layer, rel), category: 'kb' });
+  // 4) 知识库：默认不迁入（项目知识库从空结构开始，由维护机制生长）；--include-kb 才搬
+  if (args.includeKb) {
+    for (const layer of store.KB_LAYERS) {
+      const layerDir = path.join(source, '知识库', layer);
+      for (const f of await walkFiles(layerDir, args)) {
+        const rel = relPosix(layerDir, f);
+        plan.push({ src: f, dst: path.join(vault, layer, rel), category: 'kb' });
+      }
     }
   }
 
@@ -156,7 +161,7 @@ async function main() {
     '',
     `- 时间：${new Date().toISOString()}`,
     `- 源：\`${source}\``,
-    `- 模式：${args.apply ? 'apply（已写入）' : 'dry-run（未写入）'}${args.force ? ' + force' : ''}${args.includeScripts ? ' + include-scripts' : ''}`,
+    `- 模式：${args.apply ? 'apply（已写入）' : 'dry-run（未写入）'}${args.force ? ' + force' : ''}${args.includeScripts ? ' + include-scripts' : ''}${args.includeKb ? ' + include-kb' : ''}`,
     `- 目标：\`${root}\` + \`${vault}\``,
     '',
     '## 计数',
@@ -180,6 +185,10 @@ async function main() {
     '## 默认跳过（样本运行时工具，不属于意识内容）',
     '',
     ...skippedDirs.map((s) => `- ${s}`),
+    '',
+    '## 知识库',
+    '',
+    args.includeKb ? '- 已按 --include-kb 迁移知识库内容到 data/wiki 同名层' : '- 未迁移：项目知识库保持七层空结构，由内置维护机制逐步写入（需要时用 --include-kb）',
     '',
     '## 核心文档 hash（sha256 前16位）',
     '',
