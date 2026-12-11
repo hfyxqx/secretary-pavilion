@@ -45,7 +45,9 @@ if (-not (Test-Path $jsonFile)) {
     ts   = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
     open = $true
   }
-  @{ vaults = @{ $id = $entry } } | ConvertTo-Json -Depth 6 | Set-Content -Path $jsonFile -Encoding UTF8
+  # Write UTF-8 WITHOUT BOM: Obsidian's JSON.parse rejects a leading BOM and treats the profile as empty.
+  $json = @{ vaults = @{ $id = $entry } } | ConvertTo-Json -Depth 6
+  [IO.File]::WriteAllText($jsonFile, $json, (New-Object System.Text.UTF8Encoding($false)))
   Write-Output "Vault registration written: $jsonFile"
 } else {
   Write-Output "obsidian.json already exists, left untouched: $jsonFile"

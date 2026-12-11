@@ -1,4 +1,4 @@
-# 生成桌面快捷方式：秘书阁（启动全部服务）与 秘书阁知识库（独立 Obsidian vault）
+﻿# 生成桌面快捷方式：秘书阁（启动全部服务）与 秘书阁知识库（独立 Obsidian vault）
 # 中文名用字符码构造，避免 PowerShell 5.1 以 ANSI 读取无 BOM 脚本时乱码。
 function Chars([int[]]$codes) {
   $s = ''
