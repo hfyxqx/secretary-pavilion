@@ -83,30 +83,31 @@ export async function deleteObject(rel, { reason = 'deleted' } = {}) {
   return { ok: true, uid: fm.uid || null };
 }
 
-/** 会话导出（20-对话）走网关：带 uid/session_id/source 的 frontmatter。 */
+/** 会话导出（20-对话）走网关：命名按导出日，frontmatter/正文按规则层格式。 */
 export async function exportSessionMarkdown({ sessionId, endId, events: rows, createdAt, rel }) {
-  const body = rows
+  const iso = (t) => (t ? new Date(t).toISOString() : '');
+  const blocks = rows
     .map((evt) => {
       const type = evt.type || evt.role || 'user';
       const text = String(evt.content ?? evt.text ?? '').trim();
       if (!text) return '';
-      const when = evt.createdAt ? new Date(evt.createdAt) : null;
-      const stamp = when
-        ? `${String(when.getHours()).padStart(2, '0')}:${String(when.getMinutes()).padStart(2, '0')}`
-        : '';
-      return `**${type === 'user' ? '你' : '智能体'}**${stamp ? `（${stamp}）` : ''}\n\n${text}\n`;
+      const who = type === 'user' ? '🧑 用户' : '🌙 智能体';
+      return `## ${who} *(${iso(evt.createdAt)})*\n\n${text}\n`;
     })
-    .filter(Boolean)
-    .join('\n');
+    .filter(Boolean);
+  const body = ['> 原始存档：代理会话 SQLite（完整原文，未加工）', '', blocks.join('\n---\n\n')].join('\n');
+  const title = `会话 ${new Date(createdAt || Date.now()).toISOString().slice(0, 10)} ${String(sessionId).slice(0, 8)}`;
   return writeObject({
     relPath: rel,
-    content: `# 会话 ${new Date(createdAt || Date.now()).toISOString().slice(0, 10)} ${String(sessionId).slice(0, 8)}\n\n${body}\n`,
+    content: body,
     type: 'conversation',
     source: 'session',
     extra: {
+      title,
+      created: createdAt ? new Date(createdAt).toISOString() : '',
+      archived: true,
       session_id: sessionId,
       end_id: endId || '',
-      created_at: createdAt ? new Date(createdAt).toISOString() : '',
       exported_at: new Date().toISOString(),
       messages: rows.length,
     },

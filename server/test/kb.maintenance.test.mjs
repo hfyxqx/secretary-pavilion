@@ -13,6 +13,9 @@ test('知识库网关 + 六步维护 + 健康只读 + 备份 + 事件死信', as
   const mock = await startMockServer(async (req, res, body) => {
     const sys = body.messages?.find((m) => m.role === 'system')?.content || '';
     if (sys.includes('主题派生器')) {
+      const paths = [...String(body.messages?.find((m) => m.role === 'user')?.content || '').matchAll(/路径：(.+)/g)]
+        .map((m) => m[1].trim())
+        .slice(0, 3);
       res.writeHead(200, { 'Content-Type': 'application/json' });
       res.end(
         JSON.stringify({
@@ -21,7 +24,7 @@ test('知识库网关 + 六步维护 + 健康只读 + 备份 + 事件死信', as
               index: 0,
               message: {
                 role: 'assistant',
-                content: JSON.stringify({ pages: [{ title: '主题甲', content: '# 主题甲\n\n结论先行。', sources: [] }] }),
+                content: JSON.stringify({ pages: [{ title: '主题甲', content: '# 主题甲\n\n结论先行。', sources: paths }] }),
               },
             },
           ],
@@ -89,8 +92,9 @@ test('知识库网关 + 六步维护 + 健康只读 + 备份 + 事件死信', as
     // e) 空段：只有 frontmatter 的 md
     const emptyRes = await gateway.writeObject({ layer: '40-知识', name: '空段', content: '', type: 'note' });
 
-    // g-输入：主题派生素材
+    // g-输入：主题派生素材（需 ≥2 个可解析来源）
     await gateway.writeObject({ layer: '40-知识', name: '素材甲', content: '# 素材甲\n\n可用于派生的知识。', type: 'note' });
+    await gateway.writeObject({ layer: '40-知识', name: '素材乙', content: '# 素材乙\n\n另一份背景资料。', type: 'note' });
 
     const result = await maintenance.runDailyMaintenance();
     assert.equal(result.ok, true, JSON.stringify(result.steps));
@@ -117,10 +121,12 @@ test('知识库网关 + 六步维护 + 健康只读 + 备份 + 事件死信', as
     const after = await registry.loadRegistry();
     assert.equal(after.get(anyObj.uid).path, anyObj.path, '注册表应以文件 uid 为准恢复');
 
-    // g) 主题派生（mock）
-    const derivedFile = path.join(vaultRoot, '45-派生', '主题甲.md');
-    assert.ok(fs.existsSync(derivedFile), '主题派生应写入 45-派生');
-    assert.match(fs.readFileSync(derivedFile, 'utf8'), /uid: obj_/);
+    // g) 主题派生（mock；规则：≥2 来源、写入 Synthesis/）
+    const derivedFile = path.join(vaultRoot, '45-派生', 'Synthesis', '主题甲.md');
+    assert.ok(fs.existsSync(derivedFile), '主题派生应写入 45-派生/Synthesis');
+    const derivedText = fs.readFileSync(derivedFile, 'utf8');
+    assert.match(derivedText, /uid: obj_/);
+    assert.match(derivedText, /sources: obj_[^,\n]+, ?obj_/, '派生页需挂 ≥2 个源 uid');
 
     // h) 健康巡检只读：DB total_changes 与 md 集合不变（仅新增 Health 报告）
     const mdBefore = new Set(

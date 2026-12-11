@@ -69,6 +69,8 @@ export async function collectKbDocs() {
   for (const layer of KB_INDEX_LAYERS) {
     const files = await vault.listMd(path.join(root, layer));
     for (const full of files) {
+      // 分区 README 是给人导航的指针，不作为知识入库
+      if (path.basename(full).toLowerCase() === 'readme.md') continue;
       let st;
       try {
         st = await fs.stat(full);

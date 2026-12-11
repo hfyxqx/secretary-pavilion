@@ -54,6 +54,45 @@ async function scanLayers(layers) {
   return items;
 }
 
+/** 结构 lint（规则层要求：只报告不修改）。 */
+export async function lintStructure() {
+  const root = store.vaultRoot();
+  const fs = await import('node:fs');
+  const findings = { L1: [], L2: [], L3: [], L4: [], L5: [] };
+  for (const layer of store.KB_LAYERS) {
+    // 00-规则（规则）与 90-系统（可重建的自动区）免检；README 是导航指针
+    if (layer === '00-规则' || layer === '90-系统') continue;
+    for (const full of await vault.listMd(path.join(root, layer))) {
+      if (path.basename(full).toLowerCase() === 'readme.md') continue;
+      const text = await readFileIfExists(full);
+      if (text === null) continue;
+      const fm = registry.parseFrontmatter(text);
+      const rel = path.relative(root, full).replace(/\\/g, '/');
+      if (!fm.uid) findings.L1.push(rel);
+      if (layer === '20-对话' && fm.source === 'session' && String(fm.archived) !== 'true') findings.L2.push(rel);
+      if (layer === '20-对话') {
+        const fmDate = String(fm.created || '').slice(0, 10);
+        const nameDate = (/^(\d{4}-\d{2}-\d{2})-/.exec(path.basename(full)) || [])[1];
+        if (fmDate && nameDate && fmDate !== nameDate) findings.L5.push(rel);
+      }
+    }
+  }
+  const rootEntries = await fs.promises.readdir(root, { withFileTypes: true }).catch(() => []);
+  for (const ent of rootEntries) {
+    if (ent.name.startsWith('.')) continue;
+    if (!store.KB_LAYERS.includes(ent.name)) findings.L3.push(ent.name);
+  }
+  for (const layer of store.KB_LAYERS) {
+    if ((await vault.listMd(path.join(root, layer))).length === 0) findings.L4.push(layer);
+  }
+  return {
+    warn: findings.L1.length + findings.L3.length,
+    error: findings.L2.length,
+    info: findings.L4.length + findings.L5.length,
+    findings,
+  };
+}
+
 const THEME_INSTRUCTION = [
   '你是主题派生器。',
   '输入是若干知识库原文（每段以“路径：<rel>”开头）。',
@@ -238,6 +277,14 @@ export async function runDailyMaintenance({ date = todayStr(), dryRun = false } 
     result.steps.indexPurge = { ok: false, error: e.message };
   }
 
+  // 5b) 结构 lint（只报告不修改）
+  try {
+    const lint = await lintStructure();
+    result.steps.lint = { ok: true, warn: lint.warn, error: lint.error, info: lint.info, findings: lint.findings };
+  } catch (e) {
+    result.steps.lint = { ok: false, error: e.message };
+  }
+
   // 6) 主题派生（每轮限 N 页）
   try {
     const maxPages = Math.max(0, Number(getConfig().consciousness?.knowledge?.themesPerRun) || 0);
@@ -247,6 +294,7 @@ export async function runDailyMaintenance({ date = todayStr(), dryRun = false } 
       result.steps.themes = { ok: true, dryRun: true };
     } else {
       const inputs = (await scanLayers(['40-知识', '50-文献']))
+        .filter((item) => path.basename(item.rel).toLowerCase() !== 'readme.md')
         .sort((a, b) => b.mtime - a.mtime)
         .slice(0, 6);
       if (!inputs.length) {
@@ -266,21 +314,34 @@ export async function runDailyMaintenance({ date = todayStr(), dryRun = false } 
         );
         const obj = parseJson(text);
         const pages = Array.isArray(obj?.pages) ? obj.pages.slice(0, maxPages) : [];
+        const regMap = await registry.loadRegistry();
+        const uidByPath = new Map();
+        for (const entry of regMap.values()) {
+          if (entry?.path && entry?.uid) uidByPath.set(String(entry.path).replace(/\\/g, '/'), entry.uid);
+        }
         const written = [];
+        const skipped = [];
         for (const page of pages) {
           const title = String(page?.title || '').trim();
           if (!title) continue;
+          const sourcePaths = Array.isArray(page?.sources) ? page.sources.map((s) => String(s).replace(/\\/g, '/')) : [];
+          const sourceUids = sourcePaths.map((p) => uidByPath.get(p)).filter(Boolean);
+          if (sourceUids.length < 2) {
+            // 规则：每页至少 2 个可解析来源
+            skipped.push(title);
+            continue;
+          }
+          const safeTitle = title.replace(/[\\/:*?"<>|]/g, '-').trim();
           const res = await kbGateway.writeObject({
-            layer: '45-派生',
-            name: title,
+            relPath: `45-派生/Synthesis/${safeTitle}.md`,
             content: String(page?.content || ''),
             type: 'derived',
             source: 'derived',
-            extra: { sources: (page?.sources || []).join(',') },
+            extra: { sources: sourceUids.join(','), needs_review: 'false' },
           });
           written.push(res.path);
         }
-        result.steps.themes = { ok: true, pages: written.length, paths: written };
+        result.steps.themes = { ok: true, pages: written.length, paths: written, skipped };
       }
     }
   } catch (e) {

@@ -72,7 +72,8 @@ function startMock() {
         ],
       });
     } else if (sys.includes('主题派生器')) {
-      content = JSON.stringify({ pages: [{ title: 'E2E 派生页', content: '# E2E 派生页\n\n结论先行。', sources: [] }] });
+      const paths = [...String(user).matchAll(/路径：(.+)/g)].map((m) => m[1].trim()).slice(0, 3);
+      content = JSON.stringify({ pages: [{ title: 'E2E 派生页', content: '# E2E 派生页\n\n结论先行。', sources: paths }] });
     } else if (sys.includes('画像回顾器')) {
       content = JSON.stringify({ user: [{ text: '用户重视可恢复性', confidence: 0.9, evidence: [{ file: 'memory/x.md', line: 1 }] }] });
     }
@@ -147,10 +148,11 @@ async function main() {
 
     const gateway = await import('../server/src/consciousness/kbGateway.js');
     await gateway.writeObject({ layer: '40-知识', name: 'E2E 素材', content: '# E2E 素材\n\n用于主题派生的背景资料。', type: 'note' });
+    await gateway.writeObject({ layer: '40-知识', name: 'E2E 素材二', content: '# E2E 素材二\n\n第二份背景资料。', type: 'note' });
 
     const k = await maintenance.runDailyMaintenance();
     check('知识库六步维护', k.ok, k.failedSteps?.join(',') || '');
-    check('主题派生写入', fs.existsSync(path.join(tmp, 'wiki', '45-派生', 'E2E 派生页.md')));
+    check('主题派生写入', fs.existsSync(path.join(tmp, 'wiki', '45-派生', 'Synthesis', 'E2E 派生页.md')));
 
     const d = await dreaming.runDreamPipeline({ date: todayStr() });
     check('梦境三段晋级', d.promoted >= 1, `promoted=${d.promoted}`);

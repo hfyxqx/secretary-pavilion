@@ -154,7 +154,20 @@ export async function healthReport({ date = todayStr() } = {}) {
     checks.push({ name: '规则查重', ok: false, detail: e.message });
   }
 
-  // 8) 组件日志滚动状态
+  // 8) 结构 lint（只读，规则层要求）
+  try {
+    const maintenanceMod = await import('./maintenance.js');
+    const lint = await maintenanceMod.lintStructure();
+    checks.push({
+      name: '结构 lint',
+      ok: lint.error === 0 && lint.warn === 0,
+      detail: `warn=${lint.warn} error=${lint.error} info=${lint.info}`,
+    });
+  } catch (e) {
+    checks.push({ name: '结构 lint', ok: false, detail: e.message });
+  }
+
+  // 9) 组件日志滚动状态
   try {
     const dir = path.join(store.vaultRoot(), '90-系统', 'Logs', 'components');
     const files = await fs.readdir(dir).catch(() => []);

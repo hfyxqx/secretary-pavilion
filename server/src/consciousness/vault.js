@@ -103,7 +103,8 @@ export async function readProject(name) {
 export async function exportSession({ sessionId, endId, events: rows, createdAt }) {
   if (!rows || !rows.length) return null;
   const base = store.vaultRoot();
-  const date = todayStr(createdAt ? new Date(createdAt) : new Date());
+  // 命名规则：日期 = 导出日（不是会话开始日）
+  const date = todayStr();
   const shortId = String(sessionId).replace(/[^A-Za-z0-9._-]/g, '').slice(0, 8) || 'session';
   let rel = `20-对话/${date}-${shortId}.md`;
   let n = 1;

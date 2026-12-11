@@ -65,8 +65,11 @@ async function scanVaultObjects() {
   const root = store.vaultRoot();
   const map = new Map();
   for (const layer of store.KB_LAYERS) {
+    // 00-规则（人维护的规则）与 90-系统（可重建的自动区）不是网关对象
+    if (layer === '00-规则' || layer === '90-系统') continue;
     const files = await vault.listMd(path.join(root, layer));
     for (const full of files) {
+      if (path.basename(full).toLowerCase() === 'readme.md') continue;
       const text = await readFileIfExists(full);
       if (text === null) continue;
       const fm = parseFrontmatter(text);

@@ -91,6 +91,8 @@ function decide(messages) {
     };
   }
   if (sys.includes('主题派生器')) {
+    const src = messages.find((m) => m.role === 'user')?.content || '';
+    const paths = [...src.matchAll(/路径：(.+)/g)].map((m) => m[1].trim()).slice(0, 3);
     return {
       kind: 'text',
       content: JSON.stringify({
@@ -98,7 +100,7 @@ function decide(messages) {
           {
             title: 'mock 派生：测试主题',
             content: '# mock 派生：测试主题\n\n由 mock 生成的派生页。',
-            sources: [],
+            sources: paths,
           },
         ],
       }),
