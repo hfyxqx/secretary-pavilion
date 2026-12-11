@@ -2,7 +2,8 @@ import http from 'node:http';
 import { resumeAccessOnBoot } from './access.js';
 import { getConfig, loadConfig } from './config.js';
 import { getAuthFails, initData, loadRegistry, recordAuthFail } from './store.js';
-import { ensureIdentity, setCoreChangeListener } from './identity.js';
+import { setCoreChangeListener } from './identity.js';
+import { ensureSkeleton } from './consciousness/bootstrap.js';
 import * as prompt from './prompt.js';
 import { recoverPending } from './inbound.js';
 import { startConsolidateSchedule } from './memory/engine.js';
@@ -75,7 +76,7 @@ async function main() {
   await loadConfig();
   await initData();
   await loadRegistry();
-  await ensureIdentity();
+  await ensureSkeleton();
   setCoreChangeListener(() => prompt.scheduleUnify());
   const aborted = await recoverPending();
   startConsolidateSchedule();

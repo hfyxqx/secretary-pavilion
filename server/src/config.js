@@ -30,7 +30,12 @@ export const DEFAULTS = {
   unifyMaxTokens: 4096,
   consciousness: {
     provider: 'builtin',
-    layer: { root: 'G:\\小墨意识层' },
+    root: 'data/consciousness',
+    vault: 'data/wiki',
+    db: 'data/state/consciousness.sqlite',
+    schedule: { enabled: true, tidy: '23:00', index: '23:15', dream: '23:30', catchUp: true },
+    consolidateDays: 3,
+    coreTokenBudget: 12000,
     mem0: { baseUrl: '', apiKey: '' },
   },
   consolidateIntervalMs: 1800000,
@@ -48,6 +53,25 @@ function deepMerge(base, patch) {
   return out;
 }
 
+function normalizeConsciousness() {
+  const c = (config.consciousness ||= {});
+  let changed = false;
+  if (c.provider === 'layer') {
+    c.provider = 'builtin';
+    changed = true;
+    console.warn('[config] provider=layer 已废弃，已迁移为 builtin（本地内置意识）');
+  }
+  if ('layer' in c) {
+    delete c.layer;
+    changed = true;
+  }
+  if (!c.mem0) {
+    c.mem0 = { baseUrl: '', apiKey: '' };
+    changed = true;
+  }
+  return changed;
+}
+
 export async function loadConfig() {
   const text = await readFileIfExists(CONFIG_FILE);
   if (text) {
@@ -56,6 +80,9 @@ export async function loadConfig() {
     } catch (e) {
       console.error('[config] config.json 解析失败，使用默认配置:', e.message);
     }
+  }
+  if (normalizeConsciousness()) {
+    await atomicWrite(CONFIG_FILE, JSON.stringify(config, null, 2));
   }
   return config;
 }
@@ -66,6 +93,7 @@ export function getConfig() {
 
 export async function updateConfig(patch) {
   config = deepMerge(config, patch);
+  normalizeConsciousness();
   await atomicWrite(CONFIG_FILE, JSON.stringify(config, null, 2));
   return config;
 }

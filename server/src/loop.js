@@ -288,7 +288,7 @@ export async function handleChat(req, res, body) {
     }
 
     if (lastCleanContent.trim()) {
-      flushTurn({ userMsg: latestUserContent, assistantMsg: lastCleanContent, endId }).catch(() => {});
+      flushTurn({ userMsg: latestUserContent, assistantMsg: lastCleanContent, endId, sessionId: session.id }).catch(() => {});
     }
   } catch (e) {
     if (sse && !sse.closed) {

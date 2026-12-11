@@ -1,5 +1,6 @@
 import { getConfig } from '../config.js';
-import { getEngine } from '../engines/index.js';
+import { currentProvider, getEngine } from '../engines/index.js';
+import * as schedule from '../consciousness/schedule.js';
 import { createLogger } from '../util.js';
 
 const log = createLogger('memory');
@@ -26,21 +27,15 @@ export async function noteText(date) {
   return getEngine().notesRead(date);
 }
 
-let consolidateTimer = null;
-
 export function startConsolidateSchedule() {
-  stopConsolidateSchedule();
-  const interval = getConfig().consolidateIntervalMs || 0;
-  const engine = getEngine();
-  if (interval > 0 && engine.consolidate) {
-    consolidateTimer = setInterval(() => {
-      consolidate().catch((e) => log.warn('定时整理失败:', e.message));
-    }, interval);
-    if (consolidateTimer.unref) consolidateTimer.unref();
+  if (currentProvider() === 'builtin') {
+    schedule.start();
+    return;
   }
+  // mem0 模式没有本地整理回路，夜间任务不启动
+  log.info('当前为 mem0 记忆服务模式，不启动本地整理调度');
 }
 
 export function stopConsolidateSchedule() {
-  if (consolidateTimer) clearInterval(consolidateTimer);
-  consolidateTimer = null;
+  schedule.stop();
 }

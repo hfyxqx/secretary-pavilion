@@ -63,7 +63,7 @@ export async function buildContext(session, { requesterEnd, latestUserContent })
     const { search } = await import('./memory/engine.js');
     const hits = await search(latestUserContent || '', getConfig().memoryRecallTopK || 5);
     if (hits.length) {
-      recallBlock = `【相关记忆】\n${hits.map((h) => `- (${h.date}) ${h.line}`).join('\n')}`;
+      recallBlock = `【相关记忆（每日/项目/知识库/索引）】\n${hits.map((h) => `- (${h.date}) ${h.line}`).join('\n')}`;
     }
   } catch {
     // 记忆检索失败不阻断

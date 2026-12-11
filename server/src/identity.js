@@ -2,16 +2,16 @@ import path from 'node:path';
 import { DATA_DIR } from './config.js';
 import { atomicWrite, ensureDir, estimateTokens, readFileIfExists, sha256 } from './util.js';
 
-export const IDENTITY_DIR = path.join(DATA_DIR, 'identity');
+export const IDENTITY_DIR = path.join(DATA_DIR, 'consciousness');
 export const CORE_FILES = ['SOUL.md', 'IDENTITY.md', 'AGENTS.md', 'USER.md', 'MEMORY.md', 'DREAMS.md'];
 
 const PLACEHOLDERS = {
-  'SOUL.md': '# 人格\n\n（空。由智能体在运行时按自己的方式整理。）\n',
-  'IDENTITY.md': '# 身份\n\n（空。由智能体在运行时按自己的方式整理。）\n',
-  'AGENTS.md': '# 运行准则\n\n（空。由智能体在运行时按自己的方式整理。）\n',
-  'USER.md': '# 用户画像\n\n（空。由记忆整理流程自动维护。）\n',
-  'MEMORY.md': '# 长期记忆\n\n（空。由记忆整理流程自动维护。）\n',
-  'DREAMS.md': '# 整理日志\n\n（空。整理过程记录于此。）\n',
+  'SOUL.md': '# 人格\n\n（空。由秘书阁在运行时整理。）\n',
+  'IDENTITY.md': '# 身份\n\n（空。由秘书阁在运行时整理。）\n',
+  'AGENTS.md': '# 运行准则\n\n（空。由秘书阁在运行时整理。）\n',
+  'USER.md': '# 用户画像\n\n（空。由整理流程维护。）\n',
+  'MEMORY.md': '# 长期记忆\n\n（空。由整理流程维护。）\n',
+  'DREAMS.md': '# 整理日志\n\n（空。整理日志记录于此。）\n',
 };
 
 let changeListener = null;

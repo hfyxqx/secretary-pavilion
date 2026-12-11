@@ -2,7 +2,7 @@ import path from 'node:path';
 import { DATA_DIR } from '../config.js';
 import { atomicWrite, readFileIfExists, todayStr, timeStr } from '../util.js';
 
-export const NOTES_DIR = path.join(DATA_DIR, 'memory');
+export const NOTES_DIR = path.join(DATA_DIR, 'consciousness', 'memory');
 
 function notePath(date) {
   return path.join(NOTES_DIR, `${date}.md`);

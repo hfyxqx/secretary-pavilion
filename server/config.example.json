@@ -17,9 +17,18 @@
   "unifyMaxTokens": 4096,
   "consciousness": {
     "provider": "builtin",
-    "layer": {
-      "root": "G:\\小墨意识层"
+    "root": "data/consciousness",
+    "vault": "data/wiki",
+    "db": "data/state/consciousness.sqlite",
+    "schedule": {
+      "enabled": true,
+      "tidy": "23:00",
+      "index": "23:15",
+      "dream": "23:30",
+      "catchUp": true
     },
+    "consolidateDays": 3,
+    "coreTokenBudget": 12000,
     "mem0": {
       "baseUrl": "",
       "apiKey": ""

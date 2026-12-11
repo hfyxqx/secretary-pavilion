@@ -1,18 +1,17 @@
 import { getConfig } from '../config.js';
 import * as builtin from './builtin.js';
-import * as layer from './layer.js';
 import * as mem0 from './mem0.js';
 
-const ENGINES = { builtin, layer, mem0 };
+const ENGINES = { builtin, mem0 };
 
 export const ENGINE_META = [
-  { id: 'builtin', label: '内置（代理自己维护）' },
-  { id: 'layer', label: '意识层（只读接入）' },
-  { id: 'mem0', label: 'Mem0 记忆服务' },
+  { id: 'builtin', label: '内置（默认自带整套机制）' },
+  { id: 'mem0', label: 'Mem0 记忆服务（可选）' },
 ];
 
 export function currentProvider() {
-  return getConfig().consciousness?.provider || 'builtin';
+  const id = getConfig().consciousness?.provider || 'builtin';
+  return id === 'mem0' ? 'mem0' : 'builtin';
 }
 
 export function getEngine(id) {
