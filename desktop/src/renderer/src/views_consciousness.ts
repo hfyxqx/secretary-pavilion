@@ -1,4 +1,4 @@
-import { api, el, esc, page, toast } from './shared.js';
+import { api, el, esc, fmtTime, page, toast } from './shared.js';
 
 interface EngineInfo {
   id?: string;
@@ -12,7 +12,8 @@ interface EngineInfo {
 interface ScheduleStatus {
   enabled?: boolean;
   running?: string | null;
-  times?: { tidy?: string; index?: string; dream?: string };
+  times?: { tidy?: string; index?: string; knowledge?: string; dream?: string; health?: string; profile?: string };
+  eventsMinutes?: number;
   catchUp?: boolean;
   db?: { ready?: boolean; reason?: string; file?: string };
   index?: { sources?: number; chunks?: number; lastRun?: any };
@@ -405,11 +406,11 @@ function renderControlTab(body: HTMLElement, sched: ScheduleStatus, onSaved: () 
       el(
         'div',
         { class: 'muted', style: 'font-size:12px;line-height:1.8' },
-        `夜间任务：会话整理 ${esc(times.tidy || '-')} → 重建索引 ${esc(times.index || '-')} → 整理提升 ${esc(times.dream || '-')}；SQLite ${schedule.db?.ready ? '正常' : '不可用'}；索引 ${schedule.index?.chunks ?? 0} 块。`,
+        `夜间任务：会话整理 ${esc(times.tidy || '-')} → 知识库维护 ${esc(times.knowledge || times.index || '-')} → 梦境 ${esc(times.dream || '-')}；健康巡检 ${esc(times.health || '-')}；画像回顾 ${esc(times.profile || '-')}；事件消费每 ${schedule.eventsMinutes || 15} 分钟。SQLite ${schedule.db?.ready ? '正常' : '不可用'}；索引 ${schedule.index?.chunks ?? 0} 块。`,
       ),
     );
     const runs = schedule.lastRuns || {};
-    for (const task of ['tidy', 'index', 'dream'] as const) {
+    for (const task of ['events', 'tidy', 'knowledge', 'dream', 'health', 'profile', 'backup'] as const) {
       const rec = runs[task];
       statusCard.appendChild(
         el('div', { class: 'muted mono', style: 'font-size:11.5px;margin-top:4px' }, `${task}: ${rec ? `${rec.date} ${rec.startedHM}` : '尚未运行'}`),
@@ -430,11 +431,76 @@ function renderControlTab(body: HTMLElement, sched: ScheduleStatus, onSaved: () 
       });
       return btn;
     };
-    actionRow.appendChild(mk('立即整理会话', 'tidy'));
-    actionRow.appendChild(mk('重建索引', 'index'));
-    actionRow.appendChild(mk('立即整理提升', 'dream'));
+    actionRow.appendChild(mk('会话整理', 'tidy'));
+    actionRow.appendChild(mk('知识库维护', 'knowledge'));
+    actionRow.appendChild(mk('梦境整理', 'dream'));
+    actionRow.appendChild(mk('健康巡检', 'health'));
+    actionRow.appendChild(mk('画像回顾', 'profile'));
+    actionRow.appendChild(mk('事件消费', 'events'));
+    actionRow.appendChild(mk('立即备份', 'backup'));
     statusCard.appendChild(actionRow);
     body.appendChild(statusCard);
+
+    // 健康巡检（最新报告）
+    const healthCard = el('div', { class: 'card' });
+    healthCard.appendChild(el('h3', { style: 'margin-top:0' }, '健康巡检（最新报告）'));
+    const healthBody = el('div');
+    healthCard.appendChild(healthBody);
+    const loadHealth = async (): Promise<void> => {
+      const r = await api('/v1/admin/consciousness/health');
+      healthBody.replaceChildren();
+      if (r.ok && r.data?.content) {
+        const pre = el('div', { class: 'pre', style: 'max-height:220px;white-space:pre-wrap;font-size:11.5px' });
+        pre.textContent = r.data.content;
+        healthBody.appendChild(pre);
+      } else {
+        healthBody.appendChild(el('div', { class: 'muted', style: 'font-size:12px' }, '还没有健康报告，点「立即巡检」生成。'));
+      }
+    };
+    void loadHealth();
+    body.appendChild(healthCard);
+
+    // 归档（可恢复）
+    const archiveCard = el('div', { class: 'card' });
+    archiveCard.appendChild(el('h3', { style: 'margin-top:0' }, '会话归档'));
+    const archiveBody = el('div');
+    archiveCard.appendChild(archiveBody);
+    const loadArchives = async (): Promise<void> => {
+      archiveBody.replaceChildren(el('div', { class: 'muted' }, '加载中…'));
+      const r = await api('/v1/admin/consciousness/archives?limit=30');
+      archiveBody.replaceChildren();
+      const items: any[] = r.data?.items || [];
+      if (!items.length) {
+        archiveBody.appendChild(el('div', { class: 'muted', style: 'font-size:12px' }, '还没有归档。'));
+        return;
+      }
+      for (const a of items) {
+        const row = el('div', { class: 'list-item', style: 'cursor:default' });
+        row.appendChild(
+          el(
+            'div',
+            { class: 'row' },
+            `<span class="tag">${esc(String(a.reason || 'archived'))}</span><span class="muted" style="font-size:12px">${esc(String(a.sessionId).slice(0, 24))} · ${a.eventCount ?? 0} 条 · ${fmtTime(a.archivedAt)}</span>`,
+          ),
+        );
+        const restoreBtn = el('button', { class: 'btn ghost', style: 'font-size:11.5px;padding:2px 8px;margin-top:4px' }, '恢复');
+        restoreBtn.addEventListener('click', async () => {
+          restoreBtn.setAttribute('disabled', 'disabled');
+          const out = await api('/v1/admin/consciousness/archives/restore', 'POST', { sessionId: a.sessionId });
+          toast(out.ok ? '已恢复' : out.error || '恢复失败', !out.ok);
+          if (out.ok) {
+            await loadArchives();
+            onSaved();
+          } else {
+            restoreBtn.removeAttribute('disabled');
+          }
+        });
+        row.appendChild(restoreBtn);
+        archiveBody.appendChild(row);
+      }
+    };
+    void loadArchives();
+    body.appendChild(archiveCard);
 
     const card = el('div', { class: 'card' });
     card.appendChild(el('h3', { style: 'margin-top:0' }, '接入引擎'));

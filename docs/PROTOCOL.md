@@ -160,9 +160,17 @@
 | `GET /v1/admin/memory/search?q=` | 跨层检索（每日笔记 + 知识库索引） |
 | `POST /v1/admin/memory/consolidate` | 手动触发整理提升（dreaming） |
 | `GET /v1/admin/consciousness` | 意识机制状态（引擎、统计、同步回路） |
-| `GET /v1/admin/consciousness/status` | 同步回路明细（夜间任务时间、上次运行、SQLite、索引） |
-| `POST /v1/admin/consciousness/maintenance` | 手动执行任务 `{task: tidy\|index\|dream}` |
-| `POST /v1/admin/consciousness/rebuild-index` | 重建记忆分块索引 |
+| `GET /v1/admin/consciousness/status` | 同步回路明细（任务时间、上次运行、SQLite、索引/FTS/向量） |
+| `POST /v1/admin/consciousness/maintenance` | 手动执行任务 `{task: events\|tidy\|knowledge\|dream\|health\|profile\|backup}` |
+| `GET /v1/admin/consciousness/health[?generate=1&date=]` | 最新健康巡检报告，或生成一份（只读巡检） |
+| `GET /v1/admin/consciousness/archives?reason=` | 会话归档列表（deleted/archived） |
+| `POST /v1/admin/consciousness/archives/restore` | 从归档恢复会话 `{sessionId}` |
+| `GET /v1/admin/consciousness/recall?q=&topK=&open=1` | 召回（向量→FTS→MEMORY）+ 命中回原文/归档标注 |
+| `GET /v1/admin/consciousness/kb/objects` | 知识库注册表对象列表 |
+| `DELETE /v1/admin/sessions/:id` | 删除会话（先压缩进归档，可恢复） |
+| `POST /v1/admin/sessions/:id/archive\|restore\|pin` | 归档 / 恢复 / 固定会话 |
+| `POST /v1/admin/memory/remember` | 手动写入长期记忆（统一写入规则） |
+| `POST /v1/admin/consciousness/rebuild-index` | 重建记忆分块索引（增量；`{full:true}` 全量） |
 | `GET /v1/admin/consciousness/projects` | 项目档案列表 |
 | `GET /v1/admin/consciousness/project?name=` | 项目档案内容 |
 | `GET /v1/admin/consciousness/kb` | 知识库各层统计 |
@@ -196,9 +204,16 @@
 
 ## 6. 意识机制、系统提示词与核心文档
 
-- 意识根 `data/consciousness/`：`SOUL.md`（人格）、`IDENTITY.md`（身份）、`AGENTS.md`（运行准则）、`USER.md`（用户画像）、`MEMORY.md`（长期记忆）、`DREAMS.md`（整理日志）；`memory/YYYY-MM-DD.md` 每日记忆、`projects/` 项目档案、`memory/dreaming/{light,rem,deep}/` 整理中间产物；OpenClaw 同款空骨架（`HEARTBEAT.md`、`skills/`、`tools/`、`notes/`、`cron/jobs.json`、`channels.json`、`mcp.json`）。
-- 知识库 `data/wiki/`：项目专用 Obsidian vault，七层结构（00-规则 / 10-素材 / 20-对话 / 30-背景 / 40-知识 / 45-派生 / 50-文献 / 90-系统）。项目提供独立便携 Obsidian（`tools/obsidian` + `data/obsidian` 档案），与系统实例完全隔离。
-- SQLite 权威层 `data/state/consciousness.sqlite`（node:sqlite，WAL）：`sessions`、`transcript_events`、`memory_index_sources`、`memory_index_chunks`、`state_kv`。
-- 同步回路：回合结束 → 每日记忆 + transcript 入库；夜间 23:00 会话整理（未归档会话导出为知识库 `20-对话/*.md`）→ 23:15 重建索引 → 23:30 整理提升（读最近 N 天每日记忆，按规则改写 `MEMORY.md` / `USER.md`，写 `DREAMS.md` 生成区与 dreaming 产物）。时间由 `consciousness.schedule` 配置，可在管理台手动触发。
-- 代理截取各端 system 消息并按端存档；统一提示词由代理在运行时调用模型整理生成（输入 = 各端最新截取稿 + 核心文档），输入变化自动触发重建（防抖 + 串行），失败沿用旧版本。
-- provider：默认 `builtin`（自持整套机制，本地意识根 + vault + SQLite）；`mem0` 可选（人格与知识库仍由本地提供，记忆读写走 Mem0 服务）。
+**数据层（A）**：`transcript_events` 只追加（`{"type":"user"|"assistant","content"}`）；`session_nodes` 记录逻辑会话（归档/固定/闲置）；`session_transcript_archives`（zstd+sha256，reason=deleted|archived）与 `session_transcript_cold_archives`（大会话分片）承载归档；`session_transcript_index_state` 支撑增量索引。删除 = 压档后移除事件（可恢复）；归档 ≠ 删除；cron/subagent 会话只归档不删。
+
+**注入层（B）**：意识根 `data/consciousness/` 的五份核心文档（`SOUL/AGENTS/USER/MEMORY/IDENTITY`）按固定顺序**每轮无条件注入**，每份有字符上限；统一提示词仅承载各端“手/环境”（meta v3）。MEMORY/USER 唯一写入口遵守五条硬约束：一条一事、不写推导、写入前查重、超上限淘汰最旧、核心文件不加日期。
+
+**蒸馏层（C）**：每日记忆为原日志；`.dreams/session-corpus/` 抽近两天 user/assistant 语料 → **Light/REM/Deep 三段**分别落盘 `memory/dreaming/*`，候选带 confidence 与证据（文件:行号）；证据不可解析或低于阈值不晋级；空跑（Promoted 0）是正常表现，且**不调模型**。
+
+**检索层（D）**：索引源 = `transcript_events`（sessions）+ 知识库独有分区（10/30/40/45/50）；20-对话、每日记忆、dreaming 产物、corpus、核心文档一律不入索引。400/80 token 分块；FTS5(trigram) + 向量（sqlite-vec vec0，缺失回退 BLOB+余弦；默认 Ollama bge-m3，可配 OpenAI 兼容）；meta 变化即全量重建；召回顺序 **向量 → FTS → MEMORY 判断 → 回原文**；已归档/已删明确标注；孤儿向量行清理。
+
+**知识库与双向维护（E）**：唯一写入网关（uid → 校验 → 落盘 → 注册表 `90-系统/Registry` → 事件 `90-系统/Events`）；每日六步：补漏 → 双向对齐（外部删 `20-对话` md → 会话压档后从原文移除）→ 注册表自愈 → 去空段 → 索引去尸 → 主题派生（限 N 页，uid 溯源）。
+
+**运维层（F）**：事件消费每 15 分钟（失败死信）；23:00 会话整理（token×idle 分档，pinned/main/指定键永不处理）；23:15 知识库维护；23:30 梦境；08:30 健康巡检（只读，仅生成报告；含规则查重）；周日 22:00 画像；每 3 天备份（SQLite + md + 本地 Git）。
+
+provider：默认 `builtin`（以上全部）；`mem0` 可选（人格与知识库仍本地，记忆读写走 Mem0，本地夜间回路不启动）。

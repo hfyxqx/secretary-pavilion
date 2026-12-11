@@ -21,6 +21,49 @@ export async function renderSessions(main: HTMLElement): Promise<void> {
     const item = el('div', { class: 'list-item' });
     item.appendChild(el('div', { style: 'font-size:13px' }, esc(String(s.lastUser || s.id).slice(0, 40))));
     item.appendChild(el('div', { class: 'muted', style: 'font-size:12px;margin-top:4px' }, `${fmtTime(s.updatedAt)} · ${s.messageCount} 条`));
+    const badges = el('div', { class: 'row', style: 'margin-top:6px' });
+    if (s.pinned) badges.appendChild(el('span', { class: 'tag ok' }, '固定'));
+    if (s.archived) badges.appendChild(el('span', { class: 'tag' }, '已归档'));
+    if ((s.kind || 'chat') !== 'chat') badges.appendChild(el('span', { class: 'tag' }, String(s.kind)));
+    if (badges.children.length) item.appendChild(badges);
+
+    const actions = el('div', { class: 'row', style: 'margin-top:6px' });
+    const actionBtn = (label: string, fn: () => Promise<void>) => {
+      const btn = el('button', { class: 'btn ghost', style: 'font-size:11.5px;padding:2px 8px' }, label);
+      btn.addEventListener('click', async (e) => {
+        e.stopPropagation();
+        btn.setAttribute('disabled', 'disabled');
+        await fn();
+        btn.removeAttribute('disabled');
+      });
+      actions.appendChild(btn);
+    };
+    actionBtn(s.pinned ? '取消固定' : '固定', async () => {
+      const out = await api(`/v1/admin/sessions/${encodeURIComponent(s.id)}/pin`, 'POST', { pinned: !s.pinned });
+      toast(out.ok ? '已更新固定状态' : out.error || '操作失败', !out.ok);
+      if (out.ok) void renderSessions(main);
+    });
+    if (!s.archived) {
+      actionBtn('归档', async () => {
+        const out = await api(`/v1/admin/sessions/${encodeURIComponent(s.id)}/archive`, 'POST', {});
+        toast(out.ok ? '已归档（导出到知识库 20-对话）' : out.error || '归档失败', !out.ok);
+        if (out.ok) void renderSessions(main);
+      });
+      actionBtn('删除', async () => {
+        if (!window.confirm('删除该会话？内容会先压缩进归档，可随时恢复。')) return;
+        const out = await api(`/v1/admin/sessions/${encodeURIComponent(s.id)}`, 'DELETE');
+        toast(out.ok ? '已删除（可从归档恢复）' : out.error || '删除失败', !out.ok);
+        if (out.ok) void renderSessions(main);
+      });
+    } else {
+      actionBtn('恢复', async () => {
+        const out = await api(`/v1/admin/sessions/${encodeURIComponent(s.id)}/restore`, 'POST', {});
+        toast(out.ok ? '已从归档恢复' : out.error || '恢复失败', !out.ok);
+        if (out.ok) void renderSessions(main);
+      });
+    }
+    item.appendChild(actions);
+
     item.addEventListener('click', async () => {
       detail.replaceChildren(el('div', { class: 'muted' }, '加载中…'));
       const out = await api(`/v1/sessions/${encodeURIComponent(s.id)}`);
@@ -116,6 +159,30 @@ export async function renderMemory(main: HTMLElement): Promise<void> {
   card.appendChild(row);
   root.appendChild(card);
 
+  const rememberCard = el('div', { class: 'card' });
+  rememberCard.appendChild(el('h3', {}, '手动记一条'));
+  rememberCard.appendChild(el('div', { class: 'muted', style: 'font-size:12px;margin-bottom:8px' }, '只记一件事、不写原因；会走与梦境相同的写入规则（查重、上限淘汰）。对话里以「记住：…」开头也会自动写入。'));
+  const rememberRow = el('div', { class: 'row' });
+  const rememberInput = el('input', { placeholder: '例如：用户偏好本地部署' });
+  const rememberBtn = el('button', { class: 'btn ghost' }, '写入长期记忆');
+  rememberRow.appendChild(rememberInput);
+  rememberRow.appendChild(rememberBtn);
+  rememberCard.appendChild(rememberRow);
+  rememberBtn.addEventListener('click', async () => {
+    const text = rememberInput.value.trim();
+    if (!text) return;
+    rememberBtn.setAttribute('disabled', 'disabled');
+    const out = await api('/v1/admin/memory/remember', 'POST', { text });
+    rememberBtn.removeAttribute('disabled');
+    if (out.ok) {
+      rememberInput.value = '';
+      toast(out.data?.deduped ? '已存在相同条目（未重复写入）' : '已写入长期记忆');
+    } else {
+      toast(out.error || '写入失败', true);
+    }
+  });
+  root.appendChild(rememberCard);
+
   const results = el('div', { class: 'card' });
   results.appendChild(el('h3', {}, '每日记忆'));
   const split = el('div', { class: 'split' });
@@ -146,7 +213,13 @@ export async function renderMemory(main: HTMLElement): Promise<void> {
     const q = searchInput.value.trim();
     if (!q) return;
     const r = await api(`/v1/admin/memory/search?q=${encodeURIComponent(q)}`);
-    view.textContent = (r.data?.hits || []).map((h: any) => `[${h.date}] ${h.line}`).join('\n') || '（没有找到相关记忆）';
+    view.textContent =
+      (r.data?.hits || [])
+        .map((h: any) => {
+          const src = h.source ? `（${h.source === 'sessions' ? '会话' : '知识库'}${h.archived ? '·已归档' : ''}）` : '';
+          return `[${h.date}]${src} ${h.line}`;
+        })
+        .join('\n') || '（没有找到相关记忆）';
   });
 
   async function loadDates(): Promise<void> {

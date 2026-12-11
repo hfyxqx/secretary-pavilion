@@ -61,6 +61,8 @@ test('检索层：会话取原文、KB 独有分区、trigram、回原文、删�
     fs.writeFileSync(path.join(vault, '90-系统', 'sys.md'), '# 系统\n\n系统文件不进索引。\n');
     fs.mkdirSync(path.join(root, 'memory'), { recursive: true });
     fs.writeFileSync(path.join(root, 'memory', '2026-12-11.md'), '# 2026-12-11\n\n- 每日笔记不进索引。\n');
+    fs.mkdirSync(path.join(root, 'memory', 'dreaming', 'deep'), { recursive: true });
+    fs.writeFileSync(path.join(root, 'memory', 'dreaming', 'deep', '2026-12-11.md'), '# Deep\n\n蒸馏产物不得入索引。\n');
 
     const transcript = await import('../src/consciousness/transcript.js');
     transcript.appendEvent({ sessionId: 'sIdx', endId: 'desktop', type: 'user', content: '我更喜欢本地部署而不是云服务' });
@@ -80,6 +82,7 @@ test('检索层：会话取原文、KB 独有分区、trigram、回原文、删�
     assert.ok(!srcPaths.some((p) => p.includes('20-对话')), '会话导出 md 不得进索引');
     assert.ok(!srcPaths.some((p) => p.includes('90-系统')), '系统层不得进索引');
     assert.ok(!srcPaths.some((p) => p.includes('memory/2026-12-11.md')), '每日笔记不得进索引');
+    assert.ok(!srcPaths.some((p) => p.includes('dreaming')), '蒸馏产物不得进索引（规则8）');
 
     // FTS trigram 中文子串
     const { searchFts, recallSearch, openOriginal } = await import('../src/consciousness/indexSearch.js');

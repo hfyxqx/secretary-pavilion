@@ -125,7 +125,36 @@ export async function healthReport({ date = todayStr() } = {}) {
     checks.push({ name: '归档体积', ok: false, detail: e.message });
   }
 
-  // 7) 组件日志滚动状态
+  // 7) 规则查重（清单第 9 条）：核心文档与 00-规则 中同一判据不得写两处
+  try {
+    const normalize = (line) => String(line).replace(/^[-*#>\d.\s]+/, '').replace(/\s+/g, ' ').trim();
+    const seen = new Map();
+    const dups = [];
+    const collect = (src, text) => {
+      for (const line of String(text).split(/\r?\n/)) {
+        if (!line.trim()) continue;
+        if (!(line.startsWith('- ') || /^\d+\./.test(line.trim()) || /^#{2,4}\s/.test(line))) continue;
+        const norm = normalize(line);
+        if (norm.length < 6) continue;
+        if (seen.has(norm)) dups.push(`${seen.get(norm)} ↔ ${src}`);
+        else seen.set(norm, src);
+      }
+    };
+    const identityMod = await import('../identity.js');
+    for (const file of ['SOUL.md', 'IDENTITY.md', 'AGENTS.md', 'USER.md', 'MEMORY.md']) {
+      collect(file, await identityMod.readDoc(file));
+    }
+    for (const item of await scanLayers(['00-规则'])) collect(item.rel, item.text);
+    checks.push({
+      name: '规则查重',
+      ok: dups.length === 0,
+      detail: dups.length ? `${dups.length} 处重复；如 ${dups[0]}` : '核心文档与规则层无重复判据',
+    });
+  } catch (e) {
+    checks.push({ name: '规则查重', ok: false, detail: e.message });
+  }
+
+  // 8) 组件日志滚动状态
   try {
     const dir = path.join(store.vaultRoot(), '90-系统', 'Logs', 'components');
     const files = await fs.readdir(dir).catch(() => []);

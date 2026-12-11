@@ -1,5 +1,6 @@
 import { getConfig } from '../config.js';
 import { createLogger, todayStr, timeStr } from '../util.js';
+import * as backup from './backup.js';
 import * as db from './db.js';
 import * as dreaming from './dreaming.js';
 import * as events from './events.js';
@@ -12,7 +13,7 @@ import * as tidyEngine from './tidy.js';
 
 const log = createLogger('consciousness:schedule');
 
-const TASKS = ['events', 'tidy', 'knowledge', 'dream', 'health', 'profile'];
+const TASKS = ['events', 'tidy', 'knowledge', 'dream', 'health', 'profile', 'backup'];
 const TICK_MS = 60_000;
 const WEEKDAYS = { Sun: 0, Mon: 1, Tue: 2, Wed: 3, Thu: 4, Fri: 5, Sat: 6 };
 
@@ -46,6 +47,11 @@ function due(task, now) {
     const rec = lastRun('events');
     return now.getTime() - Number(rec?.at || 0) >= interval * 60000;
   }
+  if (task === 'backup') {
+    const everyDays = Math.max(1, Number(getConfig().consciousness?.backup?.everyDays) || 3);
+    const rec = lastRun('backup');
+    return now.getTime() - Number(rec?.at || 0) >= everyDays * 86400000;
+  }
   if (task === 'profile') {
     const weekly = parseWeekly(c.profile || 'Sun 22:00');
     if (!weekly || now.getDay() !== weekly.dow) return false;
@@ -61,7 +67,7 @@ function due(task, now) {
 function alreadyDone(task, now) {
   const rec = lastRun(task);
   if (!rec || rec.date !== todayStr(now)) return false;
-  if (task === 'events') return false;
+  if (task === 'events' || task === 'backup') return false;
   if (task === 'profile') return true;
   const c = cfg();
   return String(rec.startedHM || '') >= String(c[task] || '00:00');
@@ -80,6 +86,7 @@ export async function runTask(task) {
     else if (mapped === 'knowledge') result = await maintenance.runDailyMaintenance();
     else if (mapped === 'dream') result = await dreaming.runDreamPipeline();
     else if (mapped === 'health') result = await health.healthReport();
+    else if (mapped === 'backup') result = await backup.backupNow();
     else result = await profile.runProfileReview();
     const summary = JSON.stringify(result);
     db.kvSet(

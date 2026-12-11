@@ -145,6 +145,33 @@ export async function renderConfig(main: HTMLElement): Promise<void> {
   card.appendChild(scheduleRow);
   numField('consciousness.consolidateDays', '整理窗口天数', cons.consolidateDays ?? 3);
 
+  card.appendChild(el('h3', { style: 'margin-top:18px' }, '检索与嵌入'));
+  card.appendChild(el('label', {}, '嵌入提供方（向量检索）'));
+  const embedProvider = el('select', {});
+  for (const [id, label] of [
+    ['ollama', 'Ollama（本机）'],
+    ['openai', 'OpenAI 兼容端点'],
+    ['none', '关闭（仅关键词检索）'],
+  ] as Array<[string, string]>) {
+    const opt = el('option', { value: id }, label);
+    if (((cons.embedding || {}).provider || 'ollama') === id) opt.setAttribute('selected', 'selected');
+    embedProvider.appendChild(opt);
+  }
+  card.appendChild(embedProvider);
+  card.appendChild(el('label', {}, '服务地址（Ollama 默认 http://127.0.0.1:11434）'));
+  const embedBase = el('input', { placeholder: 'http://127.0.0.1:11434' });
+  embedBase.value = cons.embedding?.baseUrl || '';
+  card.appendChild(embedBase);
+  card.appendChild(el('label', {}, '模型与维度'));
+  const embedRow = el('div', { class: 'row' });
+  const embedModel = el('input', { placeholder: 'bge-m3' });
+  embedModel.value = cons.embedding?.model || 'bge-m3';
+  const embedDims = el('input', { type: 'number', placeholder: '1024' });
+  embedDims.value = String(cons.embedding?.dims || 1024);
+  embedRow.appendChild(embedModel);
+  embedRow.appendChild(embedDims);
+  card.appendChild(embedRow);
+
   card.appendChild(el('label', {}, '访问口令（客户端接入用的口令，****** 表示已设置）'));
   const tokenInput = el('input', { type: 'password', placeholder: '留空保持不变' });
   card.appendChild(tokenInput);
@@ -216,6 +243,12 @@ export async function renderConfig(main: HTMLElement): Promise<void> {
           dream: schedDream.value.trim() || '23:30',
         },
         consolidateDays: Number(inputs['consciousness.consolidateDays'].value) || 3,
+        embedding: {
+          provider: embedProvider.value,
+          baseUrl: embedBase.value.trim(),
+          model: embedModel.value.trim() || 'bge-m3',
+          dims: Number(embedDims.value) || 1024,
+        },
       },
     };
     const mem0KeyVal = mem0Key.value.trim();
