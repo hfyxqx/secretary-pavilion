@@ -18,6 +18,7 @@ import { getSetup, updateSetup } from '../setup.js';
 import { getAuthFails, getRegistry, getSession, listSessions, removeSessionJson } from '../store.js';
 import { listEndTools } from '../tools.js';
 import { estimateTokens, readJSON, sendError, sendJSON, sha256 } from '../util.js';
+import { migrationRoutes } from './migration.js';
 
 const ALLOWED_CONFIG_KEYS = [
   'host',
@@ -80,6 +81,8 @@ function toDocStat(file, content, present, placeholder) {
 
 export async function adminRoutes(req, res, url) {
   if (!url.pathname.startsWith('/v1/admin')) return false;
+
+  if (await migrationRoutes(req, res, url)) return true;
 
   if (url.pathname === '/v1/admin/overview' && req.method === 'GET') {
     const registry = getRegistry();
