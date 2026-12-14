@@ -20,9 +20,16 @@ test('buildPlan：三组分类、dst 映射、stays 带原因、技能/骨架不
   const groups = new Set(plan.items.map((i) => i.group));
   assert.ok(groups.has('comes') && groups.has('stays'));
 
-  const core = plan.items.find((i) => i.group === 'comes' && i.files.some((f) => f.endsWith('SOUL.md')));
-  assert.ok(core, '核心文档应进 comes');
-  assert.ok(core.dst.includes('SOUL.md'));
+  const core = plan.items.find((i) => i.group === 'comes' && i.files.some((f) => f.endsWith('USER.md')));
+  assert.ok(core, '未命中规则的核心文档应留在 comes');
+  assert.ok(core.dst.includes('USER.md'));
+
+  const soulChanged = plan.items.find((i) => i.group === 'changed' && i.files.includes('SOUL.md'));
+  assert.ok(soulChanged, '含旧路径的 SOUL.md 应拆进 changed');
+  assert.ok(soulChanged.rules.includes('paths.openclaw'));
+  const agentsChanged = plan.items.find((i) => i.group === 'changed' && i.files.includes('AGENTS.md'));
+  assert.ok(agentsChanged, '含宿主命令的 AGENTS.md 应拆进 changed');
+  assert.ok(agentsChanged.rules.includes('cmd.host'));
 
   const daily = plan.items.find((i) => i.files.some((f) => f.includes('memory/2026-12-01.md')));
   assert.ok(daily && daily.dst.includes('memory/2026-12-01.md'));

@@ -1,0 +1,8 @@
+[
+  { "id": "paths.openclaw", "type": "text", "flags": "gi", "match": "C:\\\\Users\\\\[^\\\\/\\s]+\\\\\\.openclaw(?:\\\\workspace)?", "action": "rewrite", "to": "data/consciousness", "why": "本项目的意识根就是这个位置" },
+  { "id": "cmd.host", "type": "text", "flags": "i", "match": "^\\s*[-*]?\\s*.*openclaw\\s+(gateway\\s+call|skills\\s+install|update\\s+--reapply).*$", "action": "drop", "why": "没有这些命令；技能目录即安装，运维走管理端 API" },
+  { "id": "chan.qqwx", "type": "text", "flags": "i", "match": "(QQ\\s*群|微信群|群聊|conversations_send)", "action": "drop", "why": "渠道不存在；channels.json 保持空" },
+  { "id": "sched.heartbeat", "type": "text", "flags": "i", "match": "heartbeat[:_-]main|每\\s*2\\s*小时", "action": "reference", "why": "机制换成 cron/jobs.json，但 schema 未定，先只留建议" },
+  { "id": "skill.whitelist", "type": "text", "flags": "i", "match": "agents\\.entries\\.\\*\\.skills|skills\\s+check", "action": "drop", "why": "skills/<name>/SKILL.md 放着就能用，没有白名单" },
+  { "id": "budget.cut", "type": "budget", "action": "reference", "why": "文档超过注入上限时报告要砍哪几条，不允许静默截断" }
+]
