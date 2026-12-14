@@ -16,13 +16,16 @@ import * as identity from '../server/src/identity.js';
 import { backfillSessions } from '../server/src/consciousness/transcript.js';
 import * as db from '../server/src/consciousness/db.js';
 import { atomicWrite, ensureDir, readFileIfExists, sha256 } from '../server/src/util.js';
+import * as migrationPlan from '../server/src/consciousness/import/plan.js';
+import * as migrationApply from '../server/src/consciousness/import/apply.js';
+import * as migrationSources from '../server/src/consciousness/import/sources/index.js';
 
 const SKIP_DIR_NAMES = new Set(['__pycache__', '.git', '.obsidian', 'node_modules']);
 const PLACEHOLDER_RE =
   /（空。由秘书阁在运行时整理。）|（空。由整理流程维护。）|（空。整理日志记录于此。）|（空。由智能体在运行时按自己的方式整理。）|（空。由记忆整理流程自动维护。）|（空。整理过程记录于此。）/;
 
 function parseArgs(argv) {
-  const args = { source: '', apply: false, force: false, includeScripts: false, includeKb: false, backfillSessions: false, report: '' };
+  const args = { source: '', apply: false, force: false, includeScripts: false, includeKb: false, backfillSessions: false, report: '', plan: false, applyPlan: '', ids: '', rollback: '', agent: '' };
   for (let i = 0; i < argv.length; i += 1) {
     const a = argv[i];
     if (a === '--source') args.source = argv[++i] || '';
@@ -32,6 +35,11 @@ function parseArgs(argv) {
     else if (a === '--include-kb') args.includeKb = true;
     else if (a === '--backfill-sessions') args.backfillSessions = true;
     else if (a === '--report') args.report = argv[++i] || '';
+    else if (a === '--plan') args.plan = true;
+    else if (a === '--apply-plan') args.applyPlan = argv[++i] || '';
+    else if (a === '--ids') args.ids = argv[++i] || '';
+    else if (a === '--rollback') args.rollback = argv[++i] || '';
+    else if (a === '--agent') args.agent = argv[++i] || '';
   }
   return args;
 }
@@ -72,12 +80,46 @@ function relPosix(from, to) {
 
 async function main() {
   const args = parseArgs(process.argv.slice(2));
+  await loadConfig();
+
+  if (args.rollback) {
+    const out = await migrationApply.rollback(args.rollback);
+    console.log(JSON.stringify({ mode: 'rollback', ts: args.rollback, ...out }, null, 2));
+    return;
+  }
+  if (args.plan) {
+    let root = args.source ? path.resolve(args.source) : '';
+    if (!root) {
+      const found = await migrationSources.detectAll({});
+      root = found[0]?.root || '';
+    }
+    if (!root || !(await exists(root))) {
+      console.error('未找到迁移来源；用 --source <目录> 指定（OpenClaw workspace 或打包导出目录）');
+      process.exit(2);
+    }
+    const adapter = await migrationSources.adapterFor(root);
+    const plan = await migrationPlan.buildPlan({ app: adapter.id, root, agent: args.agent || undefined, includeKb: args.includeKb });
+    const invalid = migrationPlan.validatePlan(plan);
+    if (!invalid.ok) {
+      console.error('计划校验失败:', invalid.errors);
+      process.exit(1);
+    }
+    const { planId, file } = await migrationPlan.savePlan(plan);
+    console.log(JSON.stringify({ mode: 'plan', planId, file, stats: plan.stats, budget: plan.budget, truncated: plan.truncated }, null, 2));
+    return;
+  }
+  if (args.applyPlan) {
+    const ids = args.ids ? args.ids.split(',').map((s) => s.trim()).filter(Boolean) : 'all';
+    const out = await migrationApply.applyPlan({ planId: args.applyPlan, ids, force: args.force });
+    console.log(JSON.stringify({ mode: 'apply-plan', planId: args.applyPlan, ...out }, null, 2));
+    return;
+  }
+
   const source = args.source ? path.resolve(args.source) : '';
   if (!source || !(await exists(source))) {
     console.error('用法: node scripts/import-consciousness.js --source <意识层目录> [--apply] [--force] [--include-scripts] [--backfill-sessions] [--report <path>]');
     process.exit(2);
   }
-  await loadConfig();
   await ensureSkeleton();
 
   const root = store.consciousnessRoot();
