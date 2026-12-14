@@ -6,6 +6,7 @@ import { mkdtempSync } from 'node:fs';
 export function useTempData() {
   const dir = mkdtempSync(path.join(os.tmpdir(), 'secretary-pavilion-test-'));
   process.env.INTELLIGENT_PROXY_DATA = dir;
+  process.env.SECRETARY_VEC_AUTOFETCH = '0'; // 测试期间不触发向量扩展的网络下载
   return dir;
 }
 

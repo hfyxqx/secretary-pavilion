@@ -9,6 +9,8 @@ test('向量后端：无 DLL 回退 blob，余弦检索可用', async () => {
   const db = await import('../src/consciousness/db.js');
   const opened = await db.open();
   assert.equal(opened.ready, true);
+  // 确定性模拟「扩展缺失」：不依赖运行机器上是否恰好装过 vec0.dll
+  process.env.SECRETARY_VEC_DLL = `${dataDir}/missing/vec0.dll`;
   const vec = await import('../src/consciousness/vec.js');
   const init = await vec.init(4);
   assert.equal(init.backend, 'blob');

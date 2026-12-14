@@ -5,6 +5,7 @@ import * as identity from '../identity.js';
 import * as db from './db.js';
 import * as store from './store.js';
 import * as vec from './vec.js';
+import { ensureVectorExtension } from './vecEnsure.js';
 
 const log = createLogger('bootstrap');
 
@@ -232,6 +233,8 @@ export async function ensureSkeleton() {
   const dbState = await db.open();
   if (dbState.ready) {
     await vec.init(Number(getConfig().consciousness?.embedding?.dims) || 1024);
+    // 向量扩展缺失时后台自动准备（不阻塞启动；失败 24h 内不重试，期间继续内置余弦回退）
+    void ensureVectorExtension().catch(() => {});
   }
   log.info(
     `意识骨架就绪 root=${root} vault=${vaultDir} db=${dbState.ready ? `ready(${vec.vectorBackend()})` : `unavailable(${dbState.reason})`}`,

@@ -151,12 +151,12 @@ export function purgeOrphanVectors() {
   }
   if (vec.vectorBackend() === 'vec0') {
     try {
-      const vecRows = h.prepare('SELECT chunk_rowid AS rowid FROM memory_index_chunks_vec').all();
+      const vecRows = h.prepare(`SELECT chunk_rowid AS rowid FROM ${vec.VEC_TABLE}`).all();
       const chunkSet = new Set(h.prepare('SELECT chunk_rowid AS rowid FROM memory_index_chunks').all().map((r) => Number(r.rowid)));
       const orphanRowids = vecRows.map((r) => Number(r.rowid)).filter((rowid) => !chunkSet.has(rowid));
       for (const rowid of orphanRowids) {
         try {
-          h.prepare('DELETE FROM memory_index_chunks_vec WHERE chunk_rowid = ?').run(rowid);
+          h.prepare(`DELETE FROM ${vec.VEC_TABLE} WHERE chunk_rowid = ?`).run(BigInt(rowid));
           removed += 1;
         } catch {
           // ignore
@@ -183,7 +183,7 @@ export function verifyCounts() {
   let vec0 = null;
   if (vec.vectorBackend() === 'vec0') {
     try {
-      vec0 = Number(h.prepare('SELECT COUNT(*) AS n FROM memory_index_chunks_vec').get().n);
+      vec0 = Number(h.prepare(`SELECT COUNT(*) AS n FROM ${vec.VEC_TABLE}`).get().n);
     } catch {
       vec0 = -1;
     }

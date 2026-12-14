@@ -55,7 +55,7 @@ export const DEFAULTS = {
       apiKey: '',
       batch: 16,
     },
-    vector: { backend: 'auto' },
+    vector: { backend: 'auto', autofetch: true },
     tidy: {
       deleteBelowTokens: 60000,
       deleteIdleHours: 2,

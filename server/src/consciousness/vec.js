@@ -6,8 +6,11 @@ import * as db from './db.js';
 
 const log = createLogger('consciousness:vec');
 
-const DLL_PATH = path.join(REPO_ROOT, 'tools', 'sqlite-vec', 'vec0.dll');
-const VEC_TABLE = 'memory_index_chunks_vec';
+// SECRETARY_VEC_DLL 可覆盖（测试模拟缺失 / 自定义扩展路径）
+const DLL_PATH = process.env.SECRETARY_VEC_DLL || path.join(REPO_ROOT, 'tools', 'sqlite-vec', 'vec0.dll');
+// 注意：不能叫 memory_index_chunks_vec——sqlite-vec 会为 vec0 表自建 <表名>_rowids 影子表，
+// 与业务映射表 memory_index_chunks_vec_rowids 重名会让 CREATE VIRTUAL TABLE 失败并静默回退 blob。
+export const VEC_TABLE = 'memory_index_vec0';
 
 let backend = null;
 let dims = 0;
@@ -99,7 +102,8 @@ export function vecUpsert(chunkRowid, f32) {
   const h = db.getDb();
   if (!h) return;
   if (!upsertStmt) upsertStmt = h.prepare(`INSERT INTO ${VEC_TABLE} (chunk_rowid, embedding) VALUES (?, ?)`);
-  upsertStmt.run(chunkRowid, f32Buffer(f32));
+  // node:sqlite 把 JS number 绑成 REAL；vec0 主键只接受整数 → 必须显式 BigInt
+  upsertStmt.run(BigInt(chunkRowid), f32Buffer(f32));
 }
 
 export function vecDeleteByChunkRowids(rowids) {
@@ -110,7 +114,7 @@ export function vecDeleteByChunkRowids(rowids) {
   let n = 0;
   for (const rowid of rowids) {
     try {
-      stmt.run(rowid);
+      stmt.run(BigInt(rowid));
       n += 1;
     } catch {
       // ignore per-row failure
@@ -126,7 +130,7 @@ export function vecSearch(f32, k = 8) {
   try {
     return h
       .prepare(`SELECT chunk_rowid, distance FROM ${VEC_TABLE} WHERE embedding MATCH ? AND k = ?`)
-      .all(f32Buffer(f32), k)
+      .all(f32Buffer(f32), BigInt(k))
       .map((r) => ({ chunkRowid: Number(r.chunk_rowid), distance: Number(r.distance) }));
   } catch (e) {
     log.warn('向量检索失败:', e.message);
