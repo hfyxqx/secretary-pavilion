@@ -34,6 +34,7 @@ const TABS = [
   { key: 'daily', label: '每日记忆' },
   { key: 'projects', label: '项目档案' },
   { key: 'kb', label: '知识库' },
+  { key: 'migrate', label: '迁移' },
   { key: 'control', label: '控制' },
 ] as const;
 
@@ -95,6 +96,7 @@ export async function renderConsciousness(main: HTMLElement): Promise<void> {
     else if (active === 'daily') void renderDailyTab(body);
     else if (active === 'projects') void renderProjectsTab(body);
     else if (active === 'kb') void renderKbTab(body);
+    else if (active === 'migrate') void renderMigrateTab(body);
     else renderControlTab(body, sched, () => void renderConsciousness(main));
   };
 
@@ -384,6 +386,182 @@ async function renderKbTab(body: HTMLElement): Promise<void> {
     layerRow.appendChild(b);
   }
   void openLayer(layers[0].name);
+}
+
+interface MigrationItem {
+  id: string;
+  group: 'comes' | 'changed' | 'stays';
+  what: string;
+  from?: string;
+  to?: string;
+  why: string;
+  files: string[];
+  rules: string[];
+}
+
+interface MigrationPlan {
+  source: { app: string; label?: string; root: string; agent: string };
+  items: MigrationItem[];
+  budget: Array<{ file: string; chars: number; tokens: number; limit: number; over: number }>;
+  truncated: Array<{ what: string; why: string }>;
+}
+
+const GROUP_LABELS: Record<string, string> = { comes: '原样搬', changed: '改一下再搬', stays: '留下（不搬）' };
+
+async function renderMigrateTab(body: HTMLElement): Promise<void> {
+  body.replaceChildren();
+  const scanCard = el('div', { class: 'card' });
+  scanCard.appendChild(el('h3', { style: 'margin-top:0' }, '从别的助手迁移'));
+  scanCard.appendChild(
+    el(
+      'div',
+      { class: 'muted', style: 'font-size:12px;line-height:1.7' },
+      '先扫描本机的 OpenClaw 数据（或手动填一个旧数据目录），生成搬家清单；清单里每条都有一句理由，勾选后才会落盘。搬前自动备份，回滚可用命令行 --rollback。',
+    ),
+  );
+  const srcRow = el('div', { class: 'row', style: 'margin-top:10px' });
+  const scanBtn = el('button', { class: 'btn ghost' }, '扫描来源');
+  const manualInput = el('input', { placeholder: '或手动填旧数据目录（含 人格/ 的导出目录）', style: 'flex:1;min-width:280px' });
+  srcRow.appendChild(scanBtn);
+  srcRow.appendChild(manualInput);
+  scanCard.appendChild(srcRow);
+  const srcList = el('div', { style: 'margin-top:10px' });
+  scanCard.appendChild(srcList);
+  body.appendChild(scanCard);
+
+  let selected: { app: string; root: string; agent: string } | null = null;
+
+  const paintSources = (sources: any[]): void => {
+    srcList.replaceChildren();
+    if (!sources.length) {
+      srcList.appendChild(el('div', { class: 'empty' }, '没扫到已知来源。可手动填目录后直接生成计划。'));
+      return;
+    }
+    for (const s of sources) {
+      for (const a of s.agents || []) {
+        const item = el('div', { class: 'list-item' });
+        item.appendChild(el('div', {}, `${esc(s.label || s.app)} · ${esc(a.name)} <span class="muted" style="font-size:12px">agent: ${esc(a.id)}</span>`));
+        item.appendChild(el('div', { class: 'muted mono', style: 'font-size:11.5px;margin-top:4px' }, esc(a.folder)));
+        item.addEventListener('click', () => {
+          for (const other of srcList.querySelectorAll('.list-item')) other.classList.remove('active');
+          item.classList.add('active');
+          selected = { app: s.app, root: a.folder, agent: a.id };
+        });
+        srcList.appendChild(item);
+      }
+    }
+  };
+
+  scanBtn.addEventListener('click', async () => {
+    scanBtn.setAttribute('disabled', 'disabled');
+    scanBtn.textContent = '扫描中…';
+    const r = await api('/v1/admin/migration/sources');
+    scanBtn.removeAttribute('disabled');
+    scanBtn.textContent = '扫描来源';
+    if (!r.ok) {
+      toast(r.error || '扫描失败', true);
+      return;
+    }
+    paintSources(r.data?.sources || []);
+  });
+
+  const planCard = el('div', { class: 'card', style: 'margin-top:14px' });
+  planCard.appendChild(el('h3', { style: 'margin-top:0' }, '搬家清单'));
+  const planBody = el('div');
+  planCard.appendChild(planBody);
+  body.appendChild(planCard);
+
+  const genBtn = el('button', { class: 'btn' }, '生成计划');
+  srcRow.appendChild(genBtn);
+  genBtn.addEventListener('click', async () => {
+    const manual = manualInput.value.trim();
+    const target: { app: string; root: string; agent: string } | null = manual ? { app: '', root: manual, agent: '' } : selected;
+    if (!target) {
+      toast('先扫描并选中一个来源，或手动填目录', true);
+      return;
+    }
+    genBtn.setAttribute('disabled', 'disabled');
+    genBtn.textContent = '生成中…';
+    const r = await api('/v1/admin/migration/plan', 'POST', { app: target.app, root: target.root, agent: target.agent || undefined });
+    genBtn.removeAttribute('disabled');
+    genBtn.textContent = '生成计划';
+    if (!r.ok) {
+      toast(r.error || '生成失败', true);
+      return;
+    }
+    renderPlan(r.data.planId, r.data.plan as MigrationPlan);
+  });
+
+  const renderPlan = (planId: string, plan: MigrationPlan): void => {
+    planBody.replaceChildren();
+    planBody.appendChild(el('div', { class: 'muted', style: 'font-size:12px' }, `来源：${esc(plan.source.root)}（${esc(plan.source.label || plan.source.app)} · ${esc(plan.source.agent)}）`));
+    const checks = new Map<string, boolean>();
+    for (const group of ['comes', 'changed', 'stays'] as const) {
+      const items = plan.items.filter((i) => i.group === group);
+      if (!items.length) continue;
+      planBody.appendChild(el('h3', { style: 'margin:14px 0 6px' }, `${GROUP_LABELS[group]}（${items.length}）`));
+      for (const it of items) {
+        const row = el('div', { class: 'list-item', style: 'cursor:default' });
+        const head = el('div', { class: 'row' });
+        const check = el('input', { type: 'checkbox', style: 'margin-right:8px' });
+        check.checked = group !== 'stays';
+        checks.set(it.id, check.checked);
+        check.addEventListener('change', () => checks.set(it.id, check.checked));
+        head.appendChild(check);
+        head.appendChild(el('div', {}, esc(it.what)));
+        if (it.to && it.to !== '—') head.appendChild(el('span', { class: 'tag' }, esc(it.to)));
+        row.appendChild(head);
+        row.appendChild(el('div', { class: 'muted', style: 'font-size:12px;margin-top:4px' }, esc(it.why)));
+        if (it.rules.length) row.appendChild(el('div', { class: 'muted mono', style: 'font-size:11px;margin-top:2px' }, it.rules.map((x) => esc(x)).join(' · ')));
+        planBody.appendChild(row);
+      }
+    }
+    if (plan.budget.length) {
+      planBody.appendChild(el('h3', { style: 'margin:14px 0 6px' }, '注入预算'));
+      for (const b of plan.budget) {
+        planBody.appendChild(el('div', { class: 'muted mono', style: 'font-size:11.5px' }, `${esc(b.file)}: ${b.chars} 字符 / ${b.tokens} tokens（上限 ${b.limit}，超 ${b.over}）`));
+      }
+    }
+    if (plan.truncated.length) {
+      planBody.appendChild(el('h3', { style: 'margin:14px 0 6px' }, `超出 40 条被合并（${plan.truncated.length}）`));
+      for (const t of plan.truncated) planBody.appendChild(el('div', { class: 'muted', style: 'font-size:12px' }, `${esc(t.what)} — ${esc(t.why)}`));
+    }
+
+    const applyRow = el('div', { class: 'row', style: 'margin-top:14px' });
+    const allBtn = el('button', { class: 'btn' }, '全部导入');
+    const pickBtn = el('button', { class: 'btn ghost' }, '按勾选导入');
+    applyRow.appendChild(allBtn);
+    applyRow.appendChild(pickBtn);
+    planBody.appendChild(applyRow);
+    const resultBox = el('div', { style: 'margin-top:12px' });
+    planBody.appendChild(resultBox);
+
+    const doApply = async (ids: string[] | 'all', btn: HTMLButtonElement): Promise<void> => {
+      btn.setAttribute('disabled', 'disabled');
+      const r = await api('/v1/admin/migration/apply', 'POST', { planId, ids });
+      btn.removeAttribute('disabled');
+      resultBox.replaceChildren();
+      if (!r.ok) {
+        resultBox.appendChild(el('div', { class: 'status-box err' }, esc(r.error || '导入失败')));
+        return;
+      }
+      const d = r.data || {};
+      resultBox.appendChild(
+        el('div', { class: 'status-box ok' }, `已写入 ${d.applied?.length ?? 0} 个文件 · 跳过 ${d.skipped?.length ?? 0} · 冲突 ${d.conflicts?.length ?? 0} · 仅参考 ${d.reference?.length ?? 0}`),
+      );
+      resultBox.appendChild(el('div', { class: 'muted mono', style: 'font-size:11.5px;margin-top:6px' }, `回滚：node scripts/import-consciousness.js --rollback ${planId}`));
+    };
+
+    allBtn.addEventListener('click', () => void doApply('all', allBtn));
+    pickBtn.addEventListener('click', () => {
+      const ids = [...checks.entries()].filter(([, on]) => on).map(([id]) => id);
+      if (!ids.length) {
+        toast('一条都没勾', true);
+        return;
+      }
+      void doApply(ids, pickBtn);
+    });
+  };
 }
 
 function renderControlTab(body: HTMLElement, sched: ScheduleStatus, onSaved: () => void): void {
