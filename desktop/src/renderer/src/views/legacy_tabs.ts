@@ -1,4 +1,4 @@
-import { api, el, esc, fmtTime, page, toast } from './shared.js';
+import { api, el, esc, fmtTime, toast } from '../shared.js';
 
 interface EngineInfo {
   id?: string;
@@ -9,7 +9,7 @@ interface EngineInfo {
   personaPreview?: string;
 }
 
-interface ScheduleStatus {
+export interface ScheduleStatus {
   enabled?: boolean;
   running?: string | null;
   times?: { tidy?: string; index?: string; knowledge?: string; dream?: string; health?: string; profile?: string };
@@ -20,280 +20,11 @@ interface ScheduleStatus {
   lastRuns?: Record<string, any>;
 }
 
-const DOC_NAMES: Record<string, string> = {
-  'SOUL.md': '人格',
-  'IDENTITY.md': '身份',
-  'AGENTS.md': '做事准则',
-  'USER.md': '关于你',
-  'MEMORY.md': '长期记忆',
-  'DREAMS.md': '整理日志',
-};
-
-const TABS = [
-  { key: 'persona', label: '人格' },
-  { key: 'daily', label: '每日记忆' },
-  { key: 'projects', label: '项目档案' },
-  { key: 'kb', label: '知识库' },
-  { key: 'migrate', label: '迁移' },
-  { key: 'control', label: '控制' },
-] as const;
-
-type TabKey = (typeof TABS)[number]['key'];
-
-export async function renderConsciousness(main: HTMLElement): Promise<void> {
-  const root = page('意识机制', '秘书阁默认自带的整套意识：核心文档、每日记忆、项目档案、知识库，以及 SQLite 权威层与 Obsidian 镜像层的双向同步');
-  main.replaceChildren(root);
-
-  const data = await api('/v1/admin/consciousness');
-  if (!data.ok) {
-    root.appendChild(el('div', { class: 'empty' }, esc(data.error || '读取意识状态失败')));
-    return;
-  }
-  const provider = (data.data?.provider || 'builtin') as string;
-  const info = (data.data?.info || { ready: false }) as EngineInfo;
-  const details = info.details || {};
-  const sched = (data.data?.maintenance?.schedule || {}) as ScheduleStatus;
-
-  const head = el('div', { class: 'card' });
-  const titleRow = el('div', { class: 'row' });
-  titleRow.appendChild(el('h3', { style: 'margin:0' }, esc(info.label || provider)));
-  titleRow.appendChild(el('span', { class: `tag ${info.ready ? 'ok' : 'off'}` }, info.ready ? '已就绪' : '未就绪'));
-  if (sched.db?.ready) titleRow.appendChild(el('span', { class: 'tag ok' }, 'SQLite 已连接'));
-  else titleRow.appendChild(el('span', { class: 'tag off' }, 'SQLite 不可用'));
-  head.appendChild(titleRow);
-
-  const tags = el('div', { class: 'row', style: 'margin-top:10px' });
-  if (typeof details.persona === 'number') tags.appendChild(el('span', { class: 'tag' }, `人格 ${details.persona} 份`));
-  if (typeof details.daily === 'number') tags.appendChild(el('span', { class: 'tag' }, `每日记忆 ${details.daily} 篇`));
-  if (typeof details.projects === 'number') tags.appendChild(el('span', { class: 'tag' }, `项目档案 ${details.projects} 篇`));
-  if (typeof details.kb === 'number') tags.appendChild(el('span', { class: 'tag' }, `知识库 ${details.kb} 篇`));
-  if (typeof details.indexChunks === 'number') tags.appendChild(el('span', { class: 'tag' }, `索引 ${details.indexChunks} 块`));
-  head.appendChild(tags);
-
-  const paths = [
-    ['意识根', 'data/consciousness'],
-    ['知识库 vault', 'data/wiki'],
-    ['状态库', sched.db?.file || 'data/state/consciousness.sqlite'],
-  ];
-  for (const [k, v] of paths) {
-    head.appendChild(el('div', { class: 'muted mono', style: 'font-size:12px;margin-top:6px' }, `${k}: ${esc(String(v))}`));
-  }
-  if (!sched.db?.ready && sched.db?.reason) {
-    head.appendChild(el('div', { class: 'muted', style: 'font-size:12px;margin-top:6px;color:var(--err)' }, esc(String(sched.db.reason))));
-  }
-  root.appendChild(head);
-
-  const tabRow = el('div', { class: 'tabs' });
-  const body = el('div');
-  let active: TabKey = 'persona';
-
-  const paint = (): void => {
-    for (const btn of tabRow.querySelectorAll('button')) {
-      btn.classList.toggle('active', (btn as HTMLElement).dataset.tab === active);
-    }
-    body.replaceChildren();
-    if (active === 'persona') void renderPersonaTab(body);
-    else if (active === 'daily') void renderDailyTab(body);
-    else if (active === 'projects') void renderProjectsTab(body);
-    else if (active === 'kb') void renderKbTab(body);
-    else if (active === 'migrate') void renderMigrateTab(body);
-    else renderControlTab(body, sched, () => void renderConsciousness(main));
-  };
-
-  for (const t of TABS) {
-    const btn = el('button', { 'data-tab': t.key }, t.label);
-    btn.addEventListener('click', () => {
-      active = t.key;
-      paint();
-    });
-    tabRow.appendChild(btn);
-  }
-  root.appendChild(tabRow);
-  root.appendChild(body);
-  paint();
-}
-
 function loading(): HTMLElement {
   return el('div', { class: 'muted', style: 'padding:16px 4px' }, '加载中…');
 }
 
-async function renderPersonaTab(body: HTMLElement): Promise<void> {
-  body.replaceChildren(loading());
-  const r = await api('/v1/admin/identity');
-  if (!r.ok) {
-    body.replaceChildren(el('div', { class: 'empty' }, esc(r.error || '读取人格文档失败')));
-    return;
-  }
-  const stats: Array<{ file: string; chars: number; tokens: number }> = r.data?.stats || [];
-  body.replaceChildren();
-
-  const note = el('div', { class: 'card', style: 'margin-bottom:14px' });
-  note.appendChild(
-    el('div', { class: 'muted', style: 'font-size:12px;line-height:1.7' }, '核心文档由秘书阁本地维护：可以直接编辑，夜间整理会按规则改写提升。每轮对话与整理都会影响注入模型的统一提示词。'),
-  );
-  body.appendChild(note);
-
-  const split = el('div', { class: 'split' });
-  const side = el('div', { class: 'side list' });
-  const view = el('div', { class: 'card' });
-  view.appendChild(el('div', { class: 'empty' }, '左侧选择一份文档查看'));
-  split.appendChild(side);
-  split.appendChild(view);
-  body.appendChild(split);
-
-  const openFile = async (file: string): Promise<void> => {
-    for (const item of side.querySelectorAll('.list-item')) {
-      item.classList.toggle('active', (item as HTMLElement).dataset.file === file);
-    }
-    view.replaceChildren(loading());
-    const out = await api(`/v1/admin/identity/${encodeURIComponent(file)}`);
-    if (!out.ok) {
-      view.replaceChildren(el('div', { class: 'empty' }, esc(out.error || '读取失败')));
-      return;
-    }
-    view.replaceChildren();
-    const headRow = el('div', { class: 'row' });
-    headRow.appendChild(el('h3', { style: 'margin:0' }, esc(DOC_NAMES[file] || file)));
-    headRow.appendChild(el('span', { class: 'muted mono', style: 'font-size:12px' }, esc(file)));
-    view.appendChild(headRow);
-    const area = el('textarea', { rows: '18', style: 'margin-top:12px' });
-    area.value = out.data?.content || '';
-    view.appendChild(area);
-    const row = el('div', { class: 'row', style: 'margin-top:12px' });
-    const save = el('button', { class: 'btn' }, '保存');
-    row.appendChild(save);
-    view.appendChild(row);
-    save.addEventListener('click', async () => {
-      save.setAttribute('disabled', 'disabled');
-      const res = await api(`/v1/admin/identity/${encodeURIComponent(file)}`, 'PUT', { content: area.value, mode: 'replace' });
-      save.removeAttribute('disabled');
-      toast(res.ok ? '已保存，统一提示词会自动更新' : res.error || '保存失败', !res.ok);
-    });
-  };
-
-  for (const st of stats) {
-    const item = el('div', { class: 'list-item', 'data-file': st.file });
-    item.appendChild(el('div', {}, esc(DOC_NAMES[st.file] || st.file)));
-    item.appendChild(el('div', { class: 'muted', style: 'font-size:12px;margin-top:4px' }, `约 ${st.chars} 字 · ${st.tokens} tokens`));
-    item.addEventListener('click', () => void openFile(st.file));
-    side.appendChild(item);
-  }
-  if (!stats.length) side.appendChild(el('div', { class: 'empty' }, '没有文档'));
-}
-
-async function renderDailyTab(body: HTMLElement): Promise<void> {
-  body.replaceChildren();
-
-  const searchCard = el('div', { class: 'card' });
-  searchCard.appendChild(el('h3', { style: 'margin-top:0' }, '跨层检索（每日 + 项目 + 知识库 + 索引）'));
-  const row = el('div', { class: 'row' });
-  const input = el('input', { placeholder: '关键词，例如：模型 / ComfyUI / 生日' });
-  const btn = el('button', { class: 'btn ghost' }, '查找');
-  row.appendChild(input);
-  row.appendChild(btn);
-  searchCard.appendChild(row);
-  const hits = el('div', { style: 'margin-top:12px' });
-  searchCard.appendChild(hits);
-  body.appendChild(searchCard);
-
-  const runSearch = async (): Promise<void> => {
-    const q = input.value.trim();
-    if (!q) return;
-    hits.replaceChildren(loading());
-    const r = await api(`/v1/admin/memory/search?q=${encodeURIComponent(q)}&limit=12`);
-    hits.replaceChildren();
-    const list: any[] = r.data?.hits || [];
-    if (!list.length) {
-      hits.appendChild(el('div', { class: 'empty' }, '没有找到相关记忆'));
-      return;
-    }
-    for (const h of list) {
-      const item = el('div', { class: 'list-item', style: 'cursor:default' });
-      item.appendChild(el('div', { class: 'row' }, `<span class="tag">${esc(String(h.date))}</span><span class="muted" style="font-size:12px">相关度 ${h.score}</span>`));
-      item.appendChild(el('div', { style: 'font-size:12.5px;line-height:1.6;margin-top:6px;word-break:break-word' }, esc(String(h.line || '').slice(0, 220))));
-      hits.appendChild(item);
-    }
-  };
-  btn.addEventListener('click', () => void runSearch());
-  input.addEventListener('keydown', (e) => {
-    if ((e as KeyboardEvent).key === 'Enter') void runSearch();
-  });
-
-  const results = el('div', { class: 'card' });
-  results.appendChild(el('h3', { style: 'margin-top:0' }, '每日记忆'));
-  const split = el('div', { class: 'split' });
-  const side = el('div', { class: 'side list' });
-  const view = el('div', { class: 'pre' }, '选择左侧日期查看当天记忆');
-  split.appendChild(side);
-  split.appendChild(view);
-  results.appendChild(split);
-  body.appendChild(results);
-
-  side.replaceChildren(loading());
-  const r = await api('/v1/admin/memory/notes');
-  side.replaceChildren();
-  const dates: string[] = r.data?.dates || [];
-  if (!dates.length) {
-    side.appendChild(el('div', { class: 'empty' }, '还没有每日记忆'));
-    return;
-  }
-  const openDate = async (date: string): Promise<void> => {
-    for (const item of side.querySelectorAll('.list-item')) {
-      item.classList.toggle('active', (item as HTMLElement).dataset.date === date);
-    }
-    view.textContent = '加载中…';
-    const out = await api(`/v1/admin/memory/notes/${encodeURIComponent(date)}`);
-    view.textContent = out.data?.content || '（空）';
-    view.scrollTop = 0;
-  };
-  for (const date of dates) {
-    const item = el('div', { class: 'list-item mono', 'data-date': date }, esc(date));
-    item.addEventListener('click', () => void openDate(date));
-    side.appendChild(item);
-  }
-  void openDate(dates[0]);
-}
-
-async function renderProjectsTab(body: HTMLElement): Promise<void> {
-  body.replaceChildren();
-  const card = el('div', { class: 'card' });
-  card.appendChild(el('h3', { style: 'margin-top:0' }, '项目档案'));
-  const split = el('div', { class: 'split' });
-  const side = el('div', { class: 'side list' });
-  const view = el('div', { class: 'pre' }, '选择左侧项目查看档案');
-  split.appendChild(side);
-  split.appendChild(view);
-  card.appendChild(split);
-  body.appendChild(card);
-
-  side.replaceChildren(loading());
-  const r = await api('/v1/admin/consciousness/projects');
-  side.replaceChildren();
-  const items: Array<{ name: string; size: number }> = r.data?.items || [];
-  if (!items.length) {
-    side.appendChild(el('div', { class: 'empty' }, '还没有项目档案'));
-    return;
-  }
-  const open = async (name: string): Promise<void> => {
-    for (const item of side.querySelectorAll('.list-item')) {
-      item.classList.toggle('active', (item as HTMLElement).dataset.name === name);
-    }
-    view.textContent = '加载中…';
-    const out = await api(`/v1/admin/consciousness/project?name=${encodeURIComponent(name)}`);
-    view.textContent = out.ok ? out.data?.content || '（空）' : out.error || '读取失败';
-    view.scrollTop = 0;
-  };
-  for (const it of items) {
-    const item = el('div', { class: 'list-item', 'data-name': it.name });
-    item.appendChild(el('div', {}, esc(it.name)));
-    item.appendChild(el('div', { class: 'muted', style: 'font-size:12px;margin-top:4px' }, `${(it.size / 1024).toFixed(1)} KB`));
-    item.addEventListener('click', () => void open(it.name));
-    side.appendChild(item);
-  }
-  void open(items[0].name);
-}
-
-async function renderKbTab(body: HTMLElement): Promise<void> {
+export async function renderKbTab(body: HTMLElement): Promise<void> {
   body.replaceChildren();
 
   const searchCard = el('div', { class: 'card' });
@@ -408,7 +139,7 @@ interface MigrationPlan {
 
 const GROUP_LABELS: Record<string, string> = { comes: '原样搬', changed: '改一下再搬', stays: '留下（不搬）' };
 
-async function renderMigrateTab(body: HTMLElement): Promise<void> {
+export async function renderMigrateTab(body: HTMLElement): Promise<void> {
   body.replaceChildren();
   const scanCard = el('div', { class: 'card' });
   scanCard.appendChild(el('h3', { style: 'margin-top:0' }, '从别的助手迁移'));
@@ -564,7 +295,7 @@ async function renderMigrateTab(body: HTMLElement): Promise<void> {
   };
 }
 
-function renderControlTab(body: HTMLElement, sched: ScheduleStatus, onSaved: () => void): void {
+export function renderControlTab(body: HTMLElement, sched: ScheduleStatus, onSaved: () => void): void {
   body.replaceChildren();
   void (async () => {
     const data = await api('/v1/admin/consciousness');

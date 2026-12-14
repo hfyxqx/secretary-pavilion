@@ -1,6 +1,6 @@
 // 客户端 SSE 写出 + 上游 SSE 解析
 
-export function createClientSSE(res) {
+export function createClientSSE(res, { hello = true } = {}) {
   let closed = false;
   const write = (line) => {
     if (closed || res.writableEnded) return;
@@ -15,7 +15,7 @@ export function createClientSSE(res) {
         'X-Accel-Buffering': 'no',
         ...extraHeaders,
       });
-      res.write(': connected\n\n');
+      if (hello) res.write(': connected\n\n');
     },
     data(obj) {
       write(`data: ${JSON.stringify(obj)}\n\n`);
@@ -70,12 +70,14 @@ export async function* iterateUpstreamSSE(body) {
       const { done, value } = await reader.read();
       if (done) break;
       buf += decoder.decode(value, { stream: true });
+      // SSE 权威换行是 CRLF；统一成 LF 再按空行切帧（JSON 载荷里的换行一定是转义序列，不会误伤）
+      if (buf.includes('\r\n')) buf = buf.replace(/\r\n/g, '\n');
       let idx;
       while ((idx = buf.indexOf('\n\n')) !== -1) {
         const raw = buf.slice(0, idx);
         buf = buf.slice(idx + 2);
         const dataLines = raw
-          .split(/\r?\n/)
+          .split('\n')
           .filter((l) => l.startsWith('data:'))
           .map((l) => l.slice(5).trim());
         if (!dataLines.length) continue;
@@ -89,8 +91,12 @@ export async function* iterateUpstreamSSE(body) {
       }
     }
     const tail = buf.trim();
-    if (tail.startsWith('data:')) {
-      const payload = tail.slice(5).trim();
+    if (tail) {
+      const payload = tail
+        .split('\n')
+        .filter((l) => l.startsWith('data:'))
+        .map((l) => l.slice(5).trim())
+        .join('\n');
       if (payload && payload !== '[DONE]') {
         try {
           yield JSON.parse(payload);

@@ -3,7 +3,7 @@ import { getConfig } from '../config.js';
 import * as identity from '../identity.js';
 import * as notes from '../memory/notes.js';
 import { callUpstreamOnce } from '../upstream.js';
-import { atomicWrite, createLogger, ensureDir, todayStr, timeStr } from '../util.js';
+import { atomicWrite, createLogger, ensureDir, extractJsonObject, todayStr, timeStr } from '../util.js';
 import * as db from './db.js';
 import * as events from './events.js';
 import * as memoryWrite from './memoryWrite.js';
@@ -18,16 +18,6 @@ const PROFILE_INSTRUCTION = [
   '每条给出 text（一句话、只记一件事）、confidence 0–1、evidence 数组 [{"file":"<路径给出的笔记文件>","line":<该文件中的行号>}]；该行内容必须与候选有重叠，否则不会写入。',
   '只输出 JSON：{"user":[{"text":"...","confidence":0.8,"evidence":[{"file":"...","line":2}]}]}。不要解释。',
 ].join('\n');
-
-function parseJson(text) {
-  const m = /\{[\s\S]*\}/.exec(String(text || ''));
-  if (!m) return null;
-  try {
-    return JSON.parse(m[0]);
-  } catch {
-    return null;
-  }
-}
 
 /** 周日 22:00 画像回顾：读取近 7 天笔记 + USER.md，候选走统一记忆写入。 */
 export async function runProfileReview({ date = todayStr() } = {}) {
@@ -64,7 +54,7 @@ export async function runProfileReview({ date = todayStr() } = {}) {
       ms: Date.now() - t0,
       ok: true,
     });
-    const obj = parseJson(text);
+    const obj = extractJsonObject(text);
     const items = Array.isArray(obj?.user) ? obj.user : [];
     const results = [];
     for (const raw of items) {

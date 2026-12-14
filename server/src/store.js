@@ -37,6 +37,18 @@ async function saveRegistry() {
   await atomicWrite(REGISTRY_FILE, JSON.stringify(registry, null, 2));
 }
 
+let registryWriteTimer = null;
+
+/** touchClient 高频调用：防抖合并写（500ms 尾窗），registry 非关键数据，短暂延迟可接受。 */
+function scheduleRegistryWrite() {
+  if (registryWriteTimer) return;
+  registryWriteTimer = setTimeout(() => {
+    registryWriteTimer = null;
+    saveRegistry().catch(() => {});
+  }, 500);
+  registryWriteTimer.unref?.();
+}
+
 export async function registerEnd(id, name) {
   registry.ends[id] = { id, name: name || id, lastSeen: Date.now() };
   await saveRegistry();
@@ -65,7 +77,7 @@ export function touchClient(id, snapshot) {
     count: (prev.count || 0) + 1,
     ...(snapshot ? { lastRequest: snapshot } : {}),
   };
-  saveRegistry().catch(() => {});
+  scheduleRegistryWrite();
 }
 
 export async function setEndTools(id, tools) {
@@ -78,28 +90,62 @@ export function sanitizeSessionId(id) {
 }
 
 const sessionCache = new Map();
+const SESSION_CACHE_MAX = 100;
+
+/** 有上限的 LRU：命中或写入时移到队尾，超出上限淘汰最久未用的。 */
+function cacheSession(id, session) {
+  sessionCache.delete(id);
+  sessionCache.set(id, session);
+  while (sessionCache.size > SESSION_CACHE_MAX) {
+    const oldest = sessionCache.keys().next().value;
+    sessionCache.delete(oldest);
+  }
+}
 
 export async function getSession(id) {
   const safe = sanitizeSessionId(id);
-  if (sessionCache.has(safe)) return sessionCache.get(safe);
+  if (sessionCache.has(safe)) {
+    const cached = sessionCache.get(safe);
+    cacheSession(safe, cached);
+    return cached;
+  }
   const text = await readFileIfExists(path.join(SESSIONS_DIR, `${safe}.json`));
   if (!text) return null;
   try {
     const session = JSON.parse(text);
-    sessionCache.set(safe, session);
+    cacheSession(safe, session);
     return session;
   } catch {
     return null;
   }
 }
 
-export async function saveSession(session) {
+const deferredSaves = new Map();
+
+/**
+ * 保存会话。defer=true 时 500ms 尾窗合并写（工具循环中间轮用，末轮仍立即落盘）。
+ * 立即写会取消同会话的待执行防抖，避免旧排期覆盖新内容。
+ */
+export async function saveSession(session, { defer = false } = {}) {
+  const id = sanitizeSessionId(session.id);
   session.updatedAt = Date.now();
-  sessionCache.set(sanitizeSessionId(session.id), session);
-  await atomicWrite(
-    path.join(SESSIONS_DIR, `${sanitizeSessionId(session.id)}.json`),
-    JSON.stringify(session, null, 2),
-  );
+  cacheSession(id, session);
+  if (!defer) {
+    const timer = deferredSaves.get(id);
+    if (timer) {
+      clearTimeout(timer);
+      deferredSaves.delete(id);
+    }
+    await atomicWrite(path.join(SESSIONS_DIR, `${id}.json`), JSON.stringify(session, null, 2));
+    return;
+  }
+  if (deferredSaves.has(id)) return;
+  const timer = setTimeout(() => {
+    deferredSaves.delete(id);
+    saveSession(session).catch(() => {});
+  }, 500);
+  timer.unref?.();
+  deferredSaves.set(id, timer);
 }
 
 /** 删除会话 JSON（tidy 删除档 / 手动删除时调用；记忆权威在 transcript_events，见 archive）。 */

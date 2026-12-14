@@ -1,5 +1,6 @@
 import crypto from 'node:crypto';
 import os from 'node:os';
+import { promises as fs } from 'node:fs';
 import path from 'node:path';
 import * as access from '../access.js';
 import { getConfig, maskConfig, updateConfig, upstreamApiKey } from '../config.js';
@@ -15,10 +16,11 @@ import * as transcript from '../consciousness/transcript.js';
 import * as vaultEngine from '../consciousness/vault.js';
 import * as prompt from '../prompt.js';
 import { getSetup, updateSetup } from '../setup.js';
-import { getAuthFails, getRegistry, getSession, listSessions, removeSessionJson } from '../store.js';
+import { getAuthFails, getRegistry, getSession, listSessions } from '../store.js';
 import { listEndTools } from '../tools.js';
 import { estimateTokens, readJSON, sendError, sendJSON, sha256 } from '../util.js';
-import { migrationRoutes } from './migration.js';
+import { createClientSSE } from '../sse.js';
+import * as sessionLifecycle from '../consciousness/sessionLifecycle.js';
 
 const ALLOWED_CONFIG_KEYS = [
   'host',
@@ -82,7 +84,10 @@ function toDocStat(file, content, present, placeholder) {
 export async function adminRoutes(req, res, url) {
   if (!url.pathname.startsWith('/v1/admin')) return false;
 
-  if (await migrationRoutes(req, res, url)) return true;
+  if (url.pathname.startsWith('/v1/admin/migration/')) {
+    const { migrationRoutes } = await import('./migration.js');
+    if (await migrationRoutes(req, res, url)) return true;
+  }
 
   if (url.pathname === '/v1/admin/overview' && req.method === 'GET') {
     const registry = getRegistry();
@@ -205,15 +210,12 @@ export async function adminRoutes(req, res, url) {
       sendError(res, 404, '会话没有可归档的内容', 'not_found');
       return true;
     }
-    const node = sessionNodes.nodeBySessionId(sid);
-    const stored = await getSession(sid).catch(() => null);
-    const endId = node?.end_id || Object.keys(stored?.ends || {})[0];
-    const sessionKey = node?.session_key || sessionNodes.sessionKeyFor({ sessionId: sid, endId });
-    const result = archiveEngine.archiveSession({ sessionId: sid, sessionKey, reason: 'deleted' });
-    archiveEngine.removeEvents(sid);
-    sessionNodes.markNodeArchived(sessionKey);
-    await removeSessionJson(sid).catch(() => {});
-    sendJSON(res, 200, { ok: true, ...result });
+    const out = await sessionLifecycle.deleteWithArchive({ sessionId: sid });
+    if (!out.ok) {
+      sendJSON(res, 200, { ok: false, error: out.error || 'archive-failed' });
+      return true;
+    }
+    sendJSON(res, 200, { ok: true, ...out });
     return true;
   }
   if (url.pathname === '/v1/admin/consciousness/archives' && req.method === 'GET') {
@@ -236,14 +238,13 @@ export async function adminRoutes(req, res, url) {
       sendJSON(res, 200, out);
       return true;
     }
-    const fs = await import('node:fs');
     const storeMod = await import('../consciousness/store.js');
     const healthDir = path.join(storeMod.vaultRoot(), '90-系统', 'Health');
-    const files = (await fs.promises.readdir(healthDir).catch(() => []))
+    const files = (await fs.readdir(healthDir).catch(() => []))
       .filter((f) => /^\d{4}-\d{2}-\d{2}\.md$/.test(f))
       .sort();
     const latest = files[files.length - 1] || null;
-    const content = latest ? await fs.promises.readFile(path.join(healthDir, latest), 'utf8').catch(() => '') : '';
+    const content = latest ? await fs.readFile(path.join(healthDir, latest), 'utf8').catch(() => '') : '';
     sendJSON(res, 200, { latest, content });
     return true;
   }
@@ -525,21 +526,15 @@ export async function adminRoutes(req, res, url) {
       sendError(res, 400, '缺少 end');
       return true;
     }
-    res.writeHead(200, {
-      'Content-Type': 'text/event-stream; charset=utf-8',
-      'Cache-Control': 'no-cache',
-      Connection: 'keep-alive',
-      'X-Accel-Buffering': 'no',
-    });
-    const emit = (evt) => {
-      if (!res.writableEnded) res.write(`:evt ${JSON.stringify(evt)}\n\n`);
-    };
+    const sse = createClientSSE(res, { hello: false });
+    sse.start();
+    const emit = (evt) => sse.commentEvent(evt);
     try {
       await prompt.analyzeSegmentationStreaming(body.end, emit);
     } catch (e) {
       emit({ type: 'error', error: e.message });
     } finally {
-      if (!res.writableEnded) res.end();
+      sse.end();
     }
     return true;
   }

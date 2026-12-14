@@ -1,7 +1,9 @@
 import path from 'node:path';
 import { getConfig } from './config.js';
 import { consciousnessRoot } from './consciousness/store.js';
-import { atomicWrite, ensureDir, estimateTokens, readFileIfExists, sha256, truncateToTokens } from './util.js';
+import { atomicWrite, createLogger, ensureDir, estimateTokens, readFileIfExists, sha256, truncateToTokens } from './util.js';
+
+const log = createLogger('identity');
 
 /** 核心文档目录跟随 consciousness.root（避免与 store 解析出的根分裂）。 */
 export function identityDir() {
@@ -111,6 +113,14 @@ export async function composeInjection() {
       truncated = true;
     }
     parts.push({ file, text: body, chars: body.length, tokens: estimateTokens(body), limit, truncated });
+  }
+  // 未配置每文件上限时保持 opt-in 不截断，但超出总量预算必须可观测
+  const budget = Number(getConfig().consciousness?.coreTokenBudget) || 0;
+  if (budget > 0 && !Object.keys(limits).length) {
+    const total = parts.reduce((n, p) => n + p.tokens, 0);
+    if (total > budget) {
+      log.warn(`核心文档未配置 injectionLimits，本轮注入 ${total} token 超 coreTokenBudget=${budget}（全量不截断）`);
+    }
   }
   const text = parts.map((p) => `# ${p.file}\n${p.text}`).join('\n\n');
   return { text, parts };

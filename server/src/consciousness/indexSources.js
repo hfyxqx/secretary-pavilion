@@ -18,9 +18,10 @@ export const KB_INDEX_LAYERS = ['10-素材', '30-背景', '40-知识', '45-派�
  * 注：已归档（archived）会话仍入索引——这是有意设计：已结束的对话恰恰最需要被回顾；
  * 召回结果用 hit.archived 标注，与活会话同权（不做降权），供上层展示区分。
  */
-export function collectSessionDocs({ onlyChanged = false } = {}) {
+export function collectSessionDocs({ onlyChanged = false, forceSessionIds = [] } = {}) {
   if (!db.isReady()) return [];
   const h = db.getDb();
+  const force = new Set(forceSessionIds.map(String));
   const sessions = h
     .prepare(
       `SELECT session_id AS sessionId, COUNT(*) AS n, MAX(seq) AS maxSeq, MAX(created_at) AS lastAt
@@ -29,9 +30,12 @@ export function collectSessionDocs({ onlyChanged = false } = {}) {
     .all();
   const docs = [];
   for (const s of sessions) {
-    if (onlyChanged) {
-      const st = h.prepare('SELECT indexed_seq FROM session_transcript_index_state WHERE session_id = ?').get(s.sessionId);
-      if (st && Number(st.indexed_seq) === Number(s.maxSeq)) continue;
+    const forced = force.has(String(s.sessionId));
+    if (onlyChanged && !forced) {
+      const st = h
+        .prepare('SELECT indexed_seq, needs_rebuild FROM session_transcript_index_state WHERE session_id = ?')
+        .get(s.sessionId);
+      if (st && !Number(st.needs_rebuild) && Number(st.indexed_seq) === Number(s.maxSeq)) continue;
     }
     const rows = h
       .prepare('SELECT seq, event_json AS eventJson FROM transcript_events WHERE session_id = ? ORDER BY seq ASC')
@@ -55,7 +59,7 @@ export function collectSessionDocs({ onlyChanged = false } = {}) {
     }
     if (!lines.length) continue;
     const text = lines.join('\n');
-    docs.push({
+    const doc = {
       path: `sessions:${s.sessionId}`,
       source: 'sessions',
       text,
@@ -63,13 +67,26 @@ export function collectSessionDocs({ onlyChanged = false } = {}) {
       sessionId: s.sessionId,
       seqByLine,
       maxSeq: Number(s.maxSeq),
-    });
+    };
+    if (forced) doc.force = true; // 回补向量：内容未变也要重入
+    docs.push(doc);
   }
   return docs;
 }
 
-export async function collectKbDocs() {
+/** 全部有事件的会话路径（增量时 docs 只含变更会话，删除判定必须用全量路径）。 */
+export function allSessionPaths() {
+  if (!db.isReady()) return [];
+  return db
+    .getDb()
+    .prepare('SELECT DISTINCT session_id AS id FROM transcript_events')
+    .all()
+    .map((r) => `sessions:${r.id}`);
+}
+
+export async function collectKbDocs({ existing = null, forcePaths = [] } = {}) {
   const root = store.vaultRoot();
+  const force = forcePaths instanceof Set ? forcePaths : new Set(forcePaths || []);
   const docs = [];
   for (const layer of KB_INDEX_LAYERS) {
     const files = await vault.listMd(path.join(root, layer));
@@ -80,6 +97,15 @@ export async function collectKbDocs() {
       try {
         st = await fs.stat(full);
       } catch {
+        continue;
+      }
+      const rel = path.relative(root, full).replace(/\\/g, '/');
+      const p = `kb:${rel}`;
+      const ex = existing?.get?.(p);
+      const forced = force.has(p);
+      // mtime+size 未变且已索引：复用旧哈希，不读正文（增量省 IO；强制回补除外）
+      if (ex && !forced && Number(ex.size) === Number(st.size) && Number(ex.mtime) === st.mtimeMs) {
+        docs.push({ path: p, source: 'kb', hash: ex.hash, rel, mtime: st.mtimeMs, size: st.size, text: null, unchanged: true });
         continue;
       }
       const len = Math.min(st.size, 400_000);
@@ -93,16 +119,9 @@ export async function collectKbDocs() {
         await fh.close();
       }
       if (!text.trim()) continue;
-      const rel = path.relative(root, full).replace(/\\/g, '/');
-      docs.push({
-        path: `kb:${rel}`,
-        source: 'kb',
-        text,
-        hash: sha256(text),
-        rel,
-        mtime: st.mtimeMs,
-        size: st.size,
-      });
+      const doc = { path: p, source: 'kb', text, hash: sha256(text), rel, mtime: st.mtimeMs, size: st.size };
+      if (forced) doc.force = true;
+      docs.push(doc);
     }
   }
   return docs;

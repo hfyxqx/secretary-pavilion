@@ -47,7 +47,6 @@ export const DEFAULTS = {
     },
     consolidateDays: 3,
     coreTokenBudget: 12000,
-    injectionLimits: { 'SOUL.md': 4000, 'AGENTS.md': 16000, 'USER.md': 2000, 'MEMORY.md': 4000, 'IDENTITY.md': 500 },
     embedding: {
       provider: 'ollama',
       baseUrl: 'http://127.0.0.1:11434',

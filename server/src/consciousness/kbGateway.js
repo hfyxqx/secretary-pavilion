@@ -1,4 +1,5 @@
 import path from 'node:path';
+import { promises as fs } from 'node:fs';
 import { atomicWrite, createLogger, ensureDir, readFileIfExists, sha256 } from '../util.js';
 import * as events from './events.js';
 import * as registry from './registry.js';
@@ -76,8 +77,7 @@ export async function deleteObject(rel, { reason = 'deleted' } = {}) {
   if (!full.startsWith(`${path.resolve(root)}${path.sep}`)) return { ok: false, error: '路径越界' };
   const text = await readFileIfExists(full);
   const fm = text ? registry.parseFrontmatter(text) : {};
-  const fs = await import('node:fs');
-  await fs.promises.rm(full, { force: true });
+  await fs.rm(full, { force: true });
   if (fm.uid) await events.appendEvent({ uid: fm.uid, action: 'delete', path: rel, source: fm.source || 'vault', reason });
   log.info(`删除 ${rel}${fm.uid ? ` uid=${fm.uid}` : ''}（${reason}）`);
   return { ok: true, uid: fm.uid || null };

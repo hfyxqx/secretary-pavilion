@@ -8,27 +8,9 @@ import * as registry from './registry.js';
 import * as store from './store.js';
 import * as transcript from './transcript.js';
 import * as vault from './vault.js';
+import { scanLayers } from './scan.js';
 
 const log = createLogger('consciousness:health');
-
-async function scanLayers(layers) {
-  const root = store.vaultRoot();
-  const items = [];
-  for (const layer of layers) {
-    for (const full of await vault.listMd(path.join(root, layer))) {
-      const text = await readFileIfExists(full);
-      if (text === null) continue;
-      const st = await fs.stat(full).catch(() => null);
-      items.push({
-        rel: path.relative(root, full).replace(/\\/g, '/'),
-        text,
-        fm: registry.parseFrontmatter(text),
-        mtime: st?.mtimeMs || 0,
-      });
-    }
-  }
-  return items;
-}
 
 /**
  * 清单 6.3 健康巡检：只读（除写 Health/<date>.md），只报告不修改。

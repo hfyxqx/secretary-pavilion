@@ -4,7 +4,7 @@ import { getConfig } from '../config.js';
 import * as identity from '../identity.js';
 import * as notes from '../memory/notes.js';
 import { callUpstreamOnce } from '../upstream.js';
-import { atomicWrite, createLogger, ensureDir, readFileIfExists, todayStr, timeStr } from '../util.js';
+import { atomicWrite, createLogger, ensureDir, extractJsonObject, readFileIfExists, todayStr, timeStr } from '../util.js';
 import * as corpus from './corpus.js';
 import * as db from './db.js';
 import * as events from './events.js';
@@ -43,16 +43,6 @@ const DEEP_INSTRUCTION = [
 ].join('\n');
 
 let dreaming = false;
-
-function parseJsonBlock(text) {
-  const m = /\{[\s\S]*\}/.exec(String(text || ''));
-  if (!m) return null;
-  try {
-    return JSON.parse(m[0]);
-  } catch {
-    return null;
-  }
-}
 
 function normalizeCandidate(raw) {
   const text = String(raw?.text || '').trim();
@@ -162,7 +152,7 @@ export async function snapshotCore() {
  * 清单 C 层：Light → REM → Deep 三段蒸馏。
  * 空语料 0 次模型调用；证据不可解析/置信度不足不晋级；宁可空跑。
  */
-export async function runDreamPipeline({ date = todayStr(), dryRun = false } = {}) {
+export async function runDreamPipeline({ date = todayStr(), dryRun = false, days } = {}) {
   if (!db.isReady()) return { skipped: 'db-unavailable' };
   if (dreaming) return { skipped: 'running' };
   dreaming = true;
@@ -172,7 +162,7 @@ export async function runDreamPipeline({ date = todayStr(), dryRun = false } = {
     const minConfidence = Number.isFinite(Number(cfg.minPromoteConfidence)) ? Number(cfg.minPromoteConfidence) : 0.6;
 
     const corpusCursor = Number(db.kvGet('corpus.cursorTs')) || 0;
-    const slice = await corpus.buildCorpusSlice({ date, sinceTs: corpusCursor });
+    const slice = await corpus.buildCorpusSlice({ date, days: days ?? cfg.corpusDays, sinceTs: corpusCursor });
     if (!slice || !slice.file) {
       if (slice && Number(slice.maxTs) > corpusCursor) db.kvSet('corpus.cursorTs', String(slice.maxTs));
       log.info('梦境：无新语料，空跑（不调模型）');
@@ -192,7 +182,7 @@ export async function runDreamPipeline({ date = todayStr(), dryRun = false } = {
       ],
       { maxTokens: 1400, timeoutMs: 120000, sessionKey: `sp-task:dream:light:${date}` },
     );
-    const lightObj = parseJsonBlock(lightText);
+    const lightObj = extractJsonObject(lightText);
     const candidates = (Array.isArray(lightObj?.candidates) ? lightObj.candidates : [])
       .map(normalizeCandidate)
       .filter(Boolean)
@@ -217,7 +207,7 @@ export async function runDreamPipeline({ date = todayStr(), dryRun = false } = {
       { maxTokens: 900, timeoutMs: 120000, sessionKey: `sp-task:dream:rem:${date}` },
     );
     await events.appendLlmLog({ task: 'dream', stage, model: getConfig().upstream?.model, ms: Date.now() - t0, ok: true });
-    const remObj = parseJsonBlock(remText) || {};
+    const remObj = extractJsonObject(remText) || {};
     const rem = {
       patterns: Array.isArray(remObj.patterns) ? remObj.patterns.map(String) : [],
       repeatedThemes: Array.isArray(remObj.repeatedThemes) ? remObj.repeatedThemes.map(String) : [],
@@ -244,7 +234,7 @@ export async function runDreamPipeline({ date = todayStr(), dryRun = false } = {
       { maxTokens: 1400, timeoutMs: 120000, sessionKey: `sp-task:dream:deep:${date}` },
     );
     await events.appendLlmLog({ task: 'dream', stage, model: getConfig().upstream?.model, ms: Date.now() - t0, ok: true });
-    const deepObj = parseJsonBlock(deepText);
+    const deepObj = extractJsonObject(deepText);
     const rawScored = Array.isArray(deepObj?.scored) ? deepObj.scored : [];
 
     const scored = [];

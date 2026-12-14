@@ -1,6 +1,7 @@
 import path from 'node:path';
+import { execFile } from 'node:child_process';
 import { promises as fs } from 'node:fs';
-import { spawnSync } from 'node:child_process';
+import { promisify } from 'node:util';
 import { DATA_DIR, getConfig } from '../config.js';
 import { atomicWrite, createLogger, ensureDir } from '../util.js';
 import * as db from './db.js';
@@ -8,6 +9,7 @@ import * as index from './indexRebuild.js';
 import * as store from './store.js';
 
 const log = createLogger('consciousness:backup');
+const runGit = promisify(execFile);
 
 function stamp() {
   return new Date().toISOString().replace(/[:T]/g, '-').slice(0, 19);
@@ -40,26 +42,44 @@ async function copyMdTree(src, dst) {
 
 async function gitVersionMd() {
   const dataDir = DATA_DIR;
+  const git = (args) => runGit('git', args, { windowsHide: true });
   try {
-    const gitDir = path.join(dataDir, '.git');
     let initialized = true;
     try {
-      await fs.access(gitDir);
+      await fs.access(path.join(dataDir, '.git'));
     } catch {
       initialized = false;
     }
     if (!initialized) {
-      const init = spawnSync('git', ['-C', dataDir, 'init', '-q'], { stdio: 'ignore' });
-      if (init.status !== 0) return { ok: false, error: 'git init 失败' };
+      try {
+        await git(['-C', dataDir, 'init', '-q']);
+      } catch {
+        return { ok: false, error: 'git init 失败' };
+      }
       await writeGitignore(dataDir);
     }
-    spawnSync('git', ['-C', dataDir, 'add', '-A'], { stdio: 'ignore' });
-    const commit = spawnSync(
-      'git',
-      ['-C', dataDir, '-c', 'user.name=secretary-pavilion', '-c', 'user.email=local@s-p', 'commit', '-q', '-m', `backup ${stamp()}`],
-      { stdio: 'ignore' },
-    );
-    return { ok: commit.status === 0, status: commit.status };
+    try {
+      await git(['-C', dataDir, 'add', '-A']);
+    } catch (e) {
+      return { ok: false, error: e.message };
+    }
+    try {
+      await git([
+        '-C',
+        dataDir,
+        '-c',
+        'user.name=secretary-pavilion',
+        '-c',
+        'user.email=local@s-p',
+        'commit',
+        '-q',
+        '-m',
+        `backup ${stamp()}`,
+      ]);
+      return { ok: true, status: 0 };
+    } catch (e) {
+      return { ok: false, status: Number(e.code) || 1 };
+    }
   } catch (e) {
     return { ok: false, error: e.message };
   }

@@ -1,4 +1,5 @@
 import path from 'node:path';
+import { promises as fs } from 'node:fs';
 import { consciousnessRoot } from '../consciousness/store.js';
 import { atomicWrite, readFileIfExists, todayStr, timeStr } from '../util.js';
 
@@ -31,7 +32,6 @@ export async function readNote(date) {
 }
 
 export async function listDates() {
-  const { promises: fs } = await import('node:fs');
   try {
     return (await fs.readdir(notesDir()))
       .filter((f) => /^\d{4}-\d{2}-\d{2}\.md$/.test(f))

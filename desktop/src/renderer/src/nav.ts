@@ -1,0 +1,104 @@
+import { el, esc } from './shared.js';
+import { icon, type IconName } from './icons.js';
+import { renderOverview } from './views/overview.js';
+import { renderSessions } from './views/sessions.js';
+import { renderMemory } from './views/memory.js';
+import { renderDevices } from './views/devices.js';
+import { renderModel } from './views/model.js';
+import { renderIdentity } from './views/identity.js';
+import { renderSettings } from './views/settings.js';
+import { renderKb } from './views/kb.js';
+import { renderOps } from './views/ops.js';
+import { renderMigrate } from './views/migrate.js';
+import { renderAccessPage2 } from './views/access.js';
+
+export type PageKey =
+  | 'overview'
+  | 'sessions'
+  | 'memory'
+  | 'devices'
+  | 'model'
+  | 'access'
+  | 'identity'
+  | 'kb'
+  | 'ops'
+  | 'migrate'
+  | 'settings';
+
+export interface PageOpts {
+  file?: string;
+  sessionId?: string;
+}
+
+export interface PageDef {
+  key: PageKey;
+  label: string;
+  title: string;
+  sub: string;
+  render: (host: HTMLElement, opts?: PageOpts) => Promise<void>;
+}
+
+export const GROUPS: Array<{ key: 'daily' | 'connect' | 'maintain'; label: string; pages: PageKey[] }> = [
+  { key: 'daily', label: '日常', pages: ['overview', 'sessions', 'memory'] },
+  { key: 'connect', label: '接入', pages: ['devices', 'model', 'access'] },
+  { key: 'maintain', label: '维护', pages: ['identity', 'kb', 'ops', 'migrate', 'settings'] },
+];
+
+export const PAGES: PageDef[] = [
+  { key: 'overview', label: '概览', title: '概览', sub: '现在好不好，有没有要你处理的事', render: renderOverview },
+  { key: 'sessions', label: '对话', title: '对话', sub: '代理替你存下的完整对话，能查、能归档、能恢复', render: renderSessions },
+  { key: 'memory', label: '它记得什么', title: '它记得什么', sub: '找东西、看每日记忆、手动记一条', render: renderMemory },
+  { key: 'devices', label: '设备与工具', title: '设备与工具', sub: '有哪些设备在线、每台伸过来哪些工具、怎么再接一台', render: renderDevices },
+  { key: 'model', label: '模型', title: '模型', sub: '它用哪个模型、连不连得上', render: renderModel },
+  { key: 'access', label: '远程访问', title: '远程访问', sub: '出门在外也能连上代理', render: renderAccessPage2 },
+  { key: 'identity', label: '它是谁', title: '它是谁', sub: '人格、身份、做事准则，以及它对外说的话', render: renderIdentity },
+  { key: 'kb', label: '知识库', title: '知识库', sub: '人类可读的那一层', render: renderKb },
+  { key: 'ops', label: '夜间回路与健康', title: '夜间回路与健康', sub: '昨晚跑了什么、跑得怎么样、现在手动跑一次', render: renderOps },
+  { key: 'migrate', label: '迁移', title: '迁移', sub: '把别的助手的人格记忆搬进来', render: renderMigrate },
+  { key: 'settings', label: '设置', title: '设置', sub: '管理端怎么连代理、外观、危险操作', render: renderSettings },
+];
+
+export function pageByKey(key: PageKey): PageDef {
+  const found = PAGES.find((p) => p.key === key);
+  if (!found) throw new Error(`未知页面: ${key}`);
+  return found;
+}
+
+/** 运行时守卫：跨页跳转事件里的 `page` 是普通 string，先验明正身再交给外壳。 */
+export function isPageKey(k: unknown): k is PageKey {
+  return PAGES.some((p) => p.key === k);
+}
+
+/** 页面 → 图标名。本地映射，不进 `PageDef` 契约，PAGES 数据保持纯数据。 */
+const NAV_ICONS: Record<PageKey, IconName> = {
+  overview: 'overview',
+  sessions: 'sessions',
+  memory: 'memory',
+  devices: 'devices',
+  model: 'model',
+  access: 'access',
+  identity: 'identity',
+  kb: 'kb',
+  ops: 'ops',
+  migrate: 'migrate',
+  settings: 'settings',
+};
+
+export function renderNav(host: HTMLElement, current: PageKey, onSelect: (k: PageKey) => void): void {
+  host.replaceChildren();
+  for (const group of GROUPS) {
+    host.appendChild(el('div', { class: 'nav-group-label' }, esc(group.label)));
+    for (const key of group.pages) {
+      const def = pageByKey(key);
+      const btn = el('button', { 'data-view': key, type: 'button' });
+      btn.appendChild(el('span', { class: 'ico' }, icon(NAV_ICONS[key])));
+      btn.appendChild(el('span', { class: 'nav-label' }, esc(def.label)));
+      if (key === current) {
+        btn.classList.add('active');
+        btn.setAttribute('aria-current', 'page');
+      }
+      btn.addEventListener('click', () => onSelect(key));
+      host.appendChild(btn);
+    }
+  }
+}

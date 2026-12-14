@@ -1,4 +1,4 @@
-import { api, el, getSettings } from '../shared.js';
+import { api, el, esc, getSettings } from '../shared.js';
 import {
   bigButton,
   copyLine,
@@ -230,12 +230,12 @@ export function renderStepPrompt(ctx: WizardCtx): void {
       el('span', { class: `tag ${d.systemCount > 0 ? 'ok' : 'off'}` }, d.systemCount > 0 ? `带系统提示词 ${d.systemCount} 条` : '未携带系统提示词'),
     );
     meta.appendChild(
-      el('span', { class: 'muted', style: 'font-size:12px' }, `${new Date(d.receivedAt).toLocaleString()} · 客户端模型: ${d.clientModel || '-'} · ${d.messages.length} 条消息`),
+      el('span', { class: 'muted', style: 'font-size:12px' }, `${new Date(d.receivedAt).toLocaleString()} · 客户端模型: ${esc(d.clientModel || '-')} · ${d.messages.length} 条消息`),
     );
     receivedHost.appendChild(meta);
     for (const m of d.messages) {
       const row = el('div', { class: `msg ${m.role === 'user' ? 'user' : m.role === 'assistant' ? 'assistant' : ''}` });
-      row.appendChild(el('div', { class: 'role' }, m.role));
+      row.appendChild(el('div', { class: 'role' }, esc(m.role)));
       const body = el('div', { class: 'body' });
       body.textContent = m.content || '（空）';
       row.appendChild(body);
@@ -266,7 +266,7 @@ export function renderStepPrompt(ctx: WizardCtx): void {
   const showCapture = (software: string, content: string) => {
     mounted = true;
     capHost.replaceChildren();
-    capHost.appendChild(el('div', { class: 'muted', style: 'font-size:12px;margin-bottom:6px' }, `已截取完整系统提示词${software ? ` · 来自 ${software}` : ''}`));
+    capHost.appendChild(el('div', { class: 'muted', style: 'font-size:12px;margin-bottom:6px' }, `已截取完整系统提示词${software ? ` · 来自 ${esc(software)}` : ''}`));
     const pre = el('div', { class: 'pre', style: 'max-height:200px' });
     pre.textContent = content;
     capHost.appendChild(pre);

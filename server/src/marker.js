@@ -59,15 +59,6 @@ export function createMarkerStripper() {
   };
 }
 
-export function parseMarker(fullText) {
-  const m = MARKER_RE.exec(fullText || '');
-  if (!m) return { target: null, content: fullText || '' };
-  return {
-    target: m[1].toLowerCase(),
-    content: String(fullText).slice(m[0].length).replace(/^\r?\n/, ''),
-  };
-}
-
 export function annotateSource(content, endId) {
   return `[[from:${endId}]] ${content ?? ''}`;
 }

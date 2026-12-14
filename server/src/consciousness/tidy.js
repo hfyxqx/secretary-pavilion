@@ -2,6 +2,7 @@ import { getConfig } from '../config.js';
 import { createLogger, estimateTokens } from '../util.js';
 import * as archive from './archive.js';
 import * as nodes from './sessionNodes.js';
+import * as sessionLifecycle from './sessionLifecycle.js';
 import * as transcript from './transcript.js';
 import * as vault from './vault.js';
 
@@ -85,16 +86,13 @@ export async function tidy({ now = Date.now(), dryRun = false } = {}) {
     }
 
     if (action === 'delete') {
-      const res = archive.archiveSession({ sessionId: sid, sessionKey: node.session_key, reason: 'deleted', at: now });
-      archive.removeEvents(sid);
-      nodes.markNodeArchived(node.session_key, now);
-      try {
-        const store = await import('../store.js');
-        if (typeof store.removeSessionJson === 'function') await store.removeSessionJson(sid);
-      } catch (e) {
-        log.warn('删除会话 JSON 失败:', e.message);
+      const res = await sessionLifecycle.deleteWithArchive({ sessionId: sid, sessionKey: node.session_key, at: now });
+      if (res.ok) {
+        out.deleted.push({ sessionId: sid, tokens: Math.round(tokens), idleH: Number(idleH.toFixed(2)), archivedEvents: res.events });
+      } else {
+        log.warn(`删除 ${sid} 中止（归档失败）: ${res.error || 'unknown'}`);
+        out.skipped.push({ sessionId: sid, tokens: Math.round(tokens), idleH: Number(idleH.toFixed(2)), cron: isCron });
       }
-      out.deleted.push({ sessionId: sid, tokens: Math.round(tokens), idleH: Number(idleH.toFixed(2)), archivedEvents: res.events });
     } else {
       const rel = await vault.exportSession({ sessionId: sid, endId: node.end_id, events, createdAt: events[0]?.createdAt });
       archive.archiveSession({ sessionId: sid, sessionKey: node.session_key, reason: 'archived', at: now });

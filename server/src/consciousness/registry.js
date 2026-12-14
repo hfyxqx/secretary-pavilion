@@ -131,25 +131,52 @@ export async function reconcileFromFiles({ write = true } = {}) {
   return result;
 }
 
-/** 根据事件更新注册表（事件消费者 handler）。保留既有扩展字段（如 session_id）。 */
+function applyToMap(registry, evt) {
+  if (!evt?.uid) return;
+  if (evt.action === 'delete' || evt.action === 'prune') {
+    registry.delete(evt.uid);
+    return;
+  }
+  const prev = registry.get(evt.uid) || {};
+  registry.set(evt.uid, {
+    ...prev,
+    uid: evt.uid,
+    type: evt.type || prev.type || 'note',
+    path: evt.path || prev.path,
+    source: evt.source || prev.source || 'vault',
+    hash: evt.hash || prev.hash || '',
+    state: 'active',
+    updatedAt: evt.ts || Date.now(),
+    ...(evt.session_id ? { session_id: String(evt.session_id) } : {}),
+  });
+}
+
+/** 根据事件更新注册表（单条：全量读 + 全量写）。批量消费请用 createEventHandler。 */
 export async function applyEvent(evt) {
   if (!evt?.uid) return;
   const registry = await loadRegistry();
-  if (evt.action === 'delete' || evt.action === 'prune') {
-    registry.delete(evt.uid);
-  } else {
-    const prev = registry.get(evt.uid) || {};
-    registry.set(evt.uid, {
-      ...prev,
-      uid: evt.uid,
-      type: evt.type || prev.type || 'note',
-      path: evt.path || prev.path,
-      source: evt.source || prev.source || 'vault',
-      hash: evt.hash || prev.hash || '',
-      state: 'active',
-      updatedAt: evt.ts || Date.now(),
-      ...(evt.session_id ? { session_id: String(evt.session_id) } : {}),
-    });
-  }
+  applyToMap(registry, evt);
   await writeRegistrySnapshot(registry);
+}
+
+/**
+ * 批量事件处理器：首次 apply 时载入注册表，之后只在内存累积，flush 时一次落盘。
+ * 消费者（maintenance/schedule）应在消费结束后（finally）调用 flush。
+ */
+export function createEventHandler() {
+  let map = null;
+  let dirty = false;
+  return {
+    async apply(evt) {
+      if (!evt?.uid) return;
+      map ||= await loadRegistry();
+      applyToMap(map, evt);
+      dirty = true;
+    },
+    async flush() {
+      if (map && dirty) await writeRegistrySnapshot(map);
+      map = null;
+      dirty = false;
+    },
+  };
 }

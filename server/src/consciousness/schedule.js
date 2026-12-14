@@ -81,8 +81,14 @@ export async function runTask(task) {
   running = mapped;
   try {
     let result;
-    if (mapped === 'events') result = await events.consumeEvents({ handler: registry.applyEvent });
-    else if (mapped === 'tidy') result = await tidyEngine.tidy();
+    if (mapped === 'events') {
+      const batch = registry.createEventHandler();
+      try {
+        result = await events.consumeEvents({ handler: (e) => batch.apply(e) });
+      } finally {
+        await batch.flush();
+      }
+    } else if (mapped === 'tidy') result = await tidyEngine.tidy();
     else if (mapped === 'knowledge') result = await maintenance.runDailyMaintenance();
     else if (mapped === 'dream') result = await dreaming.runDreamPipeline();
     else if (mapped === 'health') result = await health.healthReport();

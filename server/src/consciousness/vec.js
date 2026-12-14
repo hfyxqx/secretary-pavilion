@@ -13,12 +13,14 @@ let backend = null;
 let dims = 0;
 let cache = null;
 let cacheKey = '';
+let upsertStmt = null;
 
 function f32Buffer(f32) {
   return Buffer.from(f32.buffer, f32.byteOffset, f32.byteLength);
 }
 
 export async function init(dimsIn) {
+  upsertStmt = null;
   dims = Math.max(1, Number(dimsIn) || Number(getConfig().consciousness?.embedding?.dims) || 1024);
   const h = db.getDb();
   if (!h) {
@@ -67,18 +69,6 @@ export function vectorDims() {
   return dims;
 }
 
-export function dropVecTable() {
-  const h = db.getDb();
-  if (!h) return;
-  try {
-    h.exec(`DROP TABLE IF EXISTS ${VEC_TABLE}`);
-  } catch {
-    // ignore
-  }
-  cache = null;
-  cacheKey = '';
-}
-
 /**
  * 同步重建 vec0 表（供全量重建在事务内调用；DDL 可随事务回滚，避免“表已清空但事务失败”）。
  * 非 vec0 后端为 no-op。
@@ -95,6 +85,7 @@ export function resetVecTable(dimsIn) {
     );
     cache = null;
     cacheKey = '';
+    upsertStmt = null;
     return { backend, rebuilt: true };
   } catch (e) {
     backend = 'blob';
@@ -107,7 +98,8 @@ export function vecUpsert(chunkRowid, f32) {
   if (backend !== 'vec0') return;
   const h = db.getDb();
   if (!h) return;
-  h.prepare(`INSERT INTO ${VEC_TABLE} (chunk_rowid, embedding) VALUES (?, ?)`).run(chunkRowid, f32Buffer(f32));
+  if (!upsertStmt) upsertStmt = h.prepare(`INSERT INTO ${VEC_TABLE} (chunk_rowid, embedding) VALUES (?, ?)`);
+  upsertStmt.run(chunkRowid, f32Buffer(f32));
 }
 
 export function vecDeleteByChunkRowids(rowids) {

@@ -54,7 +54,8 @@ function trimToBudget(systemParts, history) {
   return kept;
 }
 
-export async function buildContext(session, { requesterEnd, latestUserContent }) {
+/** 装配系统注入块（核心文档 + 统一提示词 + 记忆召回）。单次用户请求内应只调用一次。 */
+export async function buildSystemParts({ latestUserContent } = {}) {
   const systemParts = [];
 
   // B 注入层：核心文档每轮无条件注入（固定顺序 + 每文件上限）
@@ -83,6 +84,11 @@ export async function buildContext(session, { requesterEnd, latestUserContent })
   }
   if (recallBlock) systemParts.push({ role: 'system', content: recallBlock });
 
+  return systemParts;
+}
+
+/** 把已装配的系统块与当前会话历史合成消息数组（工具循环每轮调用，历史按轮增长）。 */
+export function composeMessages(systemParts, session) {
   const rawHistory = [];
   for (const m of session.messages) {
     if (m.role === 'user') {
@@ -99,4 +105,8 @@ export async function buildContext(session, { requesterEnd, latestUserContent })
   const repaired = repairOrphans(rawHistory);
   const trimmed = trimToBudget(systemParts, repaired);
   return [...systemParts, ...trimmed];
+}
+
+export async function buildContext(session, { requesterEnd, latestUserContent }) {
+  return composeMessages(await buildSystemParts({ latestUserContent }), session);
 }

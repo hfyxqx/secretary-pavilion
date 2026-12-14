@@ -50,35 +50,44 @@ async function main() {
   const decoder = new TextDecoder();
   let buf = '';
   console.log('--- stream ---');
+  const emitFrame = (raw) => {
+    for (const line of raw.split('\n')) {
+      if (line.startsWith(':evt ')) console.log('\n[evt]', line.slice(5));
+    }
+    const payload = raw
+      .split('\n')
+      .filter((l) => l.startsWith('data:'))
+      .map((l) => l.slice(5).trim())
+      .join('\n');
+    if (!payload) return false;
+    if (payload === '[DONE]') {
+      console.log('\n--- done ---');
+      return true;
+    }
+    try {
+      const frame = JSON.parse(payload);
+      const delta = frame.choices?.[0]?.delta;
+      if (delta?.content) process.stdout.write(delta.content);
+      if (frame.choices?.[0]?.finish_reason === 'stop') console.log('\n--- stop ---');
+    } catch {
+      // ignore
+    }
+    return false;
+  };
   while (true) {
     const { done, value } = await reader.read();
     if (done) break;
     buf += decoder.decode(value, { stream: true });
+    // SSE 权威换行是 CRLF；统一成 LF 再按空行切帧
+    if (buf.includes('\r\n')) buf = buf.replace(/\r\n/g, '\n');
     let idx;
     while ((idx = buf.indexOf('\n\n')) !== -1) {
-      const raw = buf.slice(0, idx);
+      const isDone = emitFrame(buf.slice(0, idx));
       buf = buf.slice(idx + 2);
-      for (const line of raw.split(/\r?\n/)) {
-        if (line.startsWith(':evt ')) {
-          console.log('\n[evt]', line.slice(5));
-        } else if (line.startsWith('data:')) {
-          const payload = line.slice(5).trim();
-          if (payload === '[DONE]') {
-            console.log('\n--- done ---');
-            return;
-          }
-          try {
-            const frame = JSON.parse(payload);
-            const delta = frame.choices?.[0]?.delta;
-            if (delta?.content) process.stdout.write(delta.content);
-            if (frame.choices?.[0]?.finish_reason === 'stop') console.log('\n--- stop ---');
-          } catch {
-            // ignore
-          }
-        }
-      }
+      if (isDone) return;
     }
   }
+  if (buf.trim()) emitFrame(buf.trim());
 }
 
 main().catch((e) => {

@@ -2,7 +2,6 @@
 // 输出协议（stdout，逐行）：
 //   AUTH_URL:<url>      需要登录时输出登录链接
 //   READY:{"ip":"...","dnsName":"..."}  加入 tailnet 完成
-//   PING                每 10 秒心跳
 //   ERROR:<msg>         致命错误
 package main
 
@@ -88,14 +87,6 @@ func main() {
 		os.Exit(1)
 	}
 	defer ln.Close()
-
-	go func() {
-		t := time.NewTicker(10 * time.Second)
-		defer t.Stop()
-		for range t.C {
-			emit("PING")
-		}
-	}()
 
 	go func() {
 		for {

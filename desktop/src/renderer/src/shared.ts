@@ -1,3 +1,5 @@
+import { showToast } from './toast.js';
+
 export interface ProxySettings {
   baseUrl: string;
   token: string;
@@ -19,6 +21,7 @@ declare global {
       startStream: (opts: { id: string; baseUrl: string; token?: string; path: string; method?: string; body?: unknown }) => Promise<unknown>;
       stopStream: (id: string) => Promise<unknown>;
       onStreamEvent: (cb: (evt: any) => void) => () => void;
+      setNativeTheme?: (theme: 'light' | 'dark') => void;
     };
   }
 }
@@ -72,21 +75,27 @@ export async function api<T = any>(path: string, method = 'GET', body?: unknown)
   };
 }
 
-let toastTimer: number | null = null;
+/** 若干管理接口 HTTP 200 但 body `{ ok:false }` 也是失败（服务端契约）。 */
+export function isOkBody(res: { ok: boolean; data: unknown }): boolean {
+  return res.ok && !(res.data && typeof res.data === 'object' && (res.data as { ok?: unknown }).ok === false);
+}
 
-export function toast(message: string, isError = false): void {
-  let el = document.querySelector('.toast') as HTMLElement | null;
-  if (!el) {
-    el = document.createElement('div');
-    el.className = 'toast';
-    document.body.appendChild(el);
+/** 失败文案：优先服务端 `error`（字符串或 `{ message }`），退回本地 error / HTTP 状态。 */
+export function responseError(res: { data?: unknown; error?: string; status?: number }): string {
+  const data = res.data as { error?: unknown } | null | undefined;
+  const err = data?.error;
+  if (typeof err === 'string' && err) return err;
+  if (err && typeof err === 'object') {
+    const msg = (err as { message?: unknown }).message;
+    if (typeof msg === 'string' && msg) return msg;
   }
-  el.textContent = message;
-  el.className = `toast show${isError ? ' error' : ''}`;
-  if (toastTimer) window.clearTimeout(toastTimer);
-  toastTimer = window.setTimeout(() => {
-    if (el) el.className = 'toast';
-  }, 2600);
+  if (res.error) return res.error;
+  return `请求没成功（HTTP ${res.status ?? 0}）`;
+}
+
+/** @deprecated 新代码用 ui.ts#toast(message, opts)；仅在 legacy_tabs 迁移完成前保留。 */
+export function toast(message: string, isError = false): void {
+  showToast(message, { error: isError });
 }
 
 export function el<K extends keyof HTMLElementTagNameMap>(tag: K, attrs: Record<string, string> = {}, html?: string): HTMLElementTagNameMap[K] {

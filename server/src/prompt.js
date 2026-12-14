@@ -1,4 +1,5 @@
 import path from 'node:path';
+import { promises as fs } from 'node:fs';
 import { DATA_DIR, getConfig } from './config.js';
 import { atomicWrite, createLogger, ensureDir, genId, readFileIfExists, sha256 } from './util.js';
 import { getEngine } from './engines/index.js';
@@ -126,7 +127,6 @@ export async function capture(endId, systemContents, meta = {}) {
 }
 
 export async function latestCaptures() {
-  const { promises: fs } = await import('node:fs');
   let files = [];
   try {
     files = await fs.readdir(PROMPTS_DIR);
@@ -149,7 +149,6 @@ export async function latestCaptures() {
 }
 
 export async function latestKeeps() {
-  const { promises: fs } = await import('node:fs');
   let files = [];
   try {
     files = await fs.readdir(PROMPTS_DIR);
@@ -334,34 +333,41 @@ export async function getSystemPrompt() {
   return parts.join('\n\n');
 }
 
-function parseIndexJSON(text) {
-  const out = [];
-  const push = (obj) => {
-    const i = typeof obj.i === 'number' ? obj.i : Number(obj.i);
-    if (Number.isFinite(i))
-      out.push({
-        i,
-        keep: !!obj.keep,
-        label: typeof obj.label === 'string' ? obj.label : '',
-        rewrite: typeof obj.rewrite === 'string' ? obj.rewrite : '',
-        rewriteZh: typeof obj.rewriteZh === 'string' ? obj.rewriteZh : '',
-      });
-  };
+/** 模型输出的索引对象提取：优先整体 JSON 数组，失败时逐对象兜底；空数组是否兜底由调用方决定。 */
+function extractIndexObjects(text, { fallbackWhenEmpty = true } = {}) {
+  const src = String(text || '');
   try {
-    const arr = JSON.parse(/\[[\s\S]*\]/.exec(text)?.[0] || '[]');
-    if (Array.isArray(arr) && arr.length) {
-      for (const x of arr) if (x && typeof x === 'object') push(x);
-      if (out.length) return out;
+    const arr = JSON.parse(/\[[\s\S]*\]/.exec(src)?.[0] || '[]');
+    if (Array.isArray(arr)) {
+      const objs = arr.filter((x) => x && typeof x === 'object');
+      if (objs.length || !fallbackWhenEmpty) return objs;
     }
   } catch {
-    // 逐对象兜底
+    // 落到逐对象兜底
   }
-  for (const m of text.matchAll(/\{[^{}]*\}/g)) {
+  const out = [];
+  for (const m of src.matchAll(/\{[^{}]*\}/g)) {
     try {
-      push(JSON.parse(m[0]));
+      out.push(JSON.parse(m[0]));
     } catch {
       // skip
     }
+  }
+  return out;
+}
+
+function parseIndexJSON(text) {
+  const out = [];
+  for (const obj of extractIndexObjects(text)) {
+    const i = typeof obj.i === 'number' ? obj.i : Number(obj.i);
+    if (!Number.isFinite(i)) continue;
+    out.push({
+      i,
+      keep: !!obj.keep,
+      label: typeof obj.label === 'string' ? obj.label : '',
+      rewrite: typeof obj.rewrite === 'string' ? obj.rewrite : '',
+      rewriteZh: typeof obj.rewriteZh === 'string' ? obj.rewriteZh : '',
+    });
   }
   return out.length ? out : null;
 }
@@ -440,23 +446,16 @@ const TRANSLATE_INSTRUCTION = [
 
 function parseIndexZh(text) {
   const out = new Map();
-  const push = (obj) => {
+  for (const obj of extractIndexObjects(text, { fallbackWhenEmpty: false })) {
     const i = typeof obj.i === 'number' ? obj.i : Number(obj.i);
     if (Number.isFinite(i) && typeof obj.zh === 'string') out.set(i, obj.zh);
-  };
-  try {
-    const arr = JSON.parse(/\[[\s\S]*\]/.exec(text)?.[0] || '[]');
-    if (Array.isArray(arr)) for (const x of arr) if (x && typeof x === 'object') push(x);
-  } catch {
-    for (const m of text.matchAll(/\{[^{}]*\}/g)) {
-      try {
-        push(JSON.parse(m[0]));
-      } catch {
-        // skip
-      }
-    }
   }
   return out.size ? out : null;
+}
+
+/** 模型是否用省略号截断了结尾（允许尾随空白/换行）。 */
+export function isEllipsisTail(text) {
+  return /(…|\.\.\.)\s*$/.test(String(text || ''));
 }
 
 async function callModelProgress(messages, opts, onLine) {
@@ -627,7 +626,7 @@ async function analyzeCore(endId, emit) {
             if (!seg) continue;
             seg.keep = it.keep;
             if (it.label) seg.label = it.label;
-            const ell = (t) => /(…|...)s*$/.test(t || '');
+            const ell = isEllipsisTail;
             const discardRewrite = (it.rewrite && ell(it.rewrite) && !ell(seg.text)) || (it.rewriteZh && ell(it.rewriteZh) && !ell(seg.zh));
             if (!discardRewrite) {
               if (it.rewrite && it.rewrite.trim() !== seg.text.trim()) seg.rewrite = it.rewrite;

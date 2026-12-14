@@ -1,5 +1,5 @@
 import { getConfig } from './config.js';
-import { buildContext } from './context.js';
+import { buildSystemParts, composeMessages } from './context.js';
 import { buildToolDefs, parseToolName } from './tools.js';
 import { executeProxyTool } from './proxyTools.js';
 import { dispatchBatch, watchProgress } from './inbound.js';
@@ -110,6 +110,9 @@ export async function handleChat(req, res, body) {
       if (heartbeat.unref) heartbeat.unref();
     }
 
+    // 系统注入按请求装配一次，工具循环各轮复用（避免每轮重读核心文档 / 重跑记忆召回）
+    const systemParts = await buildSystemParts({ latestUserContent });
+
     for (let round = 1; ; round += 1) {
       if (aborted) throw new Error('客户端已断开');
       if (round > maxRounds) {
@@ -120,7 +123,7 @@ export async function handleChat(req, res, body) {
         break;
       }
 
-      const messages = await buildContext(session, { requesterEnd: endId, latestUserContent });
+      const messages = composeMessages(systemParts, session);
       const tools = buildToolDefs();
       const payload = { model, messages, tools };
       if (typeof body.temperature === 'number') payload.temperature = body.temperature;
@@ -178,7 +181,7 @@ export async function handleChat(req, res, body) {
         tool_calls: calls,
         targetEnd: stripper.target || null,
       });
-      await store.saveSession(session);
+      await store.saveSession(session, { defer: true });
 
       const targetEnd = stripper.target || endId;
       const groups = new Map();
@@ -259,7 +262,7 @@ export async function handleChat(req, res, body) {
           content: truncate(JSON.stringify(result), cfg.toolResultMaxChars || 8000),
         });
       }
-      await store.saveSession(session);
+      await store.saveSession(session, { defer: true });
     }
 
     if (sse) {

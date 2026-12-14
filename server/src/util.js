@@ -44,11 +44,45 @@ export function sendError(res, status, message, type = 'proxy_error', headers = 
   sendJSON(res, status, { error: { message, type } }, headers);
 }
 
+let atomicSeq = 0;
+const writeChains = new Map();
+
+/**
+ * 原子写：tmp + rename。同一路径的并发写在进程内串行（Windows 并发 rename 同目标会 EPERM），
+ * 后发起的写按顺序覆盖先发起的，最终内容总是某一次完整写入。
+ */
 export async function atomicWrite(file, data) {
-  await ensureDir(path.dirname(file));
-  const tmp = `${file}.${process.pid}.${Date.now()}.tmp`;
-  await fs.writeFile(tmp, data);
-  await fs.rename(tmp, file);
+  const entry = writeChains.get(file) || { tail: Promise.resolve(), pending: 0 };
+  entry.pending += 1;
+  const run = entry.tail.then(async () => {
+    await ensureDir(path.dirname(file));
+    atomicSeq = (atomicSeq + 1) % Number.MAX_SAFE_INTEGER;
+    const tmp = `${file}.${process.pid}.${Date.now()}.${atomicSeq}.tmp`;
+    await fs.writeFile(tmp, data);
+    await fs.rename(tmp, file);
+  });
+  entry.tail = run.then(
+    () => undefined,
+    () => undefined,
+  );
+  writeChains.set(file, entry);
+  try {
+    await run;
+  } finally {
+    entry.pending -= 1;
+    if (entry.pending === 0 && writeChains.get(file) === entry) writeChains.delete(file);
+  }
+}
+
+/** 从模型输出提取首个 `{...}` JSON 对象（常见包裹写法）；解析失败返回 null。 */
+export function extractJsonObject(text) {
+  const m = /\{[\s\S]*\}/.exec(String(text || ''));
+  if (!m) return null;
+  try {
+    return JSON.parse(m[0]);
+  } catch {
+    return null;
+  }
 }
 
 export async function readFileIfExists(file) {

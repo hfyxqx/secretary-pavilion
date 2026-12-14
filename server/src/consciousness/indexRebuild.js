@@ -54,46 +54,63 @@ export async function exportIndexMeta(reason = 'manual') {
   return file;
 }
 
-export function deleteSourceChunks(h, sourceRow) {
-  const rows = h
-    .prepare('SELECT chunk_rowid AS rowid, id FROM memory_index_chunks WHERE path = ? AND source = ?')
-    .all(sourceRow.path, sourceRow.source || (String(sourceRow.path).startsWith('sessions:') ? 'sessions' : 'kb'));
-  if (vec.vectorBackend() === 'vec0' && rows.length) vec.vecDeleteByChunkRowids(rows.map((r) => Number(r.rowid)));
-  if (rows.length) {
-    const delRowid = h.prepare('DELETE FROM memory_index_chunks_vec_rowids WHERE id = ?');
-    for (const row of rows) delRowid.run(row.id);
-  }
-  h.prepare('DELETE FROM memory_index_chunks WHERE path = ? AND source = ?').run(
-    sourceRow.path,
-    sourceRow.source || (String(sourceRow.path).startsWith('sessions:') ? 'sessions' : 'kb'),
-  );
+/** 重建事务内共用的预编译语句（避免逐文档/逐块重复 prepare）。 */
+function prepareStatements(h) {
+  const stmts = {
+    insertSource: h.prepare('INSERT INTO memory_index_sources (path, source, hash, mtime, size) VALUES (?, ?, ?, ?, ?)'),
+    insertChunk: h.prepare(
+      `INSERT INTO memory_index_chunks (id, path, source, start_line, end_line, hash, model, text, embedding, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    ),
+    insertFts: h.prepare(
+      'INSERT INTO memory_index_chunks_fts (rowid, text, id, path, source, model, start_line, end_line) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
+    ),
+    insertVecRow: h.prepare(
+      'INSERT OR REPLACE INTO memory_index_chunks_vec_rowids (id, chunk_id, chunk_offset) VALUES (?, ?, 0)',
+    ),
+    insertPathsFts: h.prepare('INSERT INTO memory_index_paths_fts (rowid, path, source) VALUES (?, ?, ?)'),
+    upsertState: h.prepare(
+      `INSERT INTO session_transcript_index_state (session_id, indexed_seq, needs_rebuild, active_event_count, updated_at)
+       VALUES (?, ?, 0, ?, ?)
+       ON CONFLICT(session_id) DO UPDATE SET indexed_seq = excluded.indexed_seq, needs_rebuild = 0,
+         active_event_count = excluded.active_event_count, updated_at = excluded.updated_at`,
+    ),
+    selChunks: h.prepare('SELECT chunk_rowid AS rowid, id FROM memory_index_chunks WHERE path = ? AND source = ?'),
+    delVecRowid: h.prepare('DELETE FROM memory_index_chunks_vec_rowids WHERE id = ?'),
+    delChunks: h.prepare('DELETE FROM memory_index_chunks WHERE path = ? AND source = ?'),
+    delSource: h.prepare('DELETE FROM memory_index_sources WHERE id = ?'),
+    delState: h.prepare('DELETE FROM session_transcript_index_state WHERE session_id = ?'),
+    delPathsFts: null,
+  };
   try {
-    h.prepare('DELETE FROM memory_index_paths_fts WHERE rowid = ?').run(sourceRow.id);
+    stmts.delPathsFts = h.prepare('DELETE FROM memory_index_paths_fts WHERE rowid = ?');
+  } catch {
+    stmts.delPathsFts = null;
+  }
+  return stmts;
+}
+
+export function deleteSourceChunks(h, sourceRow, stmtsIn = null) {
+  const stmts = stmtsIn || prepareStatements(h);
+  const source = sourceRow.source || (String(sourceRow.path).startsWith('sessions:') ? 'sessions' : 'kb');
+  const rows = stmts.selChunks.all(sourceRow.path, source);
+  if (vec.vectorBackend() === 'vec0' && rows.length) vec.vecDeleteByChunkRowids(rows.map((r) => Number(r.rowid)));
+  for (const row of rows) stmts.delVecRowid.run(row.id);
+  stmts.delChunks.run(sourceRow.path, source);
+  try {
+    stmts.delPathsFts?.run(sourceRow.id);
   } catch {
     // ignore
   }
-  h.prepare('DELETE FROM memory_index_sources WHERE id = ?').run(sourceRow.id);
+  stmts.delSource.run(sourceRow.id);
   if (String(sourceRow.path).startsWith('sessions:')) {
-    const sid = String(sourceRow.path).slice('sessions:'.length);
-    h.prepare('DELETE FROM session_transcript_index_state WHERE session_id = ?').run(sid);
+    stmts.delState.run(String(sourceRow.path).slice('sessions:'.length));
   }
 }
 
-function insertDoc(h, doc, pieces, vectors, model) {
-  const ins = h
-    .prepare('INSERT INTO memory_index_sources (path, source, hash, mtime, size) VALUES (?, ?, ?, ?, ?)')
-    .run(doc.path, doc.source, doc.hash, doc.mtime || Date.now(), doc.size || doc.text.length);
+function insertDoc(h, stmts, doc, pieces, vectors, model) {
+  const ins = stmts.insertSource.run(doc.path, doc.source, doc.hash, doc.mtime || Date.now(), doc.size || doc.text.length);
   const sourceId = Number(ins.lastInsertRowid);
-  const insertChunk = h.prepare(
-    `INSERT INTO memory_index_chunks (id, path, source, start_line, end_line, hash, model, text, embedding, updated_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-  );
-  const insertFts = h.prepare(
-    'INSERT INTO memory_index_chunks_fts (rowid, text, id, path, source, model, start_line, end_line) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
-  );
-  const insertVecRow = h.prepare(
-    'INSERT OR REPLACE INTO memory_index_chunks_vec_rowids (id, chunk_id, chunk_offset) VALUES (?, ?, 0)',
-  );
   pieces.forEach((piece, i) => {
     const lineStart =
       doc.source === 'sessions' ? doc.seqByLine[piece.startLine - 1] ?? piece.startLine : piece.startLine;
@@ -101,22 +118,17 @@ function insertDoc(h, doc, pieces, vectors, model) {
     const id = sha256(`${doc.path}:${i}:${sha256(piece.text)}`).slice(0, 24);
     const f32 = vectors && vectors[i] ? vectors[i] : null;
     const blob = f32 ? Buffer.from(f32.buffer, f32.byteOffset, f32.byteLength) : Buffer.alloc(0);
-    const info = insertChunk.run(id, doc.path, doc.source, lineStart, lineEnd, sha256(piece.text), model, piece.text, blob, Date.now());
+    const info = stmts.insertChunk.run(id, doc.path, doc.source, lineStart, lineEnd, sha256(piece.text), model, piece.text, blob, Date.now());
     const rowid = Number(info.lastInsertRowid);
-    insertFts.run(rowid, piece.text, id, doc.path, doc.source, model, lineStart, lineEnd);
+    stmts.insertFts.run(rowid, piece.text, id, doc.path, doc.source, model, lineStart, lineEnd);
     if (f32) {
-      insertVecRow.run(id, rowid);
+      stmts.insertVecRow.run(id, rowid);
       vec.vecUpsert(rowid, f32);
     }
   });
-  h.prepare('INSERT INTO memory_index_paths_fts (rowid, path, source) VALUES (?, ?, ?)').run(sourceId, doc.path, doc.source);
+  stmts.insertPathsFts.run(sourceId, doc.path, doc.source);
   if (doc.source === 'sessions') {
-    h.prepare(
-      `INSERT INTO session_transcript_index_state (session_id, indexed_seq, needs_rebuild, active_event_count, updated_at)
-       VALUES (?, ?, 0, ?, ?)
-       ON CONFLICT(session_id) DO UPDATE SET indexed_seq = excluded.indexed_seq, needs_rebuild = 0,
-         active_event_count = excluded.active_event_count, updated_at = excluded.updated_at`,
-    ).run(doc.sessionId, doc.maxSeq, doc.maxSeq, Date.now());
+    stmts.upsertState.run(doc.sessionId, doc.maxSeq, doc.maxSeq, Date.now());
   }
 }
 
@@ -219,22 +231,46 @@ export async function rebuildIndex({ reason = 'manual', force = false } = {}) {
     const metaHash = db.metaGet('scopeHash');
     const full = force || metaHash !== hash;
 
-    const docs = [...sources.collectSessionDocs(), ...(await sources.collectKbDocs())];
-    const existingRows = h.prepare('SELECT id, path, source, hash FROM memory_index_sources').all();
+    const existingRows = h.prepare('SELECT id, path, source, hash, mtime, size FROM memory_index_sources').all();
     const existing = new Map(existingRows.map((r) => [r.path, r]));
-    const docPaths = new Set(docs.map((d) => d.path));
+
+    // 上一轮嵌入失败的源：内容未变也要强制重嵌（回补）；全量重建时自然覆盖
+    let pending = [];
+    if (!full) {
+      try {
+        const raw = JSON.parse(db.metaGet('embedPending') || '[]');
+        if (Array.isArray(raw)) pending = raw.filter((x) => typeof x === 'string');
+      } catch {
+        pending = [];
+      }
+    }
+    const pendingPaths = new Set(pending);
+    const pendingSessionIds = pending
+      .filter((p) => p.startsWith('sessions:'))
+      .map((p) => p.slice('sessions:'.length));
+
+    const sessionDocs = sources.collectSessionDocs({ onlyChanged: !full, forceSessionIds: pendingSessionIds });
+    const kbDocs = await sources.collectKbDocs(full ? {} : { existing, forcePaths: pendingPaths });
+    const docs = [...sessionDocs, ...kbDocs];
+
+    // 删除判定基于「当前全部源」：增量时未变会话不在 docs 里，不能用 docs 当全集
+    const allPaths = new Set([...kbDocs.map((d) => d.path), ...sources.allSessionPaths()]);
 
     const changed = [];
     let skipped = 0;
     for (const doc of docs) {
       const ex = existing.get(doc.path);
-      if (!full && ex && ex.hash === doc.hash) {
+      if (!full && !doc.force && ex && ex.hash === doc.hash) {
         skipped += 1;
         continue;
       }
-      changed.push({ doc, ex, pieces: chunkDocument(doc.text, { chunkTokens: CHUNK_TOKENS, overlapTokens: CHUNK_OVERLAP }) });
+      changed.push({
+        doc,
+        ex,
+        pieces: chunkDocument(doc.text || '', { chunkTokens: CHUNK_TOKENS, overlapTokens: CHUNK_OVERLAP }),
+      });
     }
-    const removed = full ? [] : existingRows.filter((r) => !docPaths.has(r.path));
+    const removed = full ? [] : existingRows.filter((r) => !allPaths.has(r.path));
 
     const allTexts = changed.flatMap((item) => item.pieces.map((p) => p.text));
     let flatVectors = [];
@@ -251,12 +287,16 @@ export async function rebuildIndex({ reason = 'manual', force = false } = {}) {
     }
     const hasVectors = flatVectors.some(Boolean);
     const model = hasVectors ? currentScope.model : 'none';
+    const embedFailed =
+      currentScope.provider !== 'none' && allTexts.length > 0 && !flatVectors.every(Boolean);
+    const pendingNext = embedFailed ? changed.map((c) => c.doc.path) : [];
 
+    const stmts = prepareStatements(h);
     let offset = 0;
     const inserted = [];
     db.transaction(() => {
       if (!full) {
-        for (const row of removed) deleteSourceChunks(h, row);
+        for (const row of removed) deleteSourceChunks(h, row, stmts);
       } else {
         // vec0 表重建放进事务：DDL 可回滚，避免“表已清空但事务失败”
         vec.resetVecTable(currentScope.dims);
@@ -266,9 +306,9 @@ export async function rebuildIndex({ reason = 'manual', force = false } = {}) {
         h.exec('DELETE FROM memory_index_sources');
       }
       for (const item of changed) {
-        if (item.ex && !full) deleteSourceChunks(h, item.ex);
+        if (item.ex && !full) deleteSourceChunks(h, item.ex, stmts);
         const vectors = item.pieces.map(() => flatVectors[offset++] || null);
-        insertDoc(h, item.doc, item.pieces, vectors, model);
+        insertDoc(h, stmts, item.doc, item.pieces, vectors, model);
         inserted.push(item.doc.path);
       }
       writeMeta({
@@ -282,6 +322,7 @@ export async function rebuildIndex({ reason = 'manual', force = false } = {}) {
         vectorBackend: vec.vectorBackend(),
         ftsTokenizer: FTS_TOKENIZER,
         embedError: embedError || '',
+        embedPending: JSON.stringify(pendingNext),
         updatedAt: new Date().toISOString(),
       });
       const counts = verifyCounts();

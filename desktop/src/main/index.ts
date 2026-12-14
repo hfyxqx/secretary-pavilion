@@ -1,6 +1,7 @@
-import { app, BrowserWindow, ipcMain } from 'electron';
+import { app, BrowserWindow, ipcMain, nativeTheme, shell } from 'electron';
 import fs from 'node:fs';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 
 interface RequestOptions {
   baseUrl: string;
@@ -16,6 +17,16 @@ interface StreamOptions extends RequestOptions {
 
 const streamControllers = new Map<string, AbortController>();
 
+// 原生窗口装饰色（窗口底色 + 标题栏覆盖层/caption 按钮）：渲染端是主题的唯一真相，
+// 主进程只在创建时按系统明暗预置一份、之后等渲染端上报（见下方 `theme:native`）。
+const NATIVE_THEME = {
+  light: { background: '#ffffff', overlay: '#ffffff', symbolColor: '#4a5568' },
+  dark: { background: '#151a23', overlay: '#151a23', symbolColor: '#e6eaf2' },
+} as const;
+
+// 当前创建的窗口（createWindow 里赋值 / closed 时清空），主题 IPC 按它应用。
+let mainWindow: BrowserWindow | null = null;
+
 function normalizeBase(baseUrl: string): string {
   const trimmed = String(baseUrl || '').replace(/\/+$/, '');
   if (!/^https?:\/\//i.test(trimmed)) throw new Error('代理地址必须以 http:// 或 https:// 开头');
@@ -27,22 +38,57 @@ function authHeaders(token?: string): Record<string, string> {
 }
 
 function createWindow(): void {
+  // 创建瞬间还不知道用户选的主题，先跟着系统明暗走，避免深色系统下先白后黑的白闪；
+  // 渲染端加载后会立即上报解析结果纠正（system 模式也以它为准）。
+  const initial = NATIVE_THEME[nativeTheme.shouldUseDarkColors ? 'dark' : 'light'];
   const win = new BrowserWindow({
-    width: 920,
-    height: 680,
-    minWidth: 820,
-    minHeight: 600,
+    width: 1180,
+    height: 760,
+    minWidth: 960,
+    minHeight: 640,
     title: '秘书阁 · 管理端',
     autoHideMenuBar: true,
-    backgroundColor: '#ffffff',
+    backgroundColor: initial.background,
     titleBarStyle: 'hidden',
-    titleBarOverlay: { color: '#ffffff', symbolColor: '#4a5568', height: 38 },
+    titleBarOverlay: { color: initial.overlay, symbolColor: initial.symbolColor, height: 38 },
     webPreferences: {
       preload: path.join(__dirname, '../preload/index.js'),
       contextIsolation: true,
       nodeIntegration: false,
       sandbox: true,
     },
+  });
+
+  mainWindow = win;
+  win.on('closed', () => {
+    if (mainWindow === win) mainWindow = null;
+  });
+
+  // 不允许应用内开新窗口：Electron 默认的子窗口会继承 opener 的 webPreferences（含 preload），
+  // 那个 preload 能读到本机访问口令。http/https 交给系统浏览器，file:// 交给系统文件管理器。
+  win.webContents.setWindowOpenHandler(({ url }) => {
+    try {
+      if (/^https?:\/\//i.test(url)) {
+        shell.openExternal(url).catch((e) => console.error('打开外部链接失败', url, e));
+      } else if (/^file:\/\//i.test(url)) {
+        void shell.openPath(fileURLToPath(url));
+      }
+    } catch (e) {
+      console.error('打开外部链接失败', url, e);
+    }
+    return { action: 'deny' };
+  });
+
+  // 渲染层不得把窗口导航去别处（HTML 注入的 meta refresh / 链接能绕过 setWindowOpenHandler）。
+  // 应用内 file:// 与开发服务器地址放行，http/https 交给系统浏览器，其余一律拦截。
+  const devUrl = process.env.ELECTRON_RENDERER_URL;
+  win.webContents.on('will-navigate', (event, url) => {
+    if (/^file:\/\//i.test(url)) return;
+    if (devUrl && url.startsWith(devUrl)) return;
+    event.preventDefault();
+    if (/^https?:\/\//i.test(url)) {
+      shell.openExternal(url).catch((e) => console.error('打开外部链接失败', url, e));
+    }
   });
 
   if (process.env.ELECTRON_RENDERER_URL) {
@@ -72,6 +118,9 @@ app.whenReady().then(() => {
         method: opts.method || 'GET',
         headers: { 'Content-Type': 'application/json', ...authHeaders(opts.token) },
         body: opts.body === undefined ? undefined : JSON.stringify(opts.body),
+        // 代理接了连接却一直不答也要有尽头：20 秒后放弃，照常返回 { ok:false, status:0, error }。
+        // 没有这个超时的话，渲染端每 15 秒排一个永不结束的请求，顶栏永远显示不出「代理 · 已停止」。
+        signal: AbortSignal.timeout(20000),
       });
       const text = await res.text();
       let json: unknown = null;
@@ -82,7 +131,13 @@ app.whenReady().then(() => {
       }
       return { ok: res.ok, status: res.status, json, text: json ? undefined : text };
     } catch (e) {
-      return { ok: false, status: 0, error: e instanceof Error ? e.message : String(e) };
+      const name = e instanceof Error ? e.name : '';
+      const timedOut = name === 'TimeoutError' || name === 'AbortError';
+      return {
+        ok: false,
+        status: 0,
+        error: timedOut ? '代理在 20 秒内没有应答（请求已超时）' : e instanceof Error ? e.message : String(e),
+      };
     }
   });
 
@@ -107,45 +162,53 @@ app.whenReady().then(() => {
       const reader = res.body.getReader();
       const decoder = new TextDecoder();
       let buf = '';
+      const emitFrame = (raw: string): void => {
+        for (const line of raw.split('\n')) {
+          if (!line.startsWith(':evt ')) continue;
+          let payload: unknown = line.slice(5);
+          try {
+            payload = JSON.parse(line.slice(5));
+          } catch {
+            // keep raw
+          }
+          event.sender.send('proxy:stream:event', { id: opts.id, type: 'evt', payload });
+        }
+        const payload = raw
+          .split('\n')
+          .filter((l) => l.startsWith('data:'))
+          .map((l) => l.slice(5).trim())
+          .join('\n');
+        if (!payload) return;
+        if (payload === '[DONE]') {
+          event.sender.send('proxy:stream:event', { id: opts.id, type: 'done' });
+          return;
+        }
+        try {
+          const frame = JSON.parse(payload);
+          const choice = frame.choices?.[0];
+          if (choice?.delta?.content) {
+            event.sender.send('proxy:stream:event', { id: opts.id, type: 'delta', content: choice.delta.content });
+          }
+          if (choice?.finish_reason) {
+            event.sender.send('proxy:stream:event', { id: opts.id, type: 'finish', reason: choice.finish_reason });
+          }
+        } catch {
+          // ignore bad frame
+        }
+      };
       while (true) {
         const { done, value } = await reader.read();
         if (done) break;
         buf += decoder.decode(value, { stream: true });
+        // SSE 权威换行是 CRLF；统一成 LF 再按空行切帧
+        if (buf.includes('\r\n')) buf = buf.replace(/\r\n/g, '\n');
         let idx: number;
         while ((idx = buf.indexOf('\n\n')) !== -1) {
-          const raw = buf.slice(0, idx);
+          emitFrame(buf.slice(0, idx));
           buf = buf.slice(idx + 2);
-          for (const line of raw.split(/\r?\n/)) {
-            if (line.startsWith(':evt ')) {
-              let payload: unknown = line.slice(5);
-              try {
-                payload = JSON.parse(line.slice(5));
-              } catch {
-                // keep raw
-              }
-              event.sender.send('proxy:stream:event', { id: opts.id, type: 'evt', payload });
-            } else if (line.startsWith('data:')) {
-              const data = line.slice(5).trim();
-              if (data === '[DONE]') {
-                event.sender.send('proxy:stream:event', { id: opts.id, type: 'done' });
-                continue;
-              }
-              try {
-                const frame = JSON.parse(data);
-                const choice = frame.choices?.[0];
-                if (choice?.delta?.content) {
-                  event.sender.send('proxy:stream:event', { id: opts.id, type: 'delta', content: choice.delta.content });
-                }
-                if (choice?.finish_reason) {
-                  event.sender.send('proxy:stream:event', { id: opts.id, type: 'finish', reason: choice.finish_reason });
-                }
-              } catch {
-                // ignore bad frame
-              }
-            }
-          }
         }
       }
+      if (buf.trim()) emitFrame(buf.trim());
       event.sender.send('proxy:stream:event', { id: opts.id, type: 'done' });
       streamControllers.delete(opts.id);
       return { ok: true };
@@ -161,6 +224,32 @@ app.whenReady().then(() => {
     streamControllers.get(id)?.abort();
     streamControllers.delete(id);
     return true;
+  });
+
+  // 渲染端没法自己判断「目录到底开没开」：window.open 被 setWindowOpenHandler 一律 deny，
+  // 返回值永远是 null。这里直接让系统文件管理器打开，并把真实结果回给渲染端——
+  // 成功 true，打不开 / 抛错 false。
+  ipcMain.handle('shell:open-path', async (_e, target: unknown) => {
+    if (typeof target !== 'string' || !target.trim()) return false;
+    try {
+      // shell.openPath 成功时返回空串，失败时返回一句错误信息（不 reject）。
+      const error = await shell.openPath(target);
+      return error === '';
+    } catch (e) {
+      console.error('打开目录失败', target, e);
+      return false;
+    }
+  });
+
+  // 渲染端解析出主题（light/dark）后上报：窗口底色与标题栏覆盖层一起换，
+  // 深色主题下不再留白底外框，缩放/切换时也不闪白。
+  ipcMain.on('theme:native', (_e, theme: unknown) => {
+    if (theme !== 'light' && theme !== 'dark') return;
+    const target = mainWindow;
+    if (!target || target.isDestroyed()) return;
+    const palette = NATIVE_THEME[theme];
+    target.setBackgroundColor(palette.background);
+    target.setTitleBarOverlay({ color: palette.overlay, symbolColor: palette.symbolColor });
   });
 
   createWindow();

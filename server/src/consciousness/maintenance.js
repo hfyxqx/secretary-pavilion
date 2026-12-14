@@ -1,9 +1,9 @@
 import path from 'node:path';
+import { promises as fs } from 'node:fs';
 import { getConfig } from '../config.js';
 import * as identity from '../identity.js';
 import { callUpstreamOnce } from '../upstream.js';
-import { atomicWrite, createLogger, ensureDir, readFileIfExists, todayStr, timeStr } from '../util.js';
-import * as archive from './archive.js';
+import { atomicWrite, createLogger, ensureDir, extractJsonObject, readFileIfExists, todayStr, timeStr } from '../util.js';
 import * as events from './events.js';
 import * as index from './index.js';
 import * as kbGateway from './kbGateway.js';
@@ -13,52 +13,16 @@ import * as store from './store.js';
 import * as transcript from './transcript.js';
 import * as vault from './vault.js';
 import * as sessionNodes from './sessionNodes.js';
+import * as sessionLifecycle from './sessionLifecycle.js';
+import { scanLayers } from './scan.js';
 
 const log = createLogger('consciousness:maintenance');
 
-async function scanConversationMd() {
-  const root = store.vaultRoot();
-  const dir = path.join(root, '20-对话');
-  const files = await vault.listMd(dir);
-  const items = [];
-  for (const full of files) {
-    const text = await readFileIfExists(full);
-    if (text === null) continue;
-    const fm = registry.parseFrontmatter(text);
-    const fs = await import('node:fs');
-    const st = await fs.promises.stat(full).catch(() => null);
-    items.push({
-      rel: path.relative(root, full).replace(/\\/g, '/'),
-      full,
-      fm,
-      mtime: st?.mtimeMs || 0,
-      text,
-    });
-  }
-  return items;
-}
-
-async function scanLayers(layers) {
-  const root = store.vaultRoot();
-  const items = [];
-  for (const layer of layers) {
-    const files = await vault.listMd(path.join(root, layer));
-    for (const full of files) {
-      const text = await readFileIfExists(full);
-      if (text === null) continue;
-      const fm = registry.parseFrontmatter(text);
-      const fs = await import('node:fs');
-      const st = await fs.promises.stat(full).catch(() => null);
-      items.push({ rel: path.relative(root, full).replace(/\\/g, '/'), full, fm, text, mtime: st?.mtimeMs || 0 });
-    }
-  }
-  return items;
-}
+const scanConversationMd = () => scanLayers(['20-对话']);
 
 /** 结构 lint（规则层要求：只报告不修改）。 */
 export async function lintStructure() {
   const root = store.vaultRoot();
-  const fs = await import('node:fs');
   const findings = { L1: [], L2: [], L3: [], L4: [], L5: [] };
   for (const layer of store.KB_LAYERS) {
     // 00-规则（规则）与 90-系统（可重建的自动区）免检；README 是导航指针
@@ -79,7 +43,7 @@ export async function lintStructure() {
       }
     }
   }
-  const rootEntries = await fs.promises.readdir(root, { withFileTypes: true }).catch(() => []);
+  const rootEntries = await fs.readdir(root, { withFileTypes: true }).catch(() => []);
   for (const ent of rootEntries) {
     if (ent.name.startsWith('.')) continue;
     if (!store.KB_LAYERS.includes(ent.name)) findings.L3.push(ent.name);
@@ -102,16 +66,6 @@ const THEME_INSTRUCTION = [
   '只输出 JSON：{"pages":[{"title":"...","content":"...","sources":["..."]}]}。不要解释。',
 ].join('\n');
 
-function parseJson(text) {
-  const m = /\{[\s\S]*\}/.exec(String(text || ''));
-  if (!m) return null;
-  try {
-    return JSON.parse(m[0]);
-  } catch {
-    return null;
-  }
-}
-
 /**
  * 清单 5.4 每日维护六步（顺序固定、任一步失败不阻塞其余）。
  */
@@ -120,7 +74,13 @@ export async function runDailyMaintenance({ date = todayStr(), dryRun = false } 
 
   // 0) 事件消费 + 组件/模型日志滚动 + 健康报告滚动
   try {
-    const consumed = await events.consumeEvents({ handler: registry.applyEvent });
+    const batch = registry.createEventHandler();
+    let consumed;
+    try {
+      consumed = await events.consumeEvents({ handler: (e) => batch.apply(e) });
+    } finally {
+      await batch.flush();
+    }
     const rolled = await events.rollComponents(getConfig().consciousness?.knowledge?.componentLogDays || 90);
     const healthRolled = await events.rollHealth(getConfig().consciousness?.knowledge?.healthDays || 180);
     result.steps.consume = { ok: true, consumed, rolled, healthRolled };
@@ -156,7 +116,6 @@ export async function runDailyMaintenance({ date = todayStr(), dryRun = false } 
   // 2a) 双向对齐（注册表驱动）：曾导出过、但文件已被外部删除的会话 → 库内也删（先归档，可恢复）
   try {
     const regMap = await registry.loadRegistry();
-    const fs = await import('node:fs');
     const root = store.vaultRoot();
     let externalDeleted = 0;
     for (const obj of regMap.values()) {
@@ -164,7 +123,7 @@ export async function runDailyMaintenance({ date = todayStr(), dryRun = false } 
       const full = path.join(root, obj.path);
       let exists = true;
       try {
-        await fs.promises.access(full);
+        await fs.access(full);
       } catch {
         exists = false;
       }
@@ -174,15 +133,8 @@ export async function runDailyMaintenance({ date = todayStr(), dryRun = false } 
       if (!dryRun) {
         const node = sessionNodes.nodeBySessionId(sid);
         const sessionKey = node?.session_key || `session:${sid}`;
-        await archive.archiveSession({ sessionId: sid, sessionKey, reason: 'deleted' });
-        archive.removeEvents(sid);
-        sessionNodes.markNodeArchived(sessionKey);
-        try {
-          const storeMod = await import('../store.js');
-          if (typeof storeMod.removeSessionJson === 'function') await storeMod.removeSessionJson(sid);
-        } catch {
-          // ignore
-        }
+        const res = await sessionLifecycle.deleteWithArchive({ sessionId: sid, sessionKey });
+        if (!res.ok) continue; // 归档失败：本轮不动该会话（不计数、不删 JSON）
       }
       externalDeleted += 1;
     }
@@ -318,7 +270,7 @@ export async function runDailyMaintenance({ date = todayStr(), dryRun = false } 
           ms: Date.now() - themeT0,
           ok: true,
         });
-        const obj = parseJson(text);
+        const obj = extractJsonObject(text);
         const pages = Array.isArray(obj?.pages) ? obj.pages.slice(0, maxPages) : [];
         const regMap = await registry.loadRegistry();
         const uidByPath = new Map();
@@ -366,10 +318,9 @@ export async function runDailyMaintenance({ date = todayStr(), dryRun = false } 
     );
     // 清单 §5.3：双向对齐/维护报告每轮一份，保留
     try {
-      const fsMod = await import('node:fs');
       const reportsDir = path.join(store.vaultRoot(), '90-系统', 'reports');
       await ensureDir(reportsDir);
-      await fsMod.promises.appendFile(
+      await fs.appendFile(
         path.join(reportsDir, `maintenance-${todayStr()}.jsonl`),
         `${JSON.stringify({
           ts: Date.now(),

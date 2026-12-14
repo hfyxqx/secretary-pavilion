@@ -1,5 +1,6 @@
 import { api, el, esc, page, saveSettings } from './shared.js';
-import { bigButton, copyLine, ghostButton, startPoll, statusBox, stepActions } from './wizard/run.js';
+import { bigButton, copyLine, ghostButton, statusBox } from './wizard/run.js';
+import { subscribe } from './state.js';
 
 interface AccessStatus {
   tokenSet: boolean;
@@ -40,43 +41,81 @@ export async function renderAccessPage(main: HTMLElement): Promise<void> {
 }
 
 export async function mountAccessPanel(host: HTMLElement): Promise<void> {
-  const draw = async () => {
+  let lastKey = '';
+
+  const structKey = (st: AccessStatus): string =>
+    JSON.stringify({
+      tokenSet: st.tokenSet,
+      ts: [
+        st.tailscale.state,
+        st.tailscale.helperBuilding,
+        st.tailscale.helperBuilt,
+        st.tailscale.error,
+        st.tailscale.authUrl,
+        st.tailscale.remoteUrl,
+        st.tailscale.chatEndpoint,
+        st.tailscale.dnsName,
+        st.tailscale.ip,
+      ],
+      cf: [
+        st.cloudflared.state,
+        st.cloudflared.downloading,
+        st.cloudflared.installed,
+        st.cloudflared.error,
+        st.cloudflared.url,
+        st.cloudflared.chatEndpoint,
+      ],
+    });
+
+  const paint = (st: AccessStatus, force = false): void => {
+    if (!host.isConnected) return;
+    const key = structKey(st);
+    if (!force && key === lastKey) return;
+    // 重建卡片前保住正在输入的授权密钥：后台轮询不得清空输入框
+    const typing = host.querySelector<HTMLInputElement>('input[type="password"]');
+    const draft = typing?.value ?? '';
+    const wasFocused = Boolean(typing && document.activeElement === typing);
+    host.replaceChildren();
+    host.appendChild(tokenCard(st, redraw));
+    host.appendChild(tailscaleCard(st, redraw));
+    host.appendChild(cloudflareCard(st, redraw));
+    if (draft) {
+      const next = host.querySelector<HTMLInputElement>('input[type="password"]');
+      if (next) {
+        next.value = draft;
+        if (wasFocused) next.focus();
+      }
+    }
+    lastKey = key;
+  };
+
+  const redraw = async (): Promise<void> => {
     const r = await api<AccessStatus>('/v1/admin/access');
     if (!r.ok) {
       host.replaceChildren(statusBox('err', r.error || '读取远程访问状态失败'));
+      lastKey = '';
       return;
     }
-    const st = r.data as AccessStatus;
-    host.replaceChildren();
-    host.appendChild(tokenCard(st, draw));
-    host.appendChild(tailscaleCard(st, draw));
-    host.appendChild(cloudflareCard(st, draw));
+    paint(r.data as AccessStatus, true);
   };
-  await draw();
-  startPoll(async () => {
-    const r = await api<AccessStatus>('/v1/admin/access');
-    if (!r.ok) return false;
-    const st = r.data as AccessStatus;
-    const busy =
-      st.tailscale.helperBuilding ||
-      st.tailscale.state === 'starting' ||
-      st.tailscale.state === 'auth_required' ||
-      st.cloudflared.downloading ||
-      st.cloudflared.state === 'starting';
-    if (busy) {
-      const y = window.scrollY;
-      await draw();
-      window.scrollTo(0, y);
+
+  await redraw();
+  // 单点轮询：跟随 state.ts（基础 15s；通道准备中自动提速到 3s），页面不再自己起定时器
+  const unsub = subscribe((s) => {
+    if (!host.isConnected) {
+      unsub();
+      return;
     }
-    return !busy;
-  }, 3000);
+    const st = s.access as AccessStatus | null;
+    if (st) paint(st);
+  });
 }
 
 function tokenCard(st: AccessStatus, redraw: () => Promise<void>): HTMLElement {
   const card = el('div', { class: 'card' });
   card.appendChild(el('h3', {}, '访问口令'));
   if (st.tokenSet) {
-    card.appendChild(el('div', { class: 'muted', style: 'font-size:12.5px' }, '已设置。客户端连接远程地址时，需要携带这个口令（Bearer）。口令可在「设置」页查看掩码或重设。'));
+    card.appendChild(el('div', { class: 'muted', style: 'font-size:12.5px' }, '已设置。客户端连接远程地址时，需要携带这个口令（Bearer）。这个口令只在生成的那一次显示，生成之后代理不会再把它明文给出来；「设置」页里的「访问口令」是管理端自己连代理用的，不是查看或重设这个口令的地方。'));
     return card;
   }
   card.appendChild(
@@ -110,7 +149,7 @@ function tokenCard(st: AccessStatus, redraw: () => Promise<void>): HTMLElement {
 
 function stateTag(text: string, kind: 'ok' | 'off' | 'warn' | 'err'): HTMLElement {
   const cls = kind === 'ok' ? 'tag ok' : 'tag off';
-  return el('span', { class: cls, style: kind === 'err' ? 'color:#dc4c5b' : kind === 'warn' ? 'color:#d98a1c' : '' }, text);
+  return el('span', { class: cls, style: kind === 'err' ? 'color:var(--err)' : kind === 'warn' ? 'color:var(--warn)' : '' }, text);
 }
 
 function tailscaleCard(st: AccessStatus, redraw: () => Promise<void>): HTMLElement {
@@ -186,17 +225,6 @@ function tailscaleCard(st: AccessStatus, redraw: () => Promise<void>): HTMLEleme
       return;
     }
     await redraw();
-    startPoll(async () => {
-      const s = await api<AccessStatus>('/v1/admin/access');
-      const t = s.data?.tailscale as AccessStatus['tailscale'] | undefined;
-      if (!t) return false;
-      if (t.helperBuilding) return false;
-      if (t.helperBuilt && (t.state === 'disabled' || t.state === 'error')) {
-        await api('/v1/admin/access/tsnet/enable', 'POST', key ? { authKey: key } : {});
-        return true;
-      }
-      return t.state === 'auth_required' || t.state === 'ready' || t.state === 'error';
-    }, 3000);
   });
   return card;
 }
@@ -255,17 +283,6 @@ function cloudflareCard(st: AccessStatus, redraw: () => Promise<void>): HTMLElem
       return;
     }
     await redraw();
-    startPoll(async () => {
-      const s = await api<AccessStatus>('/v1/admin/access');
-      const c = s.data?.cloudflared as AccessStatus['cloudflared'] | undefined;
-      if (!c) return false;
-      if (c.downloading) return false;
-      if (c.installed && c.state === 'stopped') {
-        await api('/v1/admin/access/cloudflared/start', 'POST', { mode: 'quick' });
-        return true;
-      }
-      return c.state === 'running' || c.state === 'error';
-    }, 3000);
   });
   return card;
 }

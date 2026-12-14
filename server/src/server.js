@@ -1,7 +1,7 @@
 import http from 'node:http';
 import { resumeAccessOnBoot } from './access.js';
 import { getConfig, loadConfig } from './config.js';
-import { getAuthFails, initData, loadRegistry, recordAuthFail } from './store.js';
+import { initData, loadRegistry, recordAuthFail } from './store.js';
 import { setCoreChangeListener } from './identity.js';
 import { ensureSkeleton } from './consciousness/bootstrap.js';
 import * as prompt from './prompt.js';

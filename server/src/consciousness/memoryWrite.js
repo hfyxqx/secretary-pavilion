@@ -133,7 +133,3 @@ export async function appendMemory({ file, text, entry = 'manual', evidence = []
   log.info(`${file} 写入（${entry}）${evicted.length ? `淘汰 ${evicted.length} 条` : ''}`);
   return { ok: true, deduped: false, evicted, confidence, entry };
 }
-
-export async function rememberFromChat(text) {
-  return appendMemory({ file: 'MEMORY.md', text, entry: 'user-explicit' });
-}

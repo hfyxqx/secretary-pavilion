@@ -89,57 +89,83 @@ export function archiveSession({ sessionId, sessionKey, reason, at = Date.now() 
   const digest = sha256(raw);
   const slices = coldSlices(raw, events);
 
-  h.prepare('DELETE FROM session_transcript_cold_archives WHERE session_id = ?').run(sessionId);
-  if (slices.length > 1) {
-    const insert = h.prepare(
-      `INSERT INTO session_transcript_cold_archives
-       (session_id, generation, archive_name, archive_sha256, event_count, raw_bytes, archive_bytes, last_seq, archived_at, storage, archive_blob)
-       VALUES (?,?,?,?,?,?,?,?,?,?,?)`,
-    );
-    slices.forEach((slice, generation) => {
-      const { encoding, blob } = encode(slice.raw);
-      insert.run(
-        sessionId,
-        generation,
-        `${sessionId}.${generation}.${encoding}`,
-        sha256(slice.raw),
-        slice.events.length,
-        slice.raw.byteLength,
-        blob.byteLength,
-        slice.events[slice.events.length - 1].seq,
-        at,
-        encoding,
-        blob,
+  // 压缩/切分在事务外完成，事务内只做同步 SQL：失败回滚后旧分片原样保留
+  const coldRows =
+    slices.length > 1
+      ? slices.map((slice, generation) => {
+          const { encoding, blob } = encode(slice.raw);
+          return {
+            generation,
+            encoding,
+            blob,
+            sha: sha256(slice.raw),
+            eventCount: slice.events.length,
+            rawBytes: slice.raw.byteLength,
+            lastSeq: slice.events[slice.events.length - 1].seq,
+          };
+        })
+      : null;
+  const single = slices.length === 1 ? encode(slices[0].raw) : null;
+
+  db.transaction(() => {
+    h.prepare('DELETE FROM session_transcript_cold_archives WHERE session_id = ?').run(sessionId);
+    if (coldRows) {
+      const insert = h.prepare(
+        `INSERT INTO session_transcript_cold_archives
+         (session_id, generation, archive_name, archive_sha256, event_count, raw_bytes, archive_bytes, last_seq, archived_at, storage, archive_blob)
+         VALUES (?,?,?,?,?,?,?,?,?,?,?)`,
       );
-    });
-    // 冷分片同时写一条“索引行”（无 blob），供判死/列表使用
-    h.prepare(
-      `INSERT INTO session_transcript_archives
-       (session_id, session_key, reason, encoding, archive_blob, archived_at, source_bytes, event_count, sha256)
-       VALUES (?,?,?,?,NULL,?,?,?,?)
-       ON CONFLICT(session_id) DO UPDATE SET
-         session_key = excluded.session_key, reason = excluded.reason, encoding = excluded.encoding,
-         archive_blob = NULL, archived_at = excluded.archived_at,
-         source_bytes = excluded.source_bytes, event_count = excluded.event_count, sha256 = excluded.sha256`,
-    ).run(sessionId, sessionKey || null, reason, 'zstd', at, raw.byteLength, events.length, digest);
-  } else {
-    const { encoding, blob } = encode(raw);
-    h.prepare(
-      `INSERT INTO session_transcript_archives
-       (session_id, session_key, reason, encoding, archive_blob, archived_at, source_bytes, event_count, sha256)
-       VALUES (?,?,?,?,?,?,?,?,?)
-       ON CONFLICT(session_id) DO UPDATE SET
-         session_key = excluded.session_key, reason = excluded.reason, encoding = excluded.encoding,
-         archive_blob = excluded.archive_blob, archived_at = excluded.archived_at,
-         source_bytes = excluded.source_bytes, event_count = excluded.event_count, sha256 = excluded.sha256`,
-    ).run(sessionId, sessionKey || null, reason, encoding, blob, at, raw.byteLength, events.length, digest);
-  }
+      for (const row of coldRows) {
+        insert.run(
+          sessionId,
+          row.generation,
+          `${sessionId}.${row.generation}.${row.encoding}`,
+          row.sha,
+          row.eventCount,
+          row.rawBytes,
+          row.blob.byteLength,
+          row.lastSeq,
+          at,
+          row.encoding,
+          row.blob,
+        );
+      }
+      // 冷分片同时写一条“索引行”（无 blob），供判死/列表使用
+      h.prepare(
+        `INSERT INTO session_transcript_archives
+         (session_id, session_key, reason, encoding, archive_blob, archived_at, source_bytes, event_count, sha256)
+         VALUES (?,?,?,?,NULL,?,?,?,?)
+         ON CONFLICT(session_id) DO UPDATE SET
+           session_key = excluded.session_key, reason = excluded.reason, encoding = excluded.encoding,
+           archive_blob = NULL, archived_at = excluded.archived_at,
+           source_bytes = excluded.source_bytes, event_count = excluded.event_count, sha256 = excluded.sha256`,
+      ).run(sessionId, sessionKey || null, reason, 'zstd', at, raw.byteLength, events.length, digest);
+    } else {
+      h.prepare(
+        `INSERT INTO session_transcript_archives
+         (session_id, session_key, reason, encoding, archive_blob, archived_at, source_bytes, event_count, sha256)
+         VALUES (?,?,?,?,?,?,?,?,?)
+         ON CONFLICT(session_id) DO UPDATE SET
+           session_key = excluded.session_key, reason = excluded.reason, encoding = excluded.encoding,
+           archive_blob = excluded.archive_blob, archived_at = excluded.archived_at,
+           source_bytes = excluded.source_bytes, event_count = excluded.event_count, sha256 = excluded.sha256`,
+      ).run(sessionId, sessionKey || null, reason, single.encoding, single.blob, at, raw.byteLength, events.length, digest);
+    }
+  });
   log.info(`归档 ${sessionId} reason=${reason} events=${events.length} bytes=${raw.byteLength} slices=${slices.length}`);
   if (reason === 'deleted') {
     const node = nodes.nodeBySessionId(sessionId);
     if (node) nodes.markNodeArchived(node.session_key, at);
   }
-  return { ok: true, reason, encoding: slices[0].encoding, events: events.length, rawBytes: raw.byteLength, slices: slices.length, sha256: digest };
+  return {
+    ok: true,
+    reason,
+    encoding: coldRows ? coldRows[0].encoding : single.encoding,
+    events: events.length,
+    rawBytes: raw.byteLength,
+    slices: slices.length,
+    sha256: digest,
+  };
 }
 
 export function removeEvents(sessionId) {
@@ -239,7 +265,8 @@ export function listArchives({ reason, limit = 50 } = {}) {
       `SELECT session_id AS sessionId, session_key AS sessionKey, reason, encoding, archived_at AS archivedAt,
               source_bytes AS sourceBytes, event_count AS eventCount, sha256
        FROM session_transcript_archives
-       ${reason ? 'WHERE reason = ?' : ''}
+       WHERE session_id NOT IN (SELECT session_id FROM session_transcript_cold_archives)
+       ${reason ? 'AND reason = ?' : ''}
        ORDER BY archived_at DESC LIMIT ?`,
     )
     .all(...(reason ? [reason, limit] : [limit]));

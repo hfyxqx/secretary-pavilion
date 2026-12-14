@@ -70,7 +70,8 @@ function startAdmin() {
     });
   }
   const out = fs.openSync(path.join(logDir, 'admin.log'), 'a');
-  const child = spawn('cmd.exe', ['/c', 'npm --prefix desktop start'], {
+  // dev：与根 package.json#app 同一启动口径（`start` = electron-vite preview，需要先 build；start-all 从不 build）
+  const child = spawn('cmd.exe', ['/c', 'npm --prefix desktop run dev'], {
     cwd: root,
     detached: true,
     stdio: ['ignore', out, out],

@@ -106,14 +106,7 @@ function decide(messages) {
       }),
     };
   }
-  if (sys.includes('记忆整理器')) {
-    return {
-      kind: 'text',
-      content:
-        '{"promote":{"memory":[{"text":"mock 整理：用户偏好自动化测试","replaces":[]}],"user":[]},"diary":"mock 整理完成"}',
-    };
-  }
-  if (sys.includes('分类器') || sys.includes('多端智能体代理')) {
+  if (sys.includes('多端智能体代理')) {
     const src = messages.find((m) => m.role === 'user')?.content || '';
     const lines = src.split(/\r?\n/).filter((l) => /^\[\d+\]/.test(l));
     const arr = lines.map((l) => {

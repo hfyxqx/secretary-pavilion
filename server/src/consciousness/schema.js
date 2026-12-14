@@ -117,6 +117,10 @@ CREATE TABLE IF NOT EXISTS state_kv (
   value      TEXT,
   updated_at INTEGER
 );
+
+CREATE INDEX IF NOT EXISTS idx_chunks_path_source ON memory_index_chunks (path, source);
+CREATE INDEX IF NOT EXISTS idx_nodes_current_session ON session_nodes (current_session_id);
+CREATE INDEX IF NOT EXISTS idx_events_created_at ON transcript_events (created_at);
 `;
 
 function tableExists(handle, name) {

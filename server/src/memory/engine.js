@@ -35,7 +35,3 @@ export function startConsolidateSchedule() {
   // mem0 模式没有本地整理回路，夜间任务不启动
   log.info('当前为 mem0 记忆服务模式，不启动本地整理调度');
 }
-
-export function stopConsolidateSchedule() {
-  schedule.stop();
-}

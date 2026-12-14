@@ -11,6 +11,8 @@
     "mock:upstream": "node scripts/mock-upstream.js",
     "mock:end": "node scripts/mock-end.js",
     "chat": "node scripts/chat.js",
-    "app": "npm --prefix desktop run dev"
+    "app": "npm --prefix desktop run dev",
+    "test": "npm --prefix server test",
+    "test:e2e": "node scripts/e2e-memory.js"
   }
 }

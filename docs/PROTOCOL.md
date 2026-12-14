@@ -151,6 +151,12 @@
 |---|---|
 | `GET/PUT /v1/admin/config` | 配置读写（敏感值掩码） |
 | `GET /v1/admin/overview` | 总览（健康、端、工具、会话统计） |
+| `POST /v1/admin/setup/probe` | 探测候选连接（设置页保存前验证地址与口令） |
+| `POST /v1/admin/consciousness/test` | 测试候选意识 provider（builtin / mem0） |
+| `POST /v1/admin/prompts/analyze/stream` | 系统提示词分段标注（SSE `:evt` 流式） |
+| `GET /v1/admin/migration/sources` | 扫描可迁移的意识源（OpenClaw / packed） |
+| `POST /v1/admin/migration/plan` | 生成迁移计划（返回 planId） |
+| `POST /v1/admin/migration/apply` | 按计划应用迁移 `{planId, ids}` |
 | `GET /v1/admin/prompts` | 各端截取的系统提示词 + 统一提示词 + 输入快照 |
 | `POST /v1/admin/prompts/unify` | 手动触发统一提示词重新整理 |
 | `GET/PUT /v1/admin/identity/:file` | 核心文档读写（白名单：SOUL/IDENTITY/AGENTS/USER/MEMORY/DREAMS.md） |
@@ -190,18 +196,6 @@
 | `POST /v1/admin/access/cloudflared/start` | 启动隧道（mode=quick 或 named+token；自动下载 cloudflared） |
 | `POST /v1/admin/access/cloudflared/stop` | 关闭隧道 |
 
-## 7. 远程访问
-
-两种远程通道，均须先设置访问口令（authToken），远程接口与本地完全一致，只是地址不同：
-
-- **内置 Tailscale（默认）**：代理托管 `tools/secretary-pavilion-tsnet.exe`（Go + tsnet），把 `127.0.0.1:18787` 桥接进 tailnet（节点名默认 `secretary-pavilion`）。
-  - 首次需在弹出/复制出的 Tailscale 登录链接里授权一次（或提供 `tskey-` 授权密钥免交互），状态目录 `data/tsnet/` 持久化。
-  - 就绪后远程接口形如 `http://100.x.x.x:18787/v1/chat/completions`，客户端携带 `Authorization: Bearer <口令>` 即可。
-- **Cloudflare 隧道**：代理自动下载官方 cloudflared 并托管。
-  - Quick：`https://<随机>.trycloudflare.com` 公网临时地址，重启即变，用完请关闭；
-  - 命名隧道：粘贴 Cloudflare 后台生成的隧道 Token，`cloudflared tunnel run --token` 运行。
-- 安全：任一通道启用前校验口令；Cloudflare 为公网地址，务必保管口令、用完关闭。
-
 ## 6. 意识机制、系统提示词与核心文档
 
 **数据层（A）**：`transcript_events` 只追加（`{"type":"user"|"assistant","content"}`）；`session_nodes` 记录逻辑会话（归档/固定/闲置）；`session_transcript_archives`（zstd+sha256，reason=deleted|archived）与 `session_transcript_cold_archives`（大会话分片）承载归档；`session_transcript_index_state` 支撑增量索引。删除 = 压档后移除事件（可恢复）；归档 ≠ 删除；cron/subagent 会话只归档不删。
@@ -217,3 +211,15 @@
 **运维层（F）**：事件消费每 15 分钟（失败死信）；23:00 会话整理（token×idle 分档，pinned/main/指定键永不处理）；23:15 知识库维护；23:30 梦境；08:30 健康巡检（只读，仅生成报告；含规则查重）；周日 22:00 画像；每 3 天备份（SQLite + md + 本地 Git）。
 
 provider：默认 `builtin`（以上全部）；`mem0` 可选（人格与知识库仍本地，记忆读写走 Mem0，本地夜间回路不启动）。
+
+## 7. 远程访问
+
+两种远程通道，均须先设置访问口令（authToken），远程接口与本地完全一致，只是地址不同：
+
+- **内置 Tailscale（默认）**：代理托管 `tools/secretary-pavilion-tsnet.exe`（Go + tsnet），把 `127.0.0.1:18787` 桥接进 tailnet（节点名默认 `secretary-pavilion`）。
+  - 首次需在弹出/复制出的 Tailscale 登录链接里授权一次（或提供 `tskey-` 授权密钥免交互），状态目录 `data/tsnet/` 持久化。
+  - 就绪后远程接口形如 `http://100.x.x.x:18787/v1/chat/completions`，客户端携带 `Authorization: Bearer <口令>` 即可。
+- **Cloudflare 隧道**：代理自动下载官方 cloudflared 并托管。
+  - Quick：`https://<随机>.trycloudflare.com` 公网临时地址，重启即变，用完请关闭；
+  - 命名隧道：粘贴 Cloudflare 后台生成的隧道 Token，`cloudflared tunnel run --token` 运行。
+- 安全：任一通道启用前校验口令；Cloudflare 为公网地址，务必保管口令、用完关闭。
