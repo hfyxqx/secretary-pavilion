@@ -279,7 +279,11 @@ export function validatePlan(plan) {
 }
 
 export async function savePlan(plan) {
-  const planId = new Date().toISOString().replace(/[:.]/g, '-');
+  const base = new Date().toISOString().replace(/[:.]/g, '-');
+  let planId = base;
+  for (let n = 1; (await fs.stat(path.join(migrateRoot(), planId)).catch(() => null)) && n < 100; n += 1) {
+    planId = `${base}-${n}`;
+  }
   const file = path.join(migrateRoot(), planId, 'plan.json');
   await atomicWrite(file, `${JSON.stringify(plan, null, 2)}\n`);
   return { planId, file };
