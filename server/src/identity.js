@@ -1,7 +1,7 @@
 import path from 'node:path';
 import { getConfig } from './config.js';
 import { consciousnessRoot } from './consciousness/store.js';
-import { atomicWrite, ensureDir, estimateTokens, readFileIfExists, sha256 } from './util.js';
+import { atomicWrite, ensureDir, estimateTokens, readFileIfExists, sha256, truncateToTokens } from './util.js';
 
 /** 核心文档目录跟随 consciousness.root（避免与 store 解析出的根分裂）。 */
 export function identityDir() {
@@ -106,11 +106,11 @@ export async function composeInjection() {
     const limit = Number(limits[file]) || 0;
     let body = text.trim();
     let truncated = false;
-    if (limit > 0 && body.length > limit) {
-      body = body.slice(0, limit);
+    if (limit > 0 && estimateTokens(body) > limit) {
+      body = truncateToTokens(body, limit);
       truncated = true;
     }
-    parts.push({ file, text: body, chars: body.length, limit, truncated });
+    parts.push({ file, text: body, chars: body.length, tokens: estimateTokens(body), limit, truncated });
   }
   const text = parts.map((p) => `# ${p.file}\n${p.text}`).join('\n\n');
   return { text, parts };

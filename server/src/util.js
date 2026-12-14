@@ -87,6 +87,20 @@ export function estimateMessagesTokens(messages) {
   return total;
 }
 
+/** 按 estimateTokens 量纲截断前缀，保证结果不超 maxTokens。 */
+export function truncateToTokens(text, maxTokens) {
+  const s = String(text ?? '');
+  if (maxTokens <= 0 || estimateTokens(s) <= maxTokens) return s;
+  let lo = 0;
+  let hi = s.length;
+  while (lo < hi) {
+    const mid = Math.ceil((lo + hi) / 2);
+    if (estimateTokens(s.slice(0, mid)) <= maxTokens) lo = mid;
+    else hi = mid - 1;
+  }
+  return s.slice(0, lo);
+}
+
 export function truncate(text, max) {
   const s = String(text ?? '');
   if (s.length <= max) return s;

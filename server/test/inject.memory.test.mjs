@@ -21,9 +21,15 @@ test('注入层：五件固定顺序 + 每文件字符上限 + 占位不注入',
     injection.parts.map((p) => p.file),
     ['SOUL.md', 'AGENTS.md', 'USER.md', 'MEMORY.md', 'IDENTITY.md'],
   );
-  const chars = Object.fromEntries(injection.parts.map((p) => [p.file, p.chars]));
-  assert.deepEqual(chars, { 'SOUL.md': 10, 'AGENTS.md': 20, 'USER.md': 5, 'MEMORY.md': 8, 'IDENTITY.md': 4 });
-  assert.ok(injection.parts.every((p) => p.truncated));
+  const { estimateTokens } = await import('../src/util.js');
+  for (const p of injection.parts) {
+    assert.ok(estimateTokens(p.text) <= p.limit, `${p.file} 超 token 上限`);
+  }
+  const flags = Object.fromEntries(injection.parts.map((p) => [p.file, p.truncated]));
+  // 50 个 ASCII 字符 ≈ 15 token：AGENTS 上限 20 token 不超，按 token 语义不应截断（旧字符语义会切）
+  assert.deepEqual(flags, { 'SOUL.md': true, 'AGENTS.md': false, 'USER.md': true, 'MEMORY.md': true, 'IDENTITY.md': true });
+  const agents = injection.parts.find((p) => p.file === 'AGENTS.md');
+  assert.equal(agents.chars, 50);
 
   // 占位文档不注入
   await identity.writeDoc('SOUL.md', '# 人格\n\n（空。由秘书阁在运行时整理。）\n', 'replace');
@@ -43,7 +49,7 @@ test('注入是每轮无条件的（不依赖 unified 是否存在）', async ()
 test('记忆写入：查重/剥离日期/拒绝推导/证据校验/上限淘汰', async () => {
   await loadTempConfig(dataDir);
   const { getConfig } = await import('../src/config.js');
-  getConfig().consciousness.injectionLimits['MEMORY.md'] = 120;
+  getConfig().consciousness.injectionLimits = { 'MEMORY.md': 120 };
   const identity = await import('../src/identity.js');
   const { appendMemory } = await import('../src/consciousness/memoryWrite.js');
   const { ensureSkeleton } = await import('../src/consciousness/bootstrap.js');
