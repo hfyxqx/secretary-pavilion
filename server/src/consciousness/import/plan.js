@@ -225,6 +225,20 @@ export async function buildPlan({ app, root, agent, includeKb = false } = {}) {
       size: 0,
     });
   }
+  if (!coreFiles.length) {
+    items.push({
+      id: nextId('S'),
+      group: 'stays',
+      what: '该目录不是人格工作区',
+      from: folder,
+      to: '—',
+      why: '没有 SOUL.md / IDENTITY.md 等核心文档，可能指向了运行时目录；换一个来源目录再试',
+      files: [],
+      dst: [],
+      rules: ['source.empty'],
+      size: 0,
+    });
+  }
 
   // 40 条上限：按体量倒序保留，砍掉的进 truncated
   let truncated = [];

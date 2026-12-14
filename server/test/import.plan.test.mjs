@@ -48,6 +48,16 @@ test('buildPlan：三组分类、dst 映射、stays 带原因、技能/骨架不
   assert.equal(planMod.validatePlan(plan).ok, true);
 });
 
+test('buildPlan：空目录（无核心文档）时明示"不是人格工作区"', async () => {
+  const { loadConfig } = await import('../src/config.js');
+  await loadConfig();
+  const bare = await fs.mkdtemp(path.join(os.tmpdir(), 'sp-plan-bare-'));
+  const planMod = await import('../src/consciousness/import/plan.js');
+  const plan = await planMod.buildPlan({ app: 'openclaw', root: bare, agent: 'main' });
+  assert.ok(plan.items.some((i) => i.group === 'stays' && /不是人格工作区/.test(i.what)));
+  assert.equal(planMod.validatePlan(plan).ok, true);
+});
+
 test('validatePlan：why 缺失/超 40 条/坏 group/越界 dst 全部拒绝', async () => {
   const { validatePlan } = await import('../src/consciousness/import/plan.js');
   const good = { source: { app: 'openclaw', root: 'C:/x' }, items: [{ id: 'C-1', group: 'comes', what: 'a', why: 'b', files: ['SOUL.md'], dst: ['SOUL.md'] }] };
