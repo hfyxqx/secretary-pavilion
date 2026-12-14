@@ -1,14 +1,17 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
 import os from 'node:os';
 import path from 'node:path';
 import { promises as fs } from 'node:fs';
 import { makeOpenclawWorkspace } from './migrationFixtures.mjs';
 
+const SCRIPT = fileURLToPath(new URL('../../scripts/import-consciousness.js', import.meta.url));
+
 function run(args, env) {
   return new Promise((resolve) => {
-    const child = spawn(process.execPath, [path.resolve('../scripts/import-consciousness.js'), ...args], {
+    const child = spawn(process.execPath, [SCRIPT, ...args], {
       env: { ...process.env, ...env },
     });
     let out = '';
