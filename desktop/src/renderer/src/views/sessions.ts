@@ -547,13 +547,13 @@ export async function renderSessions(host: HTMLElement, opts?: { sessionId?: str
   function pageEmpty(): HTMLElement {
     const wrap = card();
     wrap.appendChild(
-      emptyState('还没有对话。', { label: '怎么接一台设备', onClick: () => navigate('devices') }, { art: illustration('chat') }),
+      emptyState('还没有对话。', { label: '怎么接入 agent', onClick: () => navigate('devices') }, { art: illustration('chat') }),
     );
     const steps = el('div', { style: 'max-width:520px;margin:0 auto' });
     steps.appendChild(
       timeline([
-        { time: '第 1 步', title: '装客户端', body: '在要接入的设备上装一个能连代理的聊天客户端。' },
-        { time: '第 2 步', title: '填地址', body: '把「远程访问」里的地址和口令填进去。' },
+        { time: '第 1 步', title: '选 agent', body: '在「Agent 与工具 → 连接 agent 客户端」里为要接入的 agent 生成专属口令。' },
+        { time: '第 2 步', title: '填地址', body: '把 API 地址和该 agent 的专属口令填进它的模型设置；在外面用就去「远程访问」拿远程地址。' },
         { time: '第 3 步', title: '说一句', body: '随便发一句话，代理就会把这次对话存下来。' },
       ]),
     );

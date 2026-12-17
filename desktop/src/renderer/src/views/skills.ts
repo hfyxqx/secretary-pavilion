@@ -110,7 +110,7 @@ export async function renderSkills(host: HTMLElement, opts?: { file?: string; se
 
   const pickEnd = async (skill: ShelfSkill, ends: EndInfo[]): Promise<void> => {
     if (!ends.length) {
-      toast('还没有 agent 软件接入代理，先让一台设备连上来', { error: true });
+      toast('还没有 agent 软件接入代理，先接入一个 agent', { error: true });
       return;
     }
     let picked = (ends.find((e) => e.mcpConnected) || ends.find((e) => e.online) || ends[0]).id;
@@ -137,10 +137,10 @@ export async function renderSkills(host: HTMLElement, opts?: { file?: string; se
         text = `${cur.name || cur.id} 的桥接已连接：传送会直接经桥接安装进它的技能目录，不用它来领。`;
         tone = 'var(--ok)';
       } else if (cur?.mcpConfigured) {
-        text = `${cur.name || cur.id} 的桥接配了但还没连上：先到「设备与工具」确认桥接在运行并刷新状态，传送可能会失败。`;
+        text = `${cur.name || cur.id} 的桥接配了但还没连上：先到「Agent 与工具」确认桥接在运行并刷新状态，传送可能会失败。`;
         tone = 'var(--warn)';
       } else if (cur?.endProtocol === false) {
-        text = `${cur.name || cur.id} 还没装桥接：传送会停在「待领取」，先到「设备与工具」给它「安装桥接…」再传送。`;
+        text = `${cur.name || cur.id} 还没装桥接：传送会停在「待领取」，先到「Agent 与工具」给它「安装桥接…」再传送。`;
         tone = 'var(--warn)';
       } else if (cur) {
         text = `${cur.name || cur.id} 走了端协议：传送后等它来 /v1/end/skills 领取。`;

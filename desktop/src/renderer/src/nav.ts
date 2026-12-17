@@ -50,7 +50,7 @@ export const PAGES: PageDef[] = [
   { key: 'overview', label: '概览', title: '概览', sub: '现在好不好，有没有要你处理的事', render: renderOverview },
   { key: 'sessions', label: '对话', title: '对话', sub: '代理替你存下的完整对话，能查、能归档、能恢复', render: renderSessions },
   { key: 'memory', label: '它记得什么', title: '它记得什么', sub: '找东西、看每日记忆、手动记一条', render: renderMemory },
-  { key: 'devices', label: '设备与工具', title: '设备与工具', sub: '有哪些设备在线、每台伸过来哪些工具、怎么再接一台', render: renderDevices },
+  { key: 'devices', label: 'Agent 与工具', title: 'Agent 与工具', sub: '有哪些 agent 在线、每个伸过来哪些工具、怎么再接一个', render: renderDevices },
   { key: 'skills', label: 'Skill 书架', title: 'Skill 书架', sub: '收着你想留下的技能，也能传给接入的 agent 软件', render: renderSkills },
   { key: 'model', label: '模型', title: '模型', sub: '它用哪个模型、连不连得上', render: renderModel },
   { key: 'access', label: '远程访问', title: '远程访问', sub: '出门在外也能连上代理', render: renderAccessPage2 },

@@ -22,7 +22,7 @@ import { subscribe, type ProxyState } from '../state.js';
 import { BRIDGE_TIP_TEXT, openBridgeGuide, renderMcpHandsCard, type EndBrief, type EnvironmentProbe, type TsnetMobileStatus } from './mcpHands.js';
 
 /**
- * 设备与工具：设备在线状态、每台伸过来的工具、最近请求、桥接安装与接入新设备。
+ * Agent 与工具：已接入 agent 的在线状态、各自伸过来的工具、最近请求、桥接安装与普通连接。
  */
 
 interface EndInfo {
@@ -263,51 +263,6 @@ async function openDshShare(id: string, name: string): Promise<void> {
   await modal({ title: `DSH Go 配置分享 · ${name}`, body, confirmLabel: '关闭', cancelLabel: '取消' });
 }
 
-function renderNewDeviceCard(): HTMLElement {
-  const box = card('接一台新设备（通用 OpenAI 接口）');
-  const body = el('div');
-  body.appendChild(skeleton('detail', 2));
-  box.appendChild(body);
-  void (async () => {
-    const r = await api<{ baseUrl?: string; chatEndpoint?: string; token?: string }>('/v1/admin/setup/client-config');
-    body.replaceChildren();
-    if (!r.ok) {
-      body.appendChild(statusBox('err', r.error || '读取接入信息失败'));
-      return;
-    }
-    const cfg = r.data || {};
-    body.appendChild(
-      note('任何支持 OpenAI 兼容接口的客户端都可以先从这里接入；需要无会话工具调用或接收技能时，再在设备行或下方给对应 agent 安装桥接。'),
-    );
-    body.appendChild(copyField('完整端点（chat/completions）', cfg.chatEndpoint || '', '客户端要求填「模型接口 / Chat Completions URL」时用这条。'));
-    body.appendChild(copyField('基础地址（Base URL）', cfg.baseUrl ? `${cfg.baseUrl}/v1` : '', '客户端会自己补 /chat/completions 时用这条。'));
-    body.appendChild(
-      copyField(
-        '访问口令（Bearer Token）',
-        cfg.token || '（未设置，可留空）',
-        cfg.token ? '和「远程访问」里的口令是同一个。' : '当前没有设置鉴权口令；建议到「远程访问」生成一个。',
-      ),
-    );
-    const row = el('div', { class: 'row', style: 'margin-top:10px' });
-    const probeBtn = button('探测一下能不能连', 'ghost');
-    const out = el('div', { style: 'margin-top:8px' });
-    probeBtn.addEventListener('click', async () => {
-      setLoading(probeBtn, '检测中…');
-      const p = await api<{ ok?: boolean; status?: number; error?: string; url?: string }>('/v1/admin/setup/probe', 'POST');
-      setLoading(probeBtn, null);
-      out.replaceChildren(
-        p.ok && p.data?.ok
-          ? statusBox('ok', `连接正常（HTTP ${p.data.status ?? 200}）`)
-          : statusBox('err', `没连上：${p.data?.error || p.error || `HTTP ${p.data?.status ?? '?'}`}`),
-      );
-    });
-    row.appendChild(probeBtn);
-    body.appendChild(row);
-    body.appendChild(out);
-  })();
-  return box;
-}
-
 function build(s: ProxyState, bridgeMap: Map<string, BridgeState>, onBridgeChanged: () => void): HTMLElement {
   const wrap = el('div');
   if (s.health === null) {
@@ -320,15 +275,15 @@ function build(s: ProxyState, bridgeMap: Map<string, BridgeState>, onBridgeChang
   const tools = toolsMapOf(s);
   const allToolCount = Object.values(tools).reduce((n, list) => n + list.length, 0);
   if (!ends.length) {
-    wrap.appendChild(emptyState('还没有任何设备连上来。'));
+    wrap.appendChild(emptyState('还没有任何 agent 连上来。'));
     wrap.appendChild(
-      note('在上面「接一台新设备」或下方「连接 agent 客户端 → 普通连接」里生成接入信息，填进客户端的模型设置里，随便说一句话，它就会出现在这里。'),
+      note('到下方「连接 agent 客户端 → 普通连接」生成某个 agent 的专属口令，把 API 地址和口令填进它的模型设置里，随便说一句话，它就会出现在这里。'),
     );
     return wrap;
   }
 
   const online = ends.filter(([, info]) => info.online === true).length;
-  wrap.appendChild(note(`一共 ${ends.length} 台，现在在线 ${online} 台，共伸过来 ${allToolCount} 个工具。`));
+  wrap.appendChild(note(`一共 ${ends.length} 个 agent，现在在线 ${online} 个，共伸过来 ${allToolCount} 个工具。`));
 
   const rows = ends.map(([id, info]) => {
     const name = el('div');
@@ -424,7 +379,7 @@ function build(s: ProxyState, bridgeMap: Map<string, BridgeState>, onBridgeChang
       td(actionCell),
     ];
   });
-  wrap.appendChild(table(['设备', '状态', '工具', '桥接', '最近一次联系', '操作'], rows));
+  wrap.appendChild(table(['Agent', '状态', '工具', '桥接', '最近一次联系', '操作'], rows));
 
   const toolsCard = card(`工具清单（${allToolCount}）`);
   const toolRows: HTMLElement[][] = [];
@@ -441,9 +396,9 @@ function build(s: ProxyState, bridgeMap: Map<string, BridgeState>, onBridgeChang
     }
   }
   if (!toolRows.length) {
-    toolsCard.appendChild(note('还没有设备伸过来工具。'));
+    toolsCard.appendChild(note('还没有 agent 伸过来工具。'));
   } else {
-    toolsCard.appendChild(table(['设备', '原始工具名', '注入给模型的名字', '说明', '参数'], toolRows));
+    toolsCard.appendChild(table(['Agent', '原始工具名', '注入给模型的名字', '说明', '参数'], toolRows));
   }
   wrap.appendChild(toolsCard);
   return wrap;
@@ -457,13 +412,12 @@ export async function renderDevices(host: HTMLElement, opts?: { file?: string; s
   });
   const root = el('div');
   root.appendChild(
-    pageHeader('设备与工具', '有哪些设备在线、每台伸过来哪些工具、怎么再接一台', [testBtn, refreshBtn]),
+    pageHeader('Agent 与工具', '有哪些 agent 在线、每个伸过来哪些工具、怎么再接一个', [testBtn, refreshBtn]),
   );
-  root.appendChild(note('每台设备右侧可「安装桥接…」：装好后秘书阁不用聊天就能直接调用它的工具、读写文件、装技能；「看它最近一次请求」可查看它发来的最近内容。'));
+  root.appendChild(note('每个 agent 右侧可「安装桥接…」：装好后秘书阁不用聊天就能直接调用它的工具、读写文件、装技能；「看它最近一次请求」可查看它发来的最近内容。'));
 
   const body = el('div');
   root.appendChild(body);
-  root.appendChild(renderNewDeviceCard());
   root.appendChild(renderMcpHandsCard());
   host.replaceChildren(root);
 

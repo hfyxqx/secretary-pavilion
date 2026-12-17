@@ -555,14 +555,14 @@ async function renderUnified(body: HTMLElement, hooks: PageHooks): Promise<void>
   body.appendChild(note('统一提示词只管"手和环境"，人格与记忆不在这里。'));
 
   const wrap = el('div', { class: 'split', style: 'grid-template-columns:1fr 1fr' });
-  const left = card('各设备被截取到的系统提示词');
+  const left = card('各 agent 被截取到的系统提示词');
   const right = card('当前的统一提示词');
   wrap.appendChild(left);
   wrap.appendChild(right);
   body.appendChild(wrap);
 
   if (!ends.length) {
-    left.appendChild(emptyState('还没有截取记录。设备第一次跟它说话之后，这里会出现那台设备的系统提示词。'));
+    left.appendChild(emptyState('还没有截取记录。agent 第一次跟它说话之后，这里会出现那个 agent 的系统提示词。'));
   }
   for (const end of ends) {
     const rec: CaptureRec = captures[end] ?? {};
@@ -797,7 +797,7 @@ async function renderUnified(body: HTMLElement, hooks: PageHooks): Promise<void>
     }
 
     const box = el('div', { style: 'margin-top:10px' });
-    box.appendChild(note('把下面这段填进这台设备的系统提示词设置里，这一端以后就交给秘书阁统一管理。'));
+    box.appendChild(note('把下面这段填进这个 agent 客户端的系统提示词设置里，这一端以后就交给秘书阁统一管理。'));
     const pre = el('div', { class: 'pre', style: 'margin-top:8px;max-height:200px' });
     pre.textContent = text;
     box.appendChild(pre);
@@ -808,7 +808,7 @@ async function renderUnified(body: HTMLElement, hooks: PageHooks): Promise<void>
     box.appendChild(row);
     const adv = advanced('原来的提示词备份在哪');
     adv.body.appendChild(
-      note(`替换之前，这台设备原来的系统提示词会先备份到数据目录的 prompts 文件夹里，文件名形如 backup-${end}-<时间>.md。`),
+      note(`替换之前，这个 agent 原来的系统提示词会先备份到数据目录的 prompts 文件夹里，文件名形如 backup-${end}-<时间>.md。`),
     );
     box.appendChild(adv.root);
     out.appendChild(box);

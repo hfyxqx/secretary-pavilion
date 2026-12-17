@@ -102,7 +102,7 @@ async function downloadBundle(g: BridgeGuide): Promise<void> {
   }
 }
 
-/** 为某个已接入的设备打开“安装桥接”引导：教程 + 下载压缩包 + 复制给 agent 的提示词；完成后自动保存连接配置。 */
+/** 为某个已接入的 agent 打开“安装桥接”引导：教程 + 下载压缩包 + 复制给 agent 的提示词；完成后自动保存连接配置。 */
 export async function openBridgeGuide(end: EndBrief, { onDone }: { onDone?: () => void } = {}): Promise<void> {
   const r = await api<BridgeGuide>(`/v1/admin/mcp-hands/guide?endId=${encodeURIComponent(end.id)}`);
   if (!r.ok || !r.data) {
@@ -151,11 +151,11 @@ export async function openBridgeGuide(end: EndBrief, { onDone }: { onDone?: () =
   onDone?.();
 }
 
-/** 设备页附带卡片：普通连接（每 agent 一个专属口令，把新的 agent 客户端接到代理聊天）。 */
+/** Agent 与工具页附带卡片：普通连接（每 agent 一个专属口令，把新的 agent 客户端接到代理聊天）。 */
 export function renderMcpHandsCard(): HTMLElement {
   const root = card('连接 agent 客户端');
   root.appendChild(
-    note('这里管「普通连接」：把新的 agent 软件接到代理聊天（每个 agent 一个专属口令）。接上后它会出现在上面设备列表里，每行右边可以「安装桥接…」开放无会话调用。'),
+    note('这里管「普通连接」：把新的 agent 软件接到代理聊天（每个 agent 一个专属口令）。接上后它会出现在上面 agent 列表里，每行右边可以「安装桥接…」开放无会话调用。'),
   );
   const connectBox = el('div', { style: 'margin-top:10px' });
   root.appendChild(connectBox);

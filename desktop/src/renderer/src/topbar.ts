@@ -26,7 +26,7 @@ const INDICATOR_TARGETS: readonly PageKey[] = ['overview', 'model', 'devices', '
 const CONNECTING_LABELS: readonly string[] = [
   '代理 · 正在连接…',
   '模型 · 正在连接…',
-  '设备 · 正在连接…',
+  'Agent · 正在连接…',
   '远程 · 正在连接…',
   '夜间回路 · 正在连接…',
 ];
@@ -50,7 +50,7 @@ function indicators(s: ProxyState): Indicator[] {
 
   const ends = endsSummary(s);
   out.push({
-    label: `设备 ${ends.online}/${ends.total}`,
+    label: `Agent ${ends.online}/${ends.total}`,
     tone: ends.total === 0 ? 'off' : ends.online === ends.total ? 'ok' : 'warn',
     to: 'devices',
   });

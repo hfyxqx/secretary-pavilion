@@ -134,7 +134,7 @@ function sessionsCard(s: ProxyState): HTMLElement {
   const all: unknown[] = Array.isArray(s.overview?.recentSessions) ? s.overview.recentSessions : [];
   const recent = all.slice(0, 5);
   if (!recent.length) {
-    box.appendChild(emptyState('还没有对话。', { label: '接一台设备', onClick: () => go('devices') }));
+    box.appendChild(emptyState('还没有对话。', { label: '接入 agent', onClick: () => go('devices') }));
   } else {
     const list = el('div', { class: 'list' });
     for (const item of recent) list.appendChild(sessionRow(item));
@@ -248,7 +248,7 @@ function runsKey(s: ProxyState): unknown[] | null {
 /** 三个快捷入口：读不到数据时也留着，用户卡住时至少有路可走 */
 function shortcuts(): HTMLElement {
   const row = el('div', { class: 'row', style: 'margin-top:var(--space-4)' });
-  row.appendChild(button('接一台设备', 'ghost', () => go('devices')));
+  row.appendChild(button('接入 agent', 'ghost', () => go('devices')));
   row.appendChild(
     button('试一句', 'ghost', () => {
       window.dispatchEvent(new CustomEvent('secretary-pavilion:open-testbench'));
@@ -325,7 +325,7 @@ function actionItems(s: ProxyState): Array<{ text: string; label: string; onClic
     0,
   );
   if (online > 0 && toolCount === 0) {
-    out.push({ text: '有设备在线，但还没有工具伸过来。', label: '看设备与工具', onClick: () => go('devices') });
+    out.push({ text: '有 agent 在线，但还没有工具伸过来。', label: '看 Agent 与工具', onClick: () => go('devices') });
   }
   return out.slice(0, 3);
 }
@@ -387,9 +387,9 @@ function build(s: ProxyState): HTMLElement {
   );
   const dev = deviceCount(s);
   grid.appendChild(
-    tile('在线设备', `${dev.online}/${dev.total}`, {
+    tile('在线 Agent', `${dev.online}/${dev.total}`, {
       tone: dev.total === 0 ? undefined : dev.online === dev.total ? 'ok' : 'warn',
-      hint: dev.total === 0 ? '还没有设备接入' : `一共 ${dev.total} 台`,
+      hint: dev.total === 0 ? '还没有 agent 接入' : `一共 ${dev.total} 个`,
       onClick: () => go('devices'),
     }),
   );
