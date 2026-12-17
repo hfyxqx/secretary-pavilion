@@ -67,13 +67,14 @@ test('桥接安装助手：按已接入端生成教程/提示词/打包 zip，to
     assert.equal(guide.config.id, 'hermes');
     assert.match(guide.config.token, /^spa_[0-9a-f]+$/, '桥接 token 应与普通连接共用同一个 per-agent 口令');
     assert.equal(guide.config.skillsDir, '~/.hermes/skills');
-    assert.deepEqual(guide.config.connection, { adapter: '', configPath: '' }, '第一波不带自动改配置适配器（第二波选型再带）');
+    assert.deepEqual(guide.config.connection, { adapter: '', configPath: '', command: '' }, '第一波不带自动改配置适配器（第二波选型再带）');
     assert.equal(guide.wave, 'mcp');
     assert.equal(guide.config.tsnetMobile.enabled, false, '第一波不带远程助手');
     assert.ok(guide.tutorial.length >= 4);
     assert.ok(guide.prompt.includes('bridge.mjs'));
     assert.ok(guide.prompt.includes('sp-bridge.zip'));
     assert.ok(guide.prompt.includes('HERMES_HOME'), 'Hermes 提示词应提醒按 HERMES_HOME 校正技能目录');
+    assert.ok(guide.prompt.includes('SP_BASE_URL') && guide.prompt.includes('adapter\":\"custom'), '第一波提示词应带自适配契约');
     assert.ok(guide.tutorial.some((s) => s.includes('HERMES_HOME')));
     assert.ok(guide.tutorial.some((s) => s.includes('第二波')));
     assert.ok(guide.prompt.includes(guide.publicBundleUrl));

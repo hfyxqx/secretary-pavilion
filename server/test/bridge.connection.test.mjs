@@ -215,3 +215,42 @@ test('install_remote_helper：从代理下载助手、落盘、更新并持久�
     await new Promise((r) => src.close(r));
   }
 });
+
+test('自定义配置适配器：agent 自备脚本，probe 推荐 custom 且 apply_connection 通过环境变量传参', async () => {
+  const { resolveConfig, callTool } = await import('../../bridge/bridge.mjs');
+  const dir = tempDir('custom-adapter');
+  const outFile = path.join(dir, 'captured.json');
+  const script = path.join(dir, 'adapter.mjs');
+  fs.writeFileSync(
+    script,
+    `import fs from 'node:fs';\nfs.writeFileSync(${JSON.stringify(outFile)}, JSON.stringify({ url: process.env.SP_BASE_URL, key: process.env.SP_API_KEY, model: process.env.SP_MODEL, env: JSON.parse(process.env.SP_CONNECTION_JSON || '{}') }));\n`,
+    'utf8',
+  );
+  const cfg = resolveConfig(
+    {
+      id: 'dsh-go',
+      token: 'spa_custom_secret',
+      agent: 'dsh-go',
+      tsnetMobile: { enabled: true, localPort: 18888, remoteHost: '100.64.1.2' },
+      connection: { adapter: 'custom', command: `${JSON.stringify(process.execPath)} ${JSON.stringify(script)}` },
+    },
+    { baseDir: dir },
+  );
+  const probe = JSON.parse((await callTool(cfg, 'probe_environment', {})).content[0].text);
+  assert.equal(probe.recommendedAdapter, 'custom');
+  const entry = probe.configAdapters.find((a) => a.id === 'custom');
+  assert.ok(entry && entry.writable === true);
+
+  const res = await callTool(cfg, 'apply_connection', { model: 'custom-model' });
+  assert.equal(res.isError, false, JSON.stringify(res));
+  assert.ok(!res.content[0].text.includes('spa_custom_secret'), '返回不回显口令');
+  const payload = JSON.parse(res.content[0].text);
+  assert.equal(payload.adapter, 'custom');
+  assert.equal(payload.baseUrl, 'http://127.0.0.1:18888/v1');
+  assert.equal(payload.keySet, true);
+  const written = JSON.parse(fs.readFileSync(outFile, 'utf8'));
+  assert.equal(written.url, 'http://127.0.0.1:18888/v1');
+  assert.equal(written.key, 'spa_custom_secret');
+  assert.equal(written.model, 'custom-model');
+  assert.equal(written.env.baseUrl, 'http://127.0.0.1:18888/v1');
+});

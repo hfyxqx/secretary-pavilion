@@ -229,7 +229,7 @@ async function coreGuide(endIdRaw, opts = {}) {
     allowExec: true,
     execTimeoutMs: 60000,
     cwd: defs.cwd,
-    connection: { adapter, configPath: '' },
+    connection: { adapter, configPath: '', command: '' },
   };
   const cfg = getConfig();
   const lan = lanAddress();
@@ -279,14 +279,16 @@ async function coreGuide(endIdRaw, opts = {}) {
             `2) 在 Operit 的 MCP 页面用“配置导入”加入本地插件并启用/部署：`,
             JSON.stringify({ mcpServers: { 'sp-bridge': { command: 'node', args: [`${defs.installDir}/bridge.mjs`, '--config', `${defs.installDir}/config.json`, '--stdio'] } } }, null, 2),
             `3) 确认插件显示运行中；不要改 config.json 的 id/token/skillsDir（除非目录不存在，改后要说明）。${bridgePort} 被占用就改 config.json 的 port。`,
-            `4) 完成后回复用户：桥接已运行、监听地址 http://<手机局域网IP>:<port>/mcp、技能目录 ${defs.skillsDir}。后续管理端会通过 MCP 探测环境并按需推送第二波远程连接助手，不要自行修改 config.json 的 tsnetMobile/connection。`,
+            `4) 自适配（重要）：你比代理更清楚自身环境，请自行决定本地路径/常驻方式/技能目录，并创建一个配置改写脚本。把 config.json 的 connection 设为 {"adapter":"custom","command":"运行该脚本的命令"}；脚本读取环境变量 SP_BASE_URL、SP_API_KEY、SP_MODEL（另有 SP_CONNECTION_JSON），先备份再改写你自己的模型接口配置，成功退出码 0。代理只按此契约调用，不要求你迁就任何固定格式；完成后重启桥接并简述平台/配置路径/脚本命令。`,
+            `5) 回复用户：桥接已运行、监听地址 http://<手机局域网IP>:<port>/mcp、技能目录 ${defs.skillsDir}；后续管理端会通过 MCP 探测环境并按需推送第二波远程连接助手（tsnetMobile/connection 由代理或你的自适配脚本维护）。`,
           ].join('\n')
         : [
             `你是运行在 ${name} 上的 agent。请在这台机器上帮用户安装并常驻「秘书阁桥接程序」（第一波：只装 MCP server，让秘书阁可以无对话调用本机工具、读写文件、执行命令并接收技能；暂不带远程助手）。`,
             `1) 下载安装包：curl -fsSL "${publicBundleUrl}" -o sp-bridge.zip（Windows 用 Invoke-WebRequest -Uri "${publicBundleUrl}" -OutFile sp-bridge.zip；下载失败就让用户从秘书阁管理端下载 zip 后告诉你 zip 路径），解压到 ${defs.installDir}，应得到 bridge.mjs、config.json。`,
             `2) 先确认 Hermes 实际技能目录：如果环境变量 HERMES_HOME 存在，把 config.json 的 skillsDir 改成 $HERMES_HOME/skills（并把该目录加进 roots），否则保持 ~/.hermes/skills；在 ${defs.installDir} 运行 node bridge.mjs --config config.json；确认输出出现 listening 后让它继续在后台运行，并配置开机自启（Linux/macOS 用 nohup/systemd，Windows 用计划任务或后台进程）。`,
             `3) 不要修改 config.json 的 id/token（除非技能目录按上一步需要调整并说明）；${bridgePort} 端口被占用就改 config.json 的 port。这个 token 就是这个 agent 的专属口令（和普通连接用的是同一个）。`,
-            `4) 完成后回复用户：桥接已运行、监听地址 http://<本机局域网IP>:<port>/mcp、技能目录 ${defs.skillsDir}。后续管理端会通过 MCP 探测环境并按需推送第二波远程连接助手，不要自行修改 config.json 的 tsnetMobile/connection。`,
+            `4) 自适配（重要）：你比代理更清楚自身环境，请自行决定本地路径/常驻方式/技能目录，并创建一个配置改写脚本。把 config.json 的 connection 设为 {"adapter":"custom","command":"运行该脚本的命令"}；脚本读取环境变量 SP_BASE_URL、SP_API_KEY、SP_MODEL（另有 SP_CONNECTION_JSON），先备份再改写你自己的模型接口配置，成功退出码 0。代理只按此契约调用，不要求你迁就任何固定格式；完成后重启桥接并简述平台/配置路径/脚本命令。`,
+            `5) 回复用户：桥接已运行、监听地址 http://<本机局域网IP>:<port>/mcp、技能目录 ${defs.skillsDir}；后续管理端会通过 MCP 探测环境并按需推送第二波远程连接助手（tsnetMobile/connection 由代理或你的自适配脚本维护）。`,
           ].join('\n');
   } else {
     const helperNotes = [];

@@ -30,7 +30,7 @@ const DEFAULTS = {
   execTimeoutMs: 60000,
   cwd: '',
   // 自动改写 agent 模型配置的适配器（如 Hermes 的 config.yaml）；空由 agent 类型推断/不支持
-  connection: { adapter: '', configPath: '' },
+  connection: { adapter: '', configPath: '', command: '' },
   // 手机侧内置 tsnet 助手（用户态加入 tailnet，不需要安装 Tailscale App）；默认关闭，由安装引导的压缩包配置启用
   tsnetMobile: {
     enabled: false,
@@ -100,7 +100,9 @@ export function resolveConfig(overrides = {}, opts = {}) {
   const conn = { ...DEFAULTS.connection, ...Object.fromEntries(Object.entries(explicitConnection).filter(([, v]) => v !== undefined && v !== null)) };
   conn.adapter = String(conn.adapter || '').trim().toLowerCase();
   conn.configPath = conn.configPath ? relToBase(conn.configPath) : '';
+  conn.command = String(conn.command || '').trim();
   cfg.connection = conn;
+  Object.defineProperty(cfg, '__baseDir', { value: baseDir, enumerable: false });
   if (!cfg.name) cfg.name = cfg.id;
   if (!cfg.skillsDir) cfg.skillsDir = defaultSkillsDir(cfg.agent);
   cfg.skillsDir = normPath(cfg.skillsDir);
@@ -390,7 +392,22 @@ export function probeEnvironment(cfg) {
       writable: hermesWritable,
     },
   ];
-  const recommendedAdapter = cfg.agent === 'hermes' && hermesWritable ? 'hermes' : '';
+  const configuredAdapter = String(cfg.connection?.adapter || '').trim().toLowerCase();
+  const configuredCommand = String(cfg.connection?.command || '').trim();
+  let recommendedAdapter = '';
+  if (configuredAdapter && configuredAdapter !== 'hermes') {
+    const ready = configuredAdapter === 'custom' ? Boolean(configuredCommand) : true;
+    adapters.unshift({
+      id: configuredAdapter,
+      label: configuredAdapter === 'custom' ? '自定义适配器（agent 自备脚本）' : configuredAdapter,
+      path: configuredCommand || cfg.connection?.configPath || '',
+      exists: ready,
+      writable: ready,
+    });
+    if (ready) recommendedAdapter = configuredAdapter;
+  } else if (cfg.agent === 'hermes' && hermesWritable) {
+    recommendedAdapter = 'hermes';
+  }
   const prefix = String(process.env.PREFIX || '');
   const isTermux = /termux/i.test(prefix);
   const proot = Boolean(
@@ -426,7 +443,9 @@ async function applyConnectionForAgent(cfg, args = {}) {
   if (!adapter) {
     return toolError(`该 agent 尚未配置自动改配置适配器（connection.adapter）: ${cfg.agent || 'unknown'}`);
   }
-  if (adapter !== 'hermes') return toolError(`不支持的配置适配器: ${adapter}`);
+  if (adapter !== 'hermes' && adapter !== 'custom' && adapter !== 'command') {
+    return toolError(`不支持的配置适配器: ${adapter}`);
+  }
   const tm = cfg.tsnetMobile || {};
   const baseUrl =
     String(args.baseUrl || '').trim() ||
@@ -434,6 +453,49 @@ async function applyConnectionForAgent(cfg, args = {}) {
   if (!baseUrl) return toolError('未启用手机侧 tsnet 助手，无法确定本机代理地址（tsnetMobile.enabled=false）');
   const apiKey = String(args.apiKey || cfg.token || '').trim();
   if (!apiKey) return toolError('桥接缺少 token，无法写入 agent 口令');
+  if (adapter !== 'hermes') {
+    const command = String(cfg.connection?.command || '').trim();
+    if (!command) return toolError('connection.command 未配置（agent 自备配置脚本）');
+    const model = String(args.model || '').trim();
+    const payload = { baseUrl, apiKey, model };
+    const result = await new Promise((resolve) => {
+      execCb(
+        command,
+        {
+          cwd: existsSync(cfg.cwd) ? cfg.cwd : cfg.__baseDir || process.cwd(),
+          timeout: Math.min(Math.max(Number(cfg.execTimeoutMs) || 60000, 1000), 600000),
+          maxBuffer: 1024 * 1024,
+          windowsHide: true,
+          env: {
+            ...process.env,
+            SP_BASE_URL: baseUrl,
+            SP_API_KEY: apiKey,
+            SP_MODEL: model,
+            SP_CONNECTION_JSON: JSON.stringify(payload),
+          },
+        },
+        (err, stdout, stderr) => {
+          resolve({
+            ok: !err,
+            code: err ? (typeof err.code === 'number' ? err.code : -1) : 0,
+            stdout: String(stdout || '').slice(0, 2000),
+            stderr: String(stderr || err?.message || '').slice(0, 2000),
+          });
+        },
+      );
+    });
+    if (!result.ok) {
+      return toolError(`自定义配置适配器执行失败（退出码 ${result.code}）：${result.stderr || '无输出'}`);
+    }
+    return toolOk({
+      ok: true,
+      adapter,
+      baseUrl,
+      model,
+      keySet: true,
+      stdout: result.stdout,
+    });
+  }
   const homeEnv = String(process.env.HERMES_HOME || '').trim();
   const dir = homeEnv ? path.resolve(expandHome(homeEnv)) : path.join(os.homedir(), '.hermes');
   const file = cfg.connection?.configPath || path.join(dir, 'config.yaml');
