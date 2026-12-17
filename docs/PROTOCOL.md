@@ -172,7 +172,7 @@
 | `exec` | 在桥接环境执行 shell 命令（可配置 `allowExec:false` 关闭，带超时与输出截断） |
 | `install_skill` | `{skill, files:[{path, dataBase64}]}` 校验路径后写进 `skillsDir/<skill>/`（Operit 默认 `/sdcard/Download/Operit/skills`，Hermes 默认 `~/.hermes/skills`） |
 
-`tsnetMobile` 配置：`{ enabled, binary, hostname, remoteHost, remotePort, localHost, localPort, stateDir, authKey }`（相对路径按 config.json 所在目录解析；默认关闭）。启用后桥接随自身启停托管手机侧 `tsnet-mobile` 子进程（`TSNET_MODE=client`，本机 `localHost:localPort` → 经 tailnet 拨号电脑端 `remoteHost:remotePort`；`TSNET_EXIT_ON_STDIN_EOF=1` 防止父进程被杀留下孤儿），崩溃按退避重启；本机端口已有助手监听时标记 `reused` 并复用，端口释放后自动接管。桥接安装包 `sp-bridge-*.zip` 在 `npm run build:tsnet-mobile` 生成手机侧二进制后自动附带 `tsnet-mobile`；`/v1/admin/mcp-hands` 返回的 `ends[].tsnetMobile` 透出该状态供管理端设备页显示与打开首次 `AUTH_URL`。管理接口 `GET /v1/admin/mcp-hands` 同时会刷新各已连接桥接的 `/health`。
+`tsnetMobile` 配置：`{ enabled, binary, hostname, remoteHost, remotePort, localHost, localPort, stateDir, authKey }`（相对路径按 config.json 所在目录解析；默认关闭）。每个 agent 的桥接端口与 `tsnetMobile.localPort` 由 `agentTokens#ensureAgentPorts` 独立分配并写入该 agent 口令记录（首个 8765/18787，之后顺延），同一设备多 agent 不共用端口或助手。启用后桥接随自身启停托管手机侧 `tsnet-mobile` 子进程（`TSNET_MODE=client`，本机 `localHost:localPort` → 经 tailnet 拨号电脑端 `remoteHost:remotePort`；`TSNET_EXIT_ON_STDIN_EOF=1` 防止父进程被杀留下孤儿），崩溃按退避重启；本机端口已有助手监听时标记 `reused` 并复用，端口释放后自动接管。桥接安装包 `sp-bridge-*.zip` 在 `npm run build:tsnet-mobile` 生成手机侧二进制后自动附带 `tsnet-mobile`；`/v1/admin/mcp-hands` 返回的 `ends[].tsnetMobile` 透出该状态供管理端设备页显示与打开首次 `AUTH_URL`。管理接口 `GET /v1/admin/mcp-hands` 同时会刷新各已连接桥接的 `/health`。
 
 秘书阁把 MCP 手的工具以 `<手id>__<工具名>` 混入模型工具列表（与端执行器同前缀），工具调用经 MCP `tools/call` 直接派发并返回结果；SSE 仍向 `:evt tool_start/tool_result` 发同样的进度事件。管理接口：`GET /v1/admin/mcp-hands` 查看连接状态与工具，`POST /v1/admin/mcp-hands/refresh` 重连并补发 pending 传送。现有 `/v1/end/poll` 端执行器通道保留并存。
 

@@ -97,7 +97,7 @@ API Key 建议走环境变量（`UPSTREAM_API_KEY`），也可在配置页直接
 - **Cloudflare 临时地址**：一键开启 `https://xxx.trycloudflare.com` 公网隧道（自动下载 cloudflared），每次启动地址会变，用完请关闭；也支持命名隧道 Token。
 - 任一方式启用前会要求生成访问口令；客户端连接远程地址时须携带 `Authorization: Bearer <口令>`。
 - **手机端连接步骤**（管理端「远程访问」页在通道就绪后会列出，也支持一键复制地址）：① Tailscale 通道先在手机安装 Tailscale / NovaScale 并登录同一账号；Cloudflare 通道无需额外 App。② 打开手机上的 agent 客户端，在模型 / API 设置里填「模型接口地址（完整路径）」或「基础地址（Base URL）」，只填一条。③ 访问口令填电脑上设置的口令（Bearer），忘了可在本页「重设口令」。④ 发一句「你好」后回管理端「设备与工具」看到这台设备即接通。
-- **手机侧内置 tailnet 助手（桥接包附带，免装 Tailscale App）**：`npm run build:tsnet-mobile` 生成 `tools/tsnet-mobile/secretary-pavilion-tsnet-linux-arm64`（linux/arm64 静态二进制，适用于 Operit 的 proot / Termux 环境）。生成桥接安装引导时若电脑端内置 Tailscale 已就绪，`sp-bridge-*.zip` 会附带 `tsnet-mobile` 并在 `config.json` 的 `tsnetMobile` 中启用：桥接启动时自动拉起它、退出时一并停止、崩溃自动重启；若本机 `127.0.0.1:18787` 已有助手在监听则复用。首次启动按桥接输出/管理端设备页的 `AUTH_URL` 登录一次 Tailscale，就绪后把手机 agent 模型接口改成 `http://127.0.0.1:18787/v1` 即可无感连接（各 agent 口令不变）。Operit 本地 MCP 插件随应用启停，助手也就跟随应用启动；Hermes 等外部常驻桥接需自启机制。
+- **手机侧内置 tailnet 助手（桥接包附带，免装 Tailscale App）**：`npm run build:tsnet-mobile` 生成 `tools/tsnet-mobile/secretary-pavilion-tsnet-linux-arm64`（linux/arm64 静态二进制，适用于 Operit 的 proot / Termux 环境）。生成桥接安装引导时若电脑端内置 Tailscale 已就绪，`sp-bridge-*.zip`（约 20 MB）会附带 `tsnet-mobile` 并在 `config.json` 的 `tsnetMobile` 中启用：每个 agent 各自分配独立的桥接端口与手机侧本地端口（首个默认 8765 / 18787，之后依次递增，记录在 agent 口令记录里），不共用同一助手/端口；桥接启动时自动拉起自己的助手、退出时一并停止、崩溃自动重启。首次启动按桥接输出/管理端设备页的 `AUTH_URL` 给该助手登录一次 Tailscale，就绪后把该手机 agent 的模型接口改成自己的 `http://127.0.0.1:<mobilePort>/v1` 即可无感连接（口令不变）。Operit 本地 MCP 插件随应用启停，助手跟随该 agent 启动/停止；一个 agent 关闭不影响其他 agent 的助手。Hermes 等外部常驻桥接需自启机制。
 - 排障：个别网络会拦截 `*.trycloudflare.com` 的本机 DNS 解析，这不影响手机/其他网络访问；内置 Tailscale 无需公网 DNS。
 
 ## 核心机制

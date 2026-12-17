@@ -130,6 +130,15 @@ test('桥接包附带手机侧 tsnet 助手与配置，提示词说明无感连�
     assert.ok(bundle.buffer.includes(Buffer.from('tsnet-mobile')), 'zip 应包含手机助手文件名');
     assert.ok(bundle.buffer.includes(Buffer.from('fake-mobile-tsnet-binary')), 'zip 应包含手机助手内容');
 
+    // 同一台机上再加一个 agent：桥接端口与手机助手本地端口各自独立
+    const store = await import('../src/store.js');
+    await store.registerEnd('operit', 'Operit');
+    const operitGuide = await setup.buildGuide('operit');
+    assert.notEqual(operitGuide.config.port, guide.config.port, '每个 agent 的桥接端口应独立');
+    assert.notEqual(operitGuide.config.tsnetMobile.localPort, tm.localPort, '每个 agent 的手机助手本地端口应独立');
+    assert.equal(operitGuide.config.tsnetMobile.hostname, 'sp-operit');
+    assert.ok(operitGuide.prompt.includes(`127.0.0.1:${operitGuide.config.tsnetMobile.localPort}/v1`));
+
     delete process.env.SECRETARY_TSNET_REMOTE;
     const noRemote = await setup.buildGuide('hermes');
     assert.equal(noRemote.config.tsnetMobile.enabled, false);

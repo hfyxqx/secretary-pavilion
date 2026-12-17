@@ -64,6 +64,39 @@ export async function ensureAgentToken({ id, name = '' } = {}) {
   });
 }
 
+/** 为每个 agent 分配独立的桥接端口与手机侧助手本地端口（同机多 agent 各用各的，不共用）。 */
+export async function ensureAgentPorts(id) {
+  return withLock(async () => {
+    const agentId = cleanAgentId(id);
+    const map = await loadAgentTokens();
+    const rec = map[agentId];
+    if (!rec) throw new Error(`缺少 agent 记录: ${agentId}`);
+    const others = Object.entries(map).filter(([k]) => k !== agentId).map(([, r]) => r || {});
+    const usedBridge = new Set(others.map((r) => Number(r.bridgePort)).filter((n) => Number.isInteger(n) && n > 0));
+    const usedMobile = new Set(others.map((r) => Number(r.mobilePort)).filter((n) => Number.isInteger(n) && n > 0));
+    let changed = false;
+    if (!Number.isInteger(rec.bridgePort) || rec.bridgePort < 1024 || usedBridge.has(rec.bridgePort)) {
+      let port = 8765;
+      while (usedBridge.has(port)) port += 1;
+      rec.bridgePort = port;
+      changed = true;
+    }
+    if (
+      !Number.isInteger(rec.mobilePort) ||
+      rec.mobilePort < 1024 ||
+      usedMobile.has(rec.mobilePort) ||
+      rec.mobilePort === rec.bridgePort
+    ) {
+      let port = 18787;
+      while (usedMobile.has(port) || port === rec.bridgePort) port += 1;
+      rec.mobilePort = port;
+      changed = true;
+    }
+    if (changed) await saveAgentTokens(map);
+    return { bridgePort: rec.bridgePort, mobilePort: rec.mobilePort };
+  });
+}
+
 /** 标记这个 agent 已确认连上并处理过系统提示词（管理端据此收起 API 地址/口令）。 */
 export async function markAgentConfirmed(id, meta = {}) {
   return withLock(async () => {
