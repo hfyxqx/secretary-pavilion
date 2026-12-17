@@ -89,7 +89,7 @@ API Key 建议走环境变量（`UPSTREAM_API_KEY`），也可在配置页直接
 
 ## 远程访问（出门也能用）
 
-管理台侧边栏「远程访问」，或引导第 7 步「出门也能连上」：
+管理台侧边栏「远程访问」（首次引导结束后配置）：
 
 - **内置 Tailscale（默认推荐）**：代理内置 tsnet 节点（首次自动下载便携 Go 并编译，约几分钟），登录一次 Tailscale 后，手机/平板用 Tailscale（或 NovaScale 这类内置客户端）同账号即可访问 `http://100.x.x.x:18787/v1/chat/completions`。电脑无需安装系统级 Tailscale 客户端。
 - **Cloudflare 临时地址**：一键开启 `https://xxx.trycloudflare.com` 公网隧道（自动下载 cloudflared），每次启动地址会变，用完请关闭；也支持命名隧道 Token。

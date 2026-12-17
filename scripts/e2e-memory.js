@@ -102,6 +102,8 @@ async function main() {
   cfg.consciousness.knowledge.themesPerRun = 1;
   cfg.consciousness.dreaming = { corpusDays: 2, minPromoteConfidence: 0.6, maxCandidates: 10 };
   cfg.consciousness.tidy = {
+    policy: 'legacy',
+    allowDelete: true,
     deleteBelowTokens: 100,
     deleteIdleHours: 2,
     archiveMidIdleHours: 6,
