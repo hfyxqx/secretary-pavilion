@@ -1,5 +1,5 @@
 import { app, BrowserWindow, ipcMain, Menu, nativeImage, nativeTheme, shell, Tray } from 'electron';
-import { spawn, spawnSync } from 'node:child_process';
+import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -339,38 +339,6 @@ app.whenReady().then(() => {
   });
 
   ipcMain.handle('app:version', () => app.getVersion());
-
-  ipcMain.handle('vault:open', async () => {
-    if (process.platform !== 'win32') return { ok: false, error: '独立 Obsidian 启动仅支持 Windows' };
-    const root = repoRoot();
-    const exe = path.join(root, 'tools', 'obsidian', 'Obsidian.exe');
-    const vault = path.join(root, 'data', 'wiki');
-    if (!fs.existsSync(exe)) {
-      return { ok: false, error: '还没有准备独立 Obsidian 副本，请先运行 scripts\\setup-obsidian.ps1' };
-    }
-    if (!fs.existsSync(vault)) return { ok: false, error: '知识库目录不存在（data\\wiki）' };
-    try {
-      const profileRoot = path.join(root, 'data', 'obsidian', 'User');
-      const env = {
-        ...process.env,
-        USERPROFILE: profileRoot,
-        APPDATA: path.join(profileRoot, 'AppData', 'Roaming'),
-        LOCALAPPDATA: path.join(profileRoot, 'AppData', 'Local'),
-        TEMP: path.join(profileRoot, 'Temp'),
-        TMP: path.join(profileRoot, 'Temp'),
-      };
-      const child = spawn(exe, [vault], {
-        cwd: path.dirname(exe),
-        env,
-        detached: true,
-        stdio: 'ignore',
-      });
-      child.unref();
-      return { ok: true };
-    } catch (e) {
-      return { ok: false, error: e instanceof Error ? e.message : String(e) };
-    }
-  });
 
   ipcMain.handle('proxy:request', async (_e, opts: RequestOptions) => {
     try {

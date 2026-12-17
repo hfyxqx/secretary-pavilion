@@ -6,35 +6,9 @@ import * as db from './db.js';
 import * as store from './store.js';
 import * as vec from './vec.js';
 import { ensureVectorExtension } from './vecEnsure.js';
+import * as vaultAdapters from '../vaultAdapters/index.js';
 
 const log = createLogger('bootstrap');
-
-const OBSIDIAN_FILES = {
-  'app.json': {
-    alwaysUpdateLinks: true,
-    newLinkFormat: 'shortest',
-    useMarkdownLinks: false,
-    attachmentFolderPath: '90-系统/Attachments',
-  },
-  'appearance.json': {},
-  'core-plugins.json': {
-    'file-explorer': true,
-    'global-search': true,
-    'switcher': true,
-    graph: true,
-    backlink: true,
-    'outgoing-link': true,
-    'tag-pane': true,
-    'page-preview': true,
-    'note-composer': true,
-    'command-palette': true,
-    bookmarks: true,
-    outline: true,
-    'word-count': true,
-    'file-recovery': false,
-  },
-  'workspace.json': {},
-};
 
 const KB_RULES = {
   '00-规则/_index.md': `# 知识库规则总目（权威层）
@@ -226,10 +200,10 @@ export async function ensureSkeleton() {
   for (const [rel, content] of Object.entries(KB_RULES)) {
     await ensureFile(path.join(vaultDir, rel), content);
   }
-  const obsidianDir = path.join(vaultDir, '.obsidian');
-  await ensureDir(obsidianDir);
-  for (const [name, content] of Object.entries(OBSIDIAN_FILES)) {
-    await ensureFile(path.join(obsidianDir, name), `${JSON.stringify(content, null, 2)}\n`);
+  try {
+    await vaultAdapters.initActiveVault(vaultAdapters.adapterContext({ vaultDir }));
+  } catch (e) {
+    log.warn('知识库编辑器预设初始化失败（不影响骨架）:', e.message);
   }
 
   const dbState = await db.open();

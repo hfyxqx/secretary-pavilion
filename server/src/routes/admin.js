@@ -115,6 +115,11 @@ export async function adminRoutes(req, res, url) {
     if (await upstreamsRoutes(req, res, url)) return true;
   }
 
+  if (url.pathname.startsWith('/v1/admin/vault-adapters')) {
+    const { vaultAdaptersRoutes } = await import('./vaultAdapters.js');
+    if (await vaultAdaptersRoutes(req, res, url)) return true;
+  }
+
   if (url.pathname === '/v1/admin/overview' && req.method === 'GET') {
     const registry = getRegistry();
     const now = Date.now();

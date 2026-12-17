@@ -25,6 +25,7 @@
     "root": "data/consciousness",
     "vault": "data/wiki",
     "db": "data/state/consciousness.sqlite",
+    "vaultEditor": { "adapter": "obsidian-isolated" },
     "schedule": {
       "enabled": true,
       "tidy": "23:00",

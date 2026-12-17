@@ -189,6 +189,9 @@
 | 接口 | 说明 |
 |---|---|
 | `GET/PUT /v1/admin/config` | 配置读写（敏感值掩码）；`upstream` 与默认上游保持同步 |
+| `GET /v1/admin/vault-adapters` | 知识库外部编辑器适配器列表、当前适配器（`consciousness.vaultEditor.adapter`，默认 `obsidian-isolated`）与就绪状态 |
+| `POST /v1/admin/vault-adapters/:id/prepare` | 准备指定适配器环境（独立 Obsidian：调用 `setup-obsidian.ps1` 复用副本/私有档案） |
+| `POST /v1/admin/vault-adapters/:id/open` | 用指定适配器打开知识库（独立 Obsidian：带隔离环境变量拉起 `Obsidian.exe`） |
 | `GET/PUT /v1/admin/upstreams` | 多上游 API 列表（掩码）/ 整表保存 `{upstreams, defaultId}`；第一条或 `defaultId` 为默认主 API，后续流程都用它；空/掩码 key 沿用已存密钥 |
 | `GET /v1/admin/onboarding/agents` | 首次引导：扫描本机 agent 软件（OpenClaw/Hermes/OpenBot）与编码客户端个人偏好（Claude Code/Codex/Gemini CLI） |
 | `POST /v1/admin/onboarding/import/plan` | 首次引导：为选中来源生成导入计划 `{sourceId, withSkills?}`；doc 条目带 `preview`（改写前后、规则明细、脱敏行数） |

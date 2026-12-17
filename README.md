@@ -49,11 +49,13 @@ node scripts/chat.js --message "run:desktop 流式测试" --stream
 
 mock 上游触发词：`run:desktop`、`run:phone`、`run:both`。
 
-### 独立知识库（Obsidian，与系统实例隔离）
+### 独立知识库（纯 Markdown；默认用独立 Obsidian 打开）
+
+知识库本体是 `data/wiki` 下的纯 Markdown，不依赖特定编辑器。外部编辑器的检查、准备、预设写入和打开统一走适配器契约（`server/src/vaultAdapters/`），配置项 `consciousness.vaultEditor.adapter` 默认 `obsidian-isolated`（独立 Obsidian）；可替换为其他适配器实现。管理端知识库页按当前适配器显示打开按钮，未准备时会列出缺什么并提供「准备环境」。
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File scripts\setup-obsidian.ps1   # 准备项目自带副本 + 独立档案
-scripts\open-vault.bat                                                # 打开 data\wiki
+scripts\open-vault.bat                                                # 手动打开 data\wiki
 ```
 
 - 运行期只使用项目自己的 `tools\obsidian\`（不读不写系统安装目录或固定盘符）；独立配置档案在 `data\obsidian\User\`（启动器重定向 USERPROFILE/APPDATA/TEMP）

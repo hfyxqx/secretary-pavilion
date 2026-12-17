@@ -65,7 +65,7 @@ export async function renderKbTab(body: HTMLElement): Promise<void> {
   });
 
   const browse = el('div', { class: 'card' });
-  browse.appendChild(el('h3', { style: 'margin-top:0' }, '按层浏览（data/wiki · 可用独立 Obsidian 打开）'));
+  browse.appendChild(el('h3', { style: 'margin-top:0' }, '按层浏览（data/wiki · 可用外部编辑器打开）'));
   const layerRow = el('div', { class: 'row' });
   browse.appendChild(layerRow);
   const split = el('div', { class: 'split', style: 'margin-top:12px' });

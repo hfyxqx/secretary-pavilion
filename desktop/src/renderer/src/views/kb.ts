@@ -113,22 +113,107 @@ function renderRules(host: HTMLElement): void {
   })();
 }
 
+interface VaultAdapterStatus {
+  ready?: boolean;
+  prepared?: boolean;
+  missing?: string[];
+  hints?: string[];
+  error?: string;
+}
+
+interface VaultAdapterInfo {
+  id: string;
+  label: string;
+  description?: string;
+  active?: boolean;
+  status?: VaultAdapterStatus;
+}
+
+interface VaultAdaptersData {
+  activeId?: string;
+  active?: VaultAdapterInfo | null;
+  adapters?: VaultAdapterInfo[];
+}
+
 export async function renderKb(host: HTMLElement, opts?: { file?: string; sessionId?: string }): Promise<void> {
   void opts;
   const root = el('div');
-  const openBtn = button('用独立 Obsidian 打开', 'ghost', async () => {
+  const adapterBox = el('div');
+  let activeAdapter: VaultAdapterInfo | null = null;
+
+  const openBtn = button('打开知识库', 'ghost', async () => {
+    if (!activeAdapter) await loadAdapters();
+    if (!activeAdapter) {
+      toast('还没读到知识库外部编辑器适配器', { error: true });
+      return;
+    }
     try {
-      const res = await window.secretaryPavilion.openVault?.();
-      if (!res?.ok) toast(res?.error || '没能打开独立 Obsidian（请先运行 scripts\\setup-obsidian.ps1）', { error: true });
+      const r = await api<{ ok?: boolean; error?: string }>(
+        `/v1/admin/vault-adapters/${encodeURIComponent(activeAdapter.id)}/open`,
+        'POST',
+      );
+      if (!r.ok || r.data?.ok === false) {
+        toast(r.data?.error || r.error || '没能打开知识库外部编辑器', { error: true });
+      }
     } catch (e) {
-      toast(`打开独立 Obsidian 失败：${e instanceof Error ? e.message : String(e)}`, { error: true });
+      toast(`打开知识库失败：${e instanceof Error ? e.message : String(e)}`, { error: true });
     }
   });
+
+  async function loadAdapters(): Promise<void> {
+    const r = await api<VaultAdaptersData>('/v1/admin/vault-adapters');
+    if (!r.ok || !r.data?.active) {
+      activeAdapter = null;
+      adapterBox.replaceChildren();
+      return;
+    }
+    activeAdapter = r.data.active;
+    openBtn.textContent = `用${activeAdapter.label}打开`;
+    const st = activeAdapter.status || {};
+    if (st.ready) {
+      adapterBox.replaceChildren(note(`知识库外部编辑器：${activeAdapter.label}（已就绪）`));
+      return;
+    }
+    const box = card(`知识库外部编辑器：${activeAdapter.label}`);
+    const missing = (st.missing || []).join('；');
+    if (missing) box.appendChild(note(`还没准备好：${missing}`, 'warn'));
+    const hints = (st.hints || []).join(' ');
+    if (hints) box.appendChild(note(hints));
+    const prepBtn = button('准备环境', 'ghost', async () => {
+      if (!activeAdapter) return;
+      prepBtn.setAttribute('disabled', 'disabled');
+      prepBtn.textContent = '准备中…';
+      try {
+        const pr = await api<{ ok?: boolean; error?: string; output?: string }>(
+          `/v1/admin/vault-adapters/${encodeURIComponent(activeAdapter.id)}/prepare`,
+          'POST',
+          {},
+          { timeoutMs: 300000 },
+        );
+        if (!pr.ok || pr.data?.ok === false) {
+          toast(pr.data?.error || pr.error || '准备知识库外部编辑器失败', { error: true });
+        } else {
+          toast('环境准备完成');
+        }
+      } catch (e) {
+        toast(`准备失败：${e instanceof Error ? e.message : String(e)}`, { error: true });
+      } finally {
+        prepBtn.removeAttribute('disabled');
+        prepBtn.textContent = '准备环境';
+        void loadAdapters();
+      }
+    });
+    box.appendChild(prepBtn);
+    adapterBox.replaceChildren(box);
+  }
+
   root.appendChild(pageHeader('知识库', '人类可读的那一层', [openBtn]));
+  root.appendChild(adapterBox);
 
   const content = el('div');
   root.appendChild(content);
   host.replaceChildren(root);
+  void loadAdapters();
 
   let current = 'browse';
   const paint = (): void => {

@@ -39,6 +39,8 @@ export const DEFAULTS = {
     root: 'data/consciousness',
     vault: 'data/wiki',
     db: 'data/state/consciousness.sqlite',
+    // 知识库外部编辑器适配器（内置 obsidian-isolated：独立 Obsidian；其他实现见 vaultAdapters/）
+    vaultEditor: { adapter: 'obsidian-isolated' },
     schedule: {
       enabled: true,
       tidy: '23:00',

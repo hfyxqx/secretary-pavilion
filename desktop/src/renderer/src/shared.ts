@@ -19,7 +19,6 @@ declare global {
       request: (opts: { baseUrl: string; token?: string; path: string; method?: string; body?: unknown; headers?: Record<string, string>; timeoutMs?: number }) => Promise<ApiResult>;
       getLocalToken: () => Promise<string>;
       appVersion?: () => Promise<string>;
-      openVault?: () => Promise<{ ok: boolean; error?: string }>;
       startStream: (opts: { id: string; baseUrl: string; token?: string; path: string; method?: string; body?: unknown; headers?: Record<string, string> }) => Promise<unknown>;
       stopStream: (id: string) => Promise<unknown>;
       onStreamEvent: (cb: (evt: any) => void) => () => void;
