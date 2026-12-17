@@ -25,7 +25,7 @@ function activeDayCount(events) {
 
 /**
  * 会话整理（23:00 tidy）：
- *  companion（默认）：普通一次性会话闲置 ≥ closeIdleHours → 归档；连续多天续聊的长期会话闲置 ≥ longIdleDays → 归档；
+ *  assistant（默认）：普通一次性会话闲置 ≥ closeIdleHours → 归档；连续多天续聊的长期会话闲置 ≥ longIdleDays → 归档；
  *    cron/subagent 闲置 ≥ cronIdleHours → 归档；永不自动删除。
  *  archive-30d：所有普通会话闲置 ≥ archiveAfterDays 只归档不删除。
  *  legacy：按 tokens×idle 分档，allowDelete=false 时删除档改为归档。
@@ -34,7 +34,7 @@ function activeDayCount(events) {
  */
 export async function tidy({ now = Date.now(), dryRun = false } = {}) {
   const cfg = getConfig().consciousness?.tidy || {};
-  const policy = ['companion', 'archive-30d', 'legacy', 'off'].includes(String(cfg.policy)) ? String(cfg.policy) : 'companion';
+  const policy = ['assistant', 'archive-30d', 'legacy', 'off'].includes(String(cfg.policy)) ? String(cfg.policy) : 'assistant';
   const archiveAfterDays = Math.max(1, Number(cfg.archiveAfterDays) || 30);
   const allowDelete = cfg.allowDelete === true;
   const closeIdleHours = Math.max(0.25, Number(cfg.closeIdleHours) || 6);
@@ -84,8 +84,8 @@ export async function tidy({ now = Date.now(), dryRun = false } = {}) {
     if (policy === 'archive-30d') {
       // 项目型：所有普通会话闲置超过 archiveAfterDays 天只归档，不删除
       if (idleH >= archiveAfterDays * 24) action = 'archive';
-    } else if (policy === 'companion') {
-      // 伙伴型：普通一次性会话聊完就收；连续多天续聊的长期线程放宽；永不删除
+    } else if (policy === 'assistant') {
+      // 助理型：普通一次性会话聊完就收；连续多天续聊的长期线程放宽；永不删除
       if (isCron) {
         if (idleH >= cronIdleHours) action = 'archive';
       } else if (activeDayCount(events) >= longLivedMinDays) {

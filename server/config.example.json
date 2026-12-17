@@ -47,7 +47,7 @@
     },
     "vector": { "backend": "auto", "autofetch": true },
     "tidy": {
-      "policy": "companion",
+      "policy": "assistant",
       "closeIdleHours": 6,
       "longLivedMinDays": 3,
       "longIdleDays": 7,

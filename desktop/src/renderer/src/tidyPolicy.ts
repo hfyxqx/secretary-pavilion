@@ -1,7 +1,7 @@
 import { el, esc } from './shared.js';
 
 export interface TidyPolicyState {
-  policy: 'companion' | 'archive-30d' | 'legacy' | 'off';
+  policy: 'assistant' | 'archive-30d' | 'legacy' | 'off';
   closeIdleHours: number;
   longIdleDays: number;
   archiveAfterDays: number;
@@ -9,7 +9,7 @@ export interface TidyPolicyState {
 }
 
 export function readTidyPolicy(tidy: any): TidyPolicyState {
-  const policy = ['companion', 'archive-30d', 'legacy', 'off'].includes(String(tidy?.policy)) ? String(tidy.policy) : 'companion';
+  const policy = ['assistant', 'archive-30d', 'legacy', 'off'].includes(String(tidy?.policy)) ? String(tidy.policy) : 'assistant';
   return {
     policy: policy as TidyPolicyState['policy'],
     closeIdleHours: Math.max(0.25, Number(tidy?.closeIdleHours) || 6),
@@ -21,8 +21,8 @@ export function readTidyPolicy(tidy: any): TidyPolicyState {
 
 const OPTIONS: Array<{ id: TidyPolicyState['policy']; title: string; desc: string }> = [
   {
-    id: 'companion',
-    title: '伙伴型（默认）',
+    id: 'assistant',
+    title: '助理型（默认）',
     desc: '聊完就收：普通一次性会话闲置几小时后在夜间整理时归档；连续多天续聊的长期会话放宽到几天；cron/subagent 当晚归档。永不自动删除，归档后仍可搜可恢复，续聊会自动回到活跃。',
   },
   {
@@ -74,7 +74,7 @@ export function renderTidyPolicyCard(tidy: any): { root: HTMLElement; get: () =>
     const body = el('div', { class: 'policy-option-body' });
     body.appendChild(el('div', { class: 'policy-option-title' }, esc(opt.title)));
     body.appendChild(el('div', { class: 'policy-option-desc' }, esc(opt.desc)));
-    if (opt.id === 'companion') {
+    if (opt.id === 'assistant') {
       const extra = el('div', { class: 'policy-extra' });
       extra.dataset.policy = opt.id;
       extra.appendChild(el('span', {}, '普通会话闲置满 '));

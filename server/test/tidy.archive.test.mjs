@@ -134,11 +134,11 @@ test('legacy 策略不允许删除时，删除档改为归档', async () => {
   assert.equal(transcript.eventsFor('smallNoDelete').length, 1);
 });
 
-test('伙伴型策略：普通会话聊完就收、长期线程放宽、cron 当晚归档、永不删除', async () => {
+test('助理型策略：普通会话聊完就收、长期线程放宽、cron 当晚归档、永不删除', async () => {
   await setup();
   const { getConfig } = await import('../src/config.js');
   Object.assign(getConfig().consciousness.tidy, {
-    policy: 'companion',
+    policy: 'assistant',
     closeIdleHours: 6,
     longLivedMinDays: 3,
     longIdleDays: 7,
@@ -170,8 +170,8 @@ test('伙伴型策略：普通会话聊完就收、长期线程放宽、cron 当
   transcript.appendEvent({ sessionId: 'mainOne', endId: 'main', content: '主会话', at: now - 10 * H });
 
   const out = await tidy.tidy({ now });
-  assert.equal(out.policy, 'companion');
-  assert.deepEqual(out.deleted, [], '伙伴型永不自动删除');
+  assert.equal(out.policy, 'assistant');
+  assert.deepEqual(out.deleted, [], '助理型永不自动删除');
   const archivedIds = out.archived.map((x) => x.sessionId);
   assert.ok(archivedIds.includes('oneDone'));
   assert.ok(!archivedIds.includes('oneHot'));
@@ -188,7 +188,7 @@ test('续聊自动解除归档：收到新消息回到活跃，再次闲置后�
   await setup();
   const { getConfig } = await import('../src/config.js');
   Object.assign(getConfig().consciousness.tidy, {
-    policy: 'companion',
+    policy: 'assistant',
     closeIdleHours: 6,
     longLivedMinDays: 3,
     longIdleDays: 7,
