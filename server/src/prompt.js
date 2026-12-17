@@ -4,6 +4,10 @@ import { DATA_DIR, getConfig } from './config.js';
 import { atomicWrite, createLogger, ensureDir, genId, readFileIfExists, sha256 } from './util.js';
 import { getEngine } from './engines/index.js';
 import { callUpstreamOnce, callUpstreamStream } from './upstream.js';
+import * as identity from './identity.js';
+import { guessSoftware, endIdForSoftware } from './software.js';
+
+export { guessSoftware, endIdForSoftware };
 
 const log = createLogger('prompt');
 export const PROMPTS_DIR = path.join(DATA_DIR, 'prompts');
@@ -23,10 +27,7 @@ function sanitizeEnd(endId) {
 async function personaBrief() {
   try {
     const p = await getEngine().persona();
-    const parts = [];
-    if (p['SOUL.md']?.trim()) parts.push(p['SOUL.md'].trim());
-    if (p['IDENTITY.md']?.trim()) parts.push(p['IDENTITY.md'].trim());
-    const text = parts.join('\n\n').trim();
+    const text = String(p['SOUL.md'] || '').trim();
     return text.length > 4000 ? `${text.slice(0, 4000)}\n…` : text;
   } catch {
     return '';
@@ -96,34 +97,101 @@ let dirty = false;
 
 export async function capture(endId, systemContents, meta = {}) {
   await ensureDir(PROMPTS_DIR);
-  if (!systemContents?.length) return false;
+  // 辅助提示词（起标题/摘要/安全审批等）不进这只手的主提示词历史，避免顶掉真正的主系统提示词
+  const usable = (Array.isArray(systemContents) ? systemContents : []).filter(
+    (c) => typeof c === 'string' && c.trim() && !isAuxiliaryPrompt(c),
+  );
+  if (!usable.length) return false;
   const safeEnd = sanitizeEnd(endId);
   const file = path.join(PROMPTS_DIR, `${safeEnd}.json`);
   const text = await readFileIfExists(file);
   let rec = text ? JSON.parse(text) : { endId: safeEnd, history: [] };
   let changed = false;
-  for (const content of systemContents) {
+  for (let i = 0; i < rec.history.length; i += 1) {
+    const h = rec.history[i];
+    if (!h.software) {
+      const guessed = guessSoftware(h.userAgent, [h.content]);
+      if (guessed) {
+        h.software = guessed;
+        changed = true;
+      }
+    }
+  }
+  for (const content of usable) {
     const trimmed = String(content || '').trim();
     if (!trimmed) continue;
     const hash = sha256(trimmed);
-    if (!rec.history.some((h) => h.hash === hash)) {
-      rec.history.unshift({
-        hash,
-        content: trimmed,
-        capturedAt: Date.now(),
-        software: meta.software || '',
-        userAgent: meta.userAgent || '',
-      });
-      rec.history = rec.history.slice(0, 10);
-      changed = true;
+    const software = meta.software || guessSoftware(meta.userAgent, [trimmed]);
+    const existing = rec.history.find((h) => h.hash === hash);
+    if (existing) {
+      // 同一份提示词之前可能没识别出软件名（如 Operit 中文提示词），补全元数据
+      if (!existing.software && software) {
+        existing.software = software;
+        changed = true;
+      }
+      if (!existing.userAgent && meta.userAgent) {
+        existing.userAgent = meta.userAgent;
+        changed = true;
+      }
+      continue;
     }
+    rec.history.unshift({
+      hash,
+      content: trimmed,
+      capturedAt: Date.now(),
+      software,
+      userAgent: meta.userAgent || '',
+    });
+    rec.history = rec.history.slice(0, 10);
+    changed = true;
   }
   if (changed) {
+    rec.history = rec.history.slice().sort((a, b) => (Number(b.capturedAt) || 0) - (Number(a.capturedAt) || 0));
     rec.updatedAt = Date.now();
     await atomicWrite(file, JSON.stringify(rec, null, 2));
     scheduleUnify();
   }
   return changed;
+}
+
+/** 历史里真正最近的一条：按 capturedAt 取最大，不假设数组一定按时间排序。 */
+function newestOf(history) {
+  if (!Array.isArray(history) || !history.length) return null;
+  let latest = history[0];
+  for (const h of history) {
+    if ((Number(h?.capturedAt) || 0) > (Number(latest?.capturedAt) || 0)) latest = h;
+  }
+  return latest;
+}
+
+/** 辅助用途的系统提示词（起会话标题、摘要等）不是这只手的本体提示词，不参与“最新截取”选择。 */
+export function isAuxiliaryPrompt(text) {
+  const t = String(text || '').trim();
+  if (!t) return false;
+  const head = t.slice(0, 600);
+  if (/^(?:you\s+)?name\s+chat\s+sessions?\b/i.test(head)) return true;
+  if (/^you\s+(?:write|generate|create)\s+(?:a\s+)?(?:short\s+|concise\s+)?(?:chat\s+)?titles?\b/i.test(head)) return true;
+  if (/write a title that lets them find this conversation/i.test(head)) return true;
+  if (/^generate\s+(?:a\s+)?(?:short\s+|concise\s+)?(?:title|summary)\b/i.test(head) && t.length < 4000) return true;
+  // 客户端内部辅助调用（安全审批 / 命令审批 / 会话整理等），不是这只手的主系统提示词
+  if (/^you are a security reviewer for an ai coding agent\b/i.test(head)) return true;
+  // DeepSeek Harness / DSH Go 的会话起标题/改标题辅助调用
+  if (/^create a concise title for an ai coding-assistant session\b/i.test(head)) return true;
+  if (/^(?:generate|update) the session title\b/i.test(head)) return true;
+  if (t.length < 2500 && /(?:command|tool call) (?:was |is )?flagged as|reply with (?:only )?(?:json )?["']?(?:APPROVE|DENY)|approve or deny/i.test(head)) {
+    return true;
+  }
+  if (/^you are (?:a |an )?(?:conversation |session |chat )?(?:titler|summarizer|compactor)\b/i.test(head)) return true;
+  return false;
+}
+
+/** 选这只手的主系统提示词：最新的一条非辅助提示词；都像辅助就退回最新一条。 */
+export function pickMainCapture(history) {
+  if (!Array.isArray(history)) return null;
+  const list = history.filter((h) => h && typeof h.content === 'string' && h.content.trim());
+  if (!list.length) return null;
+  const main = list.filter((h) => !isAuxiliaryPrompt(h.content));
+  return newestOf(main.length ? main : list);
 }
 
 export async function latestCaptures() {
@@ -140,12 +208,77 @@ export async function latestCaptures() {
     if (!text) continue;
     try {
       const rec = JSON.parse(text);
-      if (rec.history?.length) out[rec.endId || f.replace(/\.json$/, '')] = rec.history[0];
+      const latest = pickMainCapture(rec.history);
+      if (latest) {
+        // 识别规则更新后（如 DSH Go 从误判的 “an AI agent powered” 改为品牌名），读时以能识别出的最新软件名为准
+        const guessed = guessSoftware(latest.userAgent, [latest.content]);
+        const software = guessed || latest.software || '';
+        out[rec.endId || f.replace(/\.json$/, '')] = software === latest.software ? latest : { ...latest, software };
+      }
     } catch {
       // skip
     }
   }
   return out;
+}
+
+/**
+ * 旧数据迁移：以前没带 X-End-Id 的客户端全记在 desktop 名下（Hermes/Operit 共用同一个 key 时也会挤在一起）。
+ * 把 desktop.json 历史里能识别出软件名的条目拆到独立端文件（软件小写，如 operit/hermes），
+ * 并从 desktop 历史里移除；识别不出的（如通用 "You are a helpful assistant."）留在 desktop。
+ * 返回 { moved: [{ from, to, software }] }，可重复调用（幂等）。
+ */
+export async function migrateLegacyDesktopCaptures() {
+  const srcFile = path.join(PROMPTS_DIR, 'desktop.json');
+  const text = await readFileIfExists(srcFile);
+  if (!text) return { moved: [] };
+  let rec;
+  try {
+    rec = JSON.parse(text);
+  } catch {
+    return { moved: [] };
+  }
+  const history = Array.isArray(rec.history) ? rec.history : [];
+  const remain = [];
+  const buckets = new Map();
+  for (const h of history) {
+    const software = h.software || guessSoftware(h.userAgent, [h.content]);
+    const slug = software ? endIdForSoftware(software) : '';
+    if (slug && slug !== 'desktop') {
+      if (!buckets.has(slug)) buckets.set(slug, { software, entries: [] });
+      buckets.get(slug).entries.push({ ...h, software: h.software || software });
+    } else {
+      remain.push(h);
+    }
+  }
+  if (!buckets.size) return { moved: [] };
+  const moved = [];
+  for (const [slug, { software, entries }] of buckets) {
+    const file = path.join(PROMPTS_DIR, `${sanitizeEnd(slug)}.json`);
+    let dst = { endId: sanitizeEnd(slug), history: [] };
+    const dstText = await readFileIfExists(file);
+    if (dstText) {
+      try {
+        dst = JSON.parse(dstText);
+      } catch {
+        dst = { endId: sanitizeEnd(slug), history: [] };
+      }
+    }
+    dst.history = Array.isArray(dst.history) ? dst.history : [];
+    for (const e of entries) {
+      if (!dst.history.some((x) => x.hash === e.hash)) {
+        dst.history.push(e);
+        moved.push({ from: 'desktop', to: sanitizeEnd(slug), software });
+      }
+    }
+    dst.history = dst.history.slice().sort((a, b) => (Number(b.capturedAt) || 0) - (Number(a.capturedAt) || 0)).slice(0, 10);
+    dst.updatedAt = Date.now();
+    await atomicWrite(file, JSON.stringify(dst, null, 2));
+  }
+  rec.history = remain;
+  rec.updatedAt = Date.now();
+  await atomicWrite(srcFile, JSON.stringify(rec, null, 2));
+  return { moved };
 }
 
 export async function latestKeeps() {
@@ -184,7 +317,7 @@ async function computeInputs() {
 
 function personaHashOf(persona) {
   const parts = [];
-  for (const file of ['SOUL.md', 'IDENTITY.md', 'AGENTS.md', 'USER.md', 'MEMORY.md']) {
+  for (const file of ['SOUL.md', 'AGENTS.md', 'USER.md', 'MEMORY.md']) {
     parts.push(`${file}:${sha256(persona[file] || '')}`);
   }
   return sha256(parts.join('|'));
@@ -209,10 +342,29 @@ export function scheduleUnify() {
   if (debounceTimer.unref) debounceTimer.unref();
 }
 
+async function managedToolsText(ctx = null) {
+  const text = await identity.readDoc('tools.md').catch(() => '');
+  if (!text || !text.trim() || identity.isPlaceholderDoc(text)) return '';
+  const full = text.trim();
+  if (!ctx?.endId) return full;
+  // 按当前这只手筛选 tools.md 分节：只留通用分节 + 本端/本软件自己的分节
+  const toolsDoc = await import('./toolsDoc.js');
+  const { sectionBelongsToHand } = await import('./handOwnership.js');
+  const { preamble, sections } = toolsDoc.parseToolsDoc(full);
+  const kept = sections.filter((s) => sectionBelongsToHand(s.key, ctx));
+  if (!kept.length) return '';
+  const parts = [preamble];
+  for (const s of kept) parts.push(`## ${s.title}\n<!-- key: ${s.key} -->\n${s.content}`);
+  return parts.join('\n\n').trim();
+}
+
 export async function unifyNow(force = false) {
   if (running) {
     dirty = true;
     return { skipped: 'running' };
+  }
+  if (await managedToolsText()) {
+    return { skipped: 'tools-managed', note: 'tools.md 由逐步接入/导入维护，不覆盖' };
   }
   running = true;
   dirty = false;
@@ -282,7 +434,7 @@ export async function unifyNow(force = false) {
         { maxTokens: getConfig().unifyMaxTokens || 4096, timeoutMs: 120000 },
       );
     } else {
-      // 本体（SOUL 等五件）由 identity.composeInjection 每轮无条件注入，不再并入统一稿（meta v3）
+      // 本体（SOUL 等四件）由 identity.composeInjection 每轮无条件注入，不再并入统一稿（meta v3）
       const sections = [];
       for (const end of Object.keys(inputs.keeps).sort()) sections.push(handSection(end));
       for (const end of captureOnlyEnds) sections.push(captureOnlySection(end));
@@ -316,7 +468,14 @@ export async function unifyNow(force = false) {
   }
 }
 
-export async function getSystemPrompt() {
+export async function getSystemPrompt(ctx = null) {
+  const managed = await managedToolsText(ctx);
+  if (managed) return managed;
+  if (ctx?.endId) {
+    // tools.md 已存在但没有属于当前手/通用的分节 → 明确不注入别家软件提示词
+    const rawTools = await identity.readDoc('tools.md').catch(() => '');
+    if (rawTools && rawTools.trim() && !identity.isPlaceholderDoc(rawTools)) return '';
+  }
   const unified = await readFileIfExists(UNIFIED_FILE);
   if (unified && unified.trim()) return unified;
   // 降级：仅各手（keeps/未审阅截取）。本体五件由 context 的 composeInjection 无条件注入。
@@ -324,10 +483,12 @@ export async function getSystemPrompt() {
   const keeps = await latestKeeps();
   const parts = [];
   for (const end of Object.keys(keeps).sort()) {
+    if (ctx?.endId && end !== ctx.endId) continue;
     parts.push(`# 手：${end}\n${keeps[end]}`);
   }
   for (const end of Object.keys(captures).sort()) {
     if (keeps[end]) continue;
+    if (ctx?.endId && end !== ctx.endId) continue;
     parts.push(`# 手：${end}（原始截取）\n${captures[end].content}`);
   }
   return parts.join('\n\n');
@@ -743,11 +904,13 @@ export async function generateReplacement(endId) {
 }
 
 export async function promptInfo() {
+  const managed = await managedToolsText();
   const unified = await readFileIfExists(UNIFIED_FILE);
   const metaText = await readFileIfExists(UNIFIED_META_FILE);
   const captures = await latestCaptures();
   return {
-    unified: unified || '',
+    unified: managed || unified || '',
+    source: managed ? 'tools' : unified && unified.trim() ? 'unified' : '',
     meta: metaText ? JSON.parse(metaText) : null,
     captures: Object.fromEntries(
       Object.entries(captures).map(([end, rec]) => [

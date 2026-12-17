@@ -5,11 +5,11 @@ export const PROXY_TOOL_DEFS = [
     function: {
       name: 'proxy__core_read',
       description:
-        '读取代理保存的智能体核心文档。file 取 SOUL.md / IDENTITY.md / AGENTS.md / USER.md / MEMORY.md / DREAMS.md。',
+        '读取代理保存的智能体核心文档。file 取 SOUL.md / AGENTS.md / USER.md / MEMORY.md / DREAMS.md / tools.md（tools.md 记录各接入 agent 软件的提示词）。',
       parameters: {
         type: 'object',
         properties: {
-          file: { type: 'string', enum: ['SOUL.md', 'IDENTITY.md', 'AGENTS.md', 'USER.md', 'MEMORY.md', 'DREAMS.md'] },
+          file: { type: 'string', enum: ['SOUL.md', 'AGENTS.md', 'USER.md', 'MEMORY.md', 'DREAMS.md', 'tools.md'] },
         },
         required: ['file'],
       },
@@ -20,11 +20,11 @@ export const PROXY_TOOL_DEFS = [
     function: {
       name: 'proxy__core_write',
       description:
-        '写入代理保存的智能体核心文档。mode=append 追加（自动换行分隔），mode=replace 整体替换。SOUL/IDENTITY/AGENTS/USER/MEMORY 的写入会自动触发统一提示词重建。',
+        '写入代理保存的智能体核心文档。mode=append 追加（自动换行分隔），mode=replace 整体替换。SOUL/AGENTS/USER/MEMORY 的写入会自动触发统一提示词重建。',
       parameters: {
         type: 'object',
         properties: {
-          file: { type: 'string', enum: ['SOUL.md', 'IDENTITY.md', 'AGENTS.md', 'USER.md', 'MEMORY.md', 'DREAMS.md'] },
+          file: { type: 'string', enum: ['SOUL.md', 'AGENTS.md', 'USER.md', 'MEMORY.md', 'DREAMS.md', 'tools.md'] },
           content: { type: 'string' },
           mode: { type: 'string', enum: ['append', 'replace'] },
         },

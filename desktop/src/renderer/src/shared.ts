@@ -16,9 +16,11 @@ interface ApiResult {
 declare global {
   interface Window {
     secretaryPavilion: {
-      request: (opts: { baseUrl: string; token?: string; path: string; method?: string; body?: unknown }) => Promise<ApiResult>;
+      request: (opts: { baseUrl: string; token?: string; path: string; method?: string; body?: unknown; headers?: Record<string, string>; timeoutMs?: number }) => Promise<ApiResult>;
       getLocalToken: () => Promise<string>;
-      startStream: (opts: { id: string; baseUrl: string; token?: string; path: string; method?: string; body?: unknown }) => Promise<unknown>;
+      appVersion?: () => Promise<string>;
+      openVault?: () => Promise<{ ok: boolean; error?: string }>;
+      startStream: (opts: { id: string; baseUrl: string; token?: string; path: string; method?: string; body?: unknown; headers?: Record<string, string> }) => Promise<unknown>;
       stopStream: (id: string) => Promise<unknown>;
       onStreamEvent: (cb: (evt: any) => void) => () => void;
       setNativeTheme?: (theme: 'light' | 'dark') => void;
@@ -61,10 +63,22 @@ export function updateConnState(): void {
   el.textContent = s.baseUrl ? `代理: ${s.baseUrl}` : '未配置代理地址';
 }
 
-export async function api<T = any>(path: string, method = 'GET', body?: unknown): Promise<{ ok: boolean; status: number; data: T | null; error?: string }> {
+export async function api<T = any>(
+  path: string,
+  method = 'GET',
+  body?: unknown,
+  opts?: { timeoutMs?: number },
+): Promise<{ ok: boolean; status: number; data: T | null; error?: string }> {
   const s = getSettings();
   if (!s.baseUrl) return { ok: false, status: 0, data: null, error: '请先在「连接」页填写代理地址' };
-  const res = await window.secretaryPavilion.request({ baseUrl: s.baseUrl, token: s.token, path, method, body });
+  const res = await window.secretaryPavilion.request({
+    baseUrl: s.baseUrl,
+    token: s.token,
+    path,
+    method,
+    body,
+    ...(opts?.timeoutMs ? { timeoutMs: opts.timeoutMs } : {}),
+  });
   if (res.error) return { ok: false, status: 0, data: null, error: res.error };
   const data = (res.json ?? null) as T | null;
   return {
@@ -127,4 +141,4 @@ export function page(title: string, sub: string): HTMLElement {
   return wrap;
 }
 
-export const CORE_FILES = ['SOUL.md', 'IDENTITY.md', 'AGENTS.md', 'USER.md', 'MEMORY.md', 'DREAMS.md'];
+export const CORE_FILES = ['SOUL.md', 'AGENTS.md', 'USER.md', 'MEMORY.md', 'DREAMS.md', 'tools.md'];

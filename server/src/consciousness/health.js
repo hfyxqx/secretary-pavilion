@@ -128,7 +128,7 @@ export async function healthReport({ date = todayStr() } = {}) {
       }
     };
     const identityMod = await import('../identity.js');
-    for (const file of ['SOUL.md', 'IDENTITY.md', 'AGENTS.md', 'USER.md', 'MEMORY.md']) {
+    for (const file of ['SOUL.md', 'AGENTS.md', 'USER.md', 'MEMORY.md']) {
       collect(file, await identityMod.readDoc(file));
     }
     for (const item of await scanLayers(['00-规则'])) collect(item.rel, item.text);

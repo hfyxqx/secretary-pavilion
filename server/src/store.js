@@ -26,6 +26,13 @@ export async function loadRegistry() {
   registry.ends ||= {};
   registry.tools ||= {};
   registry.clients ||= {};
+  // 兼容旧数据：只聊过天、没走过端执行器注册的客户端也补登成设备
+  for (const [id, c] of Object.entries(registry.clients)) {
+    if (!registry.ends[id]) {
+      const seen = Number(c?.lastSeen) || Date.now();
+      registry.ends[id] = { id, name: id, lastSeen: seen, addedAt: seen, nameSource: 'default' };
+    }
+  }
   return registry;
 }
 
@@ -50,12 +57,99 @@ function scheduleRegistryWrite() {
 }
 
 export async function registerEnd(id, name) {
-  registry.ends[id] = { id, name: name || id, lastSeen: Date.now() };
+  registry.ends ||= {};
+  const cur = registry.ends[id];
+  const given = String(name || '').trim();
+  const now = Date.now();
+  registry.ends[id] = {
+    ...(cur || {}),
+    id,
+    name: given || cur?.name || id,
+    lastSeen: now,
+    addedAt: cur?.addedAt || now,
+    nameSource: given ? 'registered' : cur?.nameSource || 'default',
+    // 记录对方走过端协议（/v1/end/register|tools），用于判断是否可能领取技能传送
+    endProtocolAt: cur?.endProtocolAt || now,
+    endProtocolSeenAt: now,
+  };
   await saveRegistry();
 }
 
-export function touchEnd(id) {
-  if (registry.ends[id]) registry.ends[id].lastSeen = Date.now();
+/**
+ * 把一个自动登记（非端执行器显式注册）的端改挂到新 id 名下，用于旧数据修正：
+ * 例如以前不带 X-End-Id 的 Operit 请求全记在 desktop，现在改回 operit。
+ * 端执行器显式注册过的 desktop 不迁移；改名后与原 id 合并保留最近联系时间。
+ */
+export async function renameEnd(oldId, newId, { name = '' } = {}) {
+  registry.ends ||= {};
+  registry.tools ||= {};
+  registry.clients ||= {};
+  if (!oldId || !newId || oldId === newId) return false;
+  const oldEnd = registry.ends[oldId];
+  const oldClient = registry.clients[oldId];
+  if (!oldEnd && !oldClient) return false;
+  if (oldEnd?.nameSource === 'registered') return false;
+  const now = Date.now();
+  const prevEnd = registry.ends[newId];
+  const givenName = String(name || '').trim();
+  registry.ends[newId] = {
+    ...(oldEnd || {}),
+    ...(prevEnd || {}),
+    id: newId,
+    name: givenName || prevEnd?.name || oldEnd?.name || newId,
+    lastSeen: Math.max(Number(oldEnd?.lastSeen) || 0, Number(prevEnd?.lastSeen) || 0) || now,
+    addedAt: Math.min(Number(oldEnd?.addedAt) || now, Number(prevEnd?.addedAt) || now),
+    nameSource: prevEnd?.nameSource === 'registered' ? 'registered' : 'chat',
+  };
+  if (registry.tools[oldId] && !registry.tools[newId]) {
+    registry.tools[newId] = registry.tools[oldId];
+    delete registry.tools[oldId];
+  }
+  if (oldClient) {
+    const prevClient = registry.clients[newId];
+    registry.clients[newId] = {
+      ...oldClient,
+      ...(prevClient || {}),
+      lastSeen: Math.max(Number(oldClient.lastSeen) || 0, Number(prevClient?.lastSeen) || 0),
+      count: (Number(oldClient.count) || 0) + (Number(prevClient?.count) || 0),
+      lastRequest: prevClient?.lastRequest || oldClient.lastRequest,
+    };
+    delete registry.clients[oldId];
+  }
+  delete registry.ends[oldId];
+  await saveRegistry();
+  return true;
+}
+
+/**
+ * 刷新设备最近联系时间；设备不存在时自动登记（对话请求也会走这里）。
+ * 传入 name（识别出的 agent 软件名）时：占位名或上次聊天自动识别出的名字可被更新，
+ * 端执行器自己注册的名字不覆盖。
+ */
+export function touchEnd(id, { name = '' } = {}) {
+  registry.ends ||= {};
+  const now = Date.now();
+  const suggested = String(name || '').trim();
+  const cur = registry.ends[id];
+  if (!cur) {
+    registry.ends[id] = {
+      id,
+      name: suggested || id,
+      lastSeen: now,
+      addedAt: now,
+      nameSource: suggested ? 'chat' : 'default',
+    };
+    scheduleRegistryWrite();
+    return true;
+  }
+  cur.lastSeen = now;
+  const autoName = cur.nameSource !== 'registered' && (cur.nameSource === 'chat' || !cur.nameSource);
+  if (suggested && (cur.name === id || !cur.name || autoName) && cur.name !== suggested) {
+    cur.name = suggested;
+    cur.nameSource = 'chat';
+    scheduleRegistryWrite();
+  }
+  return false;
 }
 
 const authFails = new Map();
@@ -196,6 +290,10 @@ export async function listSessions() {
     if (!text) continue;
     try {
       const s = JSON.parse(text);
+      // 辅助会话（起标题/命令审批等客户端内部调用）不列入正常会话列表；文件保留
+      if (s.auxiliary === true) continue;
+      const firstUser = (s.messages || []).find((m) => m.role === 'user');
+      if (typeof firstUser?.content === 'string' && /^The following command was flagged\b/i.test(firstUser.content.trim())) continue;
       out.push({
         id: s.id,
         createdAt: s.createdAt,
@@ -212,19 +310,29 @@ export async function listSessions() {
   return out;
 }
 
-export async function findSessionByFingerprint(fp) {
-  if (!fp) return null;
+export async function findSessionByFingerprint(fp, { endId = '', legacyFp = '' } = {}) {
+  if (!fp && !legacyFp) return null;
   let files = [];
   try {
     files = await fs.readdir(SESSIONS_DIR);
   } catch {
     return null;
   }
+  const endKey = String(endId || '').toLowerCase();
+  const sessions = [];
   for (const f of files) {
     if (!f.endsWith('.json')) continue;
     const cached = sessionCache.get(f.replace(/\.json$/, ''));
     const s = cached || (await getSession(f.replace(/\.json$/, '')));
-    if (s && s.fingerprint === fp) return s;
+    if (!s) continue;
+    if (fp && s.fingerprint === fp) return s;
+    if (legacyFp && s.fingerprint === legacyFp) sessions.push(s);
+  }
+  // 旧指纹只兼容：同端且非多端混合的旧会话（避免把新请求并进历史混合会话）
+  for (const s of sessions) {
+    const ends = Object.keys(s.ends || {}).map((x) => String(x).toLowerCase());
+    if (!endKey || !ends.includes(endKey)) continue;
+    if (ends.length <= 1) return s;
   }
   return null;
 }

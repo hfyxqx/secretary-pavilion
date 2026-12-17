@@ -14,6 +14,7 @@ import {
 } from '../ui.js';
 import { errorState } from '../errors.js';
 import { recordLlmTest } from '../state.js';
+import { renderUpstreamsPanel } from './upstreamsPanel.js';
 
 interface UpstreamConfig {
   baseUrl?: string;
@@ -122,7 +123,10 @@ function sameHeaders(a: Record<string, string> | undefined, b: Record<string, st
 
 export async function renderModel(host: HTMLElement): Promise<void> {
   const root = el('div');
-  root.appendChild(pageHeader('模型', '它用哪个模型、连不连得上'));
+  const testBenchBtn = button('试一句', 'ghost', () => {
+    window.dispatchEvent(new CustomEvent('secretary-pavilion:open-testbench'));
+  });
+  root.appendChild(pageHeader('模型', '它用哪个模型、连不连得上', [testBenchBtn]));
   const body = el('div');
   body.appendChild(skeleton('detail', 4));
   root.appendChild(body);
@@ -480,5 +484,6 @@ export async function renderModel(host: HTMLElement): Promise<void> {
   });
 
   applyConfig(saved);
-  body.replaceChildren(dirtyNote, panel);
+  const upstreamsCard = renderUpstreamsPanel(() => void renderModel(host));
+  body.replaceChildren(upstreamsCard, dirtyNote, panel);
 }

@@ -111,11 +111,42 @@ export function estimateTokens(text) {
   return cjk + Math.ceil(other / 3.5);
 }
 
+const MEDIA_PART_TOKEN_CAP = 1200;
+
+function estimateContentTokens(content) {
+  if (typeof content === 'string') return estimateTokens(content);
+  if (Array.isArray(content)) {
+    let total = 0;
+    for (const p of content) {
+      if (!p || typeof p !== 'object') continue;
+      if (p.type === 'text' && typeof p.text === 'string') {
+        total += estimateTokens(p.text);
+      } else if (
+        p.type === 'image_url' ||
+        p.type === 'image' ||
+        p.type === 'input_image' ||
+        p.type === 'file' ||
+        p.type === 'input_file' ||
+        p.type === 'document'
+      ) {
+        // 多模态二进制数据（base64）不是文本 token；本地裁剪只估文本，真实视觉 token 由上游模型按自己的窗口计算
+        continue;
+      } else if (typeof p.text === 'string') {
+        total += estimateTokens(p.text);
+      } else {
+        total += Math.min(estimateTokens(JSON.stringify(p)), MEDIA_PART_TOKEN_CAP);
+      }
+    }
+    return total;
+  }
+  return estimateTokens(JSON.stringify(content ?? ''));
+}
+
 export function estimateMessagesTokens(messages) {
   let total = 0;
   for (const m of messages || []) {
     total += 4;
-    if (typeof m.content === 'string') total += estimateTokens(m.content);
+    total += estimateContentTokens(m.content);
     if (m.tool_calls) total += estimateTokens(JSON.stringify(m.tool_calls));
   }
   return total;
@@ -139,6 +170,102 @@ export function truncate(text, max) {
   const s = String(text ?? '');
   if (s.length <= max) return s;
   return `${s.slice(0, max)}\n…[已截断 ${s.length - max} 字符]`;
+}
+
+/**
+ * 把工具结果序列化成不超过 maxChars 的**合法 JSON** 字符串（给模型看的 tool 消息用）。
+ * 超限时保留结构：优先保留 ok/短字段，把超长字符串/列表/对象压缩并标 _truncated/originalChars。
+ */
+export function stringifyToolResult(result, maxChars = 8000) {
+  const limit = Math.max(160, Number(maxChars) || 8000);
+  let full;
+  try {
+    full = JSON.stringify(result ?? null);
+  } catch {
+    full = JSON.stringify({ ok: false, error: '工具结果无法序列化' });
+  }
+  if (full === undefined) return 'null';
+  if (full.length <= limit) return full;
+
+  const clipString = (s, budget) => {
+    if (s.length <= budget) return s;
+    const keep = Math.max(0, budget - 24);
+    return `${s.slice(0, keep)}…[已截断 ${s.length - keep} 字符]`;
+  };
+  const shrink = (value, budget, depth = 0) => {
+    if (typeof value === 'string') return clipString(value, Math.max(20, budget - 2));
+    if (value === null || typeof value !== 'object') return value;
+    if (depth > 6) return '…[嵌套过深已省略]';
+    if (Array.isArray(value)) {
+      const out = [];
+      let used = 2;
+      for (let i = 0; i < value.length; i += 1) {
+        if (used >= budget - 20) {
+          out.push(`…（其余 ${value.length - i} 项已省略）`);
+          break;
+        }
+        const remaining = Math.max(80, budget - used);
+        const item = shrink(value[i], Math.min(remaining, Math.max(80, Math.floor(budget * 0.5))), depth + 1);
+        const size = JSON.stringify(item).length + 1;
+        if (used + size > budget && out.length) {
+          out.push(`…（其余 ${value.length - i} 项已省略）`);
+          break;
+        }
+        out.push(item);
+        used += size;
+      }
+      return out;
+    }
+    const out = {};
+    let remaining = budget - 2;
+    for (const k of Object.keys(value)) {
+      const keyCost = JSON.stringify(k).length + 3;
+      const v = value[k];
+      if (remaining - keyCost < 60) {
+        out._truncated = true;
+        break;
+      }
+      if (typeof v === 'string') {
+        out[k] = clipString(v, Math.max(20, remaining - keyCost - 20));
+        remaining -= JSON.stringify(out[k]).length + keyCost;
+      } else if (Array.isArray(v)) {
+        const allowance = Math.max(80, Math.min(remaining - keyCost - 20, Math.floor(budget * 0.6)));
+        out[k] = shrink(v, allowance, depth + 1);
+        remaining -= JSON.stringify(out[k]).length + keyCost;
+      } else if (v && typeof v === 'object') {
+        const allowance = Math.max(100, remaining - keyCost - 20);
+        out[k] = shrink(v, allowance, depth + 1);
+        remaining -= JSON.stringify(out[k]).length + keyCost;
+      } else {
+        out[k] = v;
+        remaining -= JSON.stringify(v).length + keyCost;
+      }
+    }
+    return out;
+  };
+
+  let shrunk;
+  try {
+    shrunk = shrink(result, Math.max(120, limit - 140));
+  } catch {
+    shrunk = null;
+  }
+  if (shrunk && typeof shrunk === 'object' && !Array.isArray(shrunk)) {
+    shrunk._truncated = true;
+    shrunk.originalChars = full.length;
+  } else {
+    shrunk = { ok: true, _truncated: true, originalChars: full.length, preview: full.slice(0, Math.max(20, limit - 160)) };
+  }
+  let text = JSON.stringify(shrunk);
+  if (text.length > limit) {
+    text = JSON.stringify({
+      ok: true,
+      _truncated: true,
+      originalChars: full.length,
+      preview: full.slice(0, Math.max(20, limit - 160)),
+    });
+  }
+  return text;
 }
 
 export function todayStr(d = new Date()) {

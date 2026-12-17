@@ -1,11 +1,13 @@
 import http from 'node:http';
 import { resumeAccessOnBoot } from './access.js';
 import { getConfig, loadConfig } from './config.js';
-import { initData, loadRegistry, recordAuthFail } from './store.js';
+import { getRegistry, initData, loadRegistry, recordAuthFail, renameEnd } from './store.js';
 import { setCoreChangeListener } from './identity.js';
 import { ensureSkeleton } from './consciousness/bootstrap.js';
 import * as prompt from './prompt.js';
 import { recoverPending } from './inbound.js';
+import { authorizeRequest } from './agentAuth.js';
+import { initMcpHs } from './mcpHands.js';
 import { startConsolidateSchedule } from './memory/engine.js';
 import { adminRoutes } from './routes/admin.js';
 import { chatRoutes } from './routes/chat.js';
@@ -41,14 +43,28 @@ const server = http.createServer(async (req, res) => {
       await sessionRoutes(req, res, url);
       return;
     }
-    if (!authorized(req, cfg)) {
-      const endHeader = String(req.headers['x-end-id'] || '').toLowerCase();
-      recordAuthFail(endHeader);
-      log.warn(`401 ${req.method} ${url.pathname} end=${endHeader || '-'}`);
-      sendError(res, 401, '鉴权失败：缺少或错误的 Bearer token', 'authentication_error');
+    if (url.pathname === '/v1/mcp-bridge/bundle' && req.method === 'GET') {
+      const mcpSetup = await import('./mcpSetup.js');
+      await mcpSetup.handlePublicBundle(req, res, url);
       return;
     }
-    log.info(`${req.method} ${url.pathname} end=${req.headers['x-end-id'] || '-'}`);
+    const authz = await authorizeRequest(req, cfg, url);
+    if (!authz.ok) {
+      const endHeader = String(req.headers['x-end-id'] || '').toLowerCase();
+      if (authz.status === 403) {
+        log.warn(`403 ${req.method} ${url.pathname} agent=${authz.agentId || '-'}`);
+        sendError(res, 403, authz.error, 'permission_error');
+        return;
+      }
+      recordAuthFail(endHeader);
+      log.warn(`401 ${req.method} ${url.pathname} end=${endHeader || '-'}`);
+      sendError(res, 401, `鉴权失败：${authz.error || '缺少或错误的 Bearer token'}`, 'authentication_error');
+      return;
+    }
+    req.agentAuth = authz.agentId || '';
+    const endHeader = String(req.headers['x-end-id'] || '').toLowerCase();
+    const inferredEnd = authz.agentId || endHeader || prompt.endIdForSoftware(prompt.guessSoftware(req.headers['user-agent'], [])) || '-';
+    log.info(`${req.method} ${url.pathname} end=${inferredEnd}`);
     if (url.pathname.startsWith('/v1/admin')) {
       if (await adminRoutes(req, res, url)) return;
     } else if (url.pathname.startsWith('/v1/end/')) {
@@ -77,8 +93,51 @@ async function main() {
   await initData();
   await loadRegistry();
   await ensureSkeleton();
+  try {
+    // 旧数据修正：早期不带 X-End-Id 的请求都挤在 desktop 名下；把可识别出软件名的截取稿
+    // 和客户端记录改挂到独立端 id（如 operit / hermes），desktop 只留给真正没标识的请求。
+    await prompt.migrateLegacyDesktopCaptures();
+    const reg = getRegistry();
+    const legacy = reg.clients?.desktop;
+    if (legacy?.lastRequest) {
+      const sys = (legacy.lastRequest.messages || [])
+        .filter((m) => m.role === 'system')
+        .map((m) => m.content)
+        .join('\n');
+      const sw = prompt.guessSoftware('', [sys]);
+      const id = prompt.endIdForSoftware(sw);
+      if (id && id !== 'desktop') {
+        const ok = await renameEnd('desktop', id, { name: sw });
+        if (ok) log.info(`旧数据迁移：desktop → ${id}（${sw}）`);
+      }
+    }
+    if (!reg.ends?.desktop && !reg.clients?.desktop) {
+      const toolsDoc = await import('./toolsDoc.js');
+      const migrated = await toolsDoc.migrateLegacyEndSection('desktop');
+      if (migrated.moved) log.info(`tools.md 旧分节迁移：end:${migrated.from} → end:${migrated.to}（${migrated.software}）`);
+    }
+  } catch (e) {
+    log.warn('旧端数据迁移失败:', e.message);
+  }
   setCoreChangeListener(() => prompt.scheduleUnify());
   const aborted = await recoverPending();
+  await initMcpHs().catch((e) => log.warn('MCP 手初始化失败:', e.message));
+  try {
+    const onboarding = await import('./agentOnboarding.js');
+    const bf = await onboarding.backfillAgentConnections();
+    if (bf.created.length || bf.confirmed.length) {
+      log.info(`连接口令统一：补建 ${bf.created.length} 个（${bf.created.join('、') || '-'}），自动确认 ${bf.confirmed.length} 个（${bf.confirmed.join('、') || '-'}）`);
+    }
+  } catch (e) {
+    log.warn('连接口令统一失败:', e.message);
+  }
+  try {
+    const deliver = await import('./skills/deliver.js');
+    const drained = await deliver.drainPendingDeliveries();
+    if (drained.length) log.info(`MCP 技能传送补发 ${drained.length} 条：`, drained.map((d) => `${d.skill}→${d.end}:${d.status}`).join(' '));
+  } catch (e) {
+    log.warn('MCP 技能传送补发失败:', e.message);
+  }
   startConsolidateSchedule();
 
   // 如果已有截取稿或核心文档内容但没有统一稿，启动时触发一次整理

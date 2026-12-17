@@ -5,13 +5,12 @@ import { atomicWrite, readFileIfExists } from './util.js';
 const FILE = path.join(DATA_DIR, 'setup.json');
 
 const DEFAULT_STEPS = {
+  intro: false,
   model: false,
   consciousness: false,
-  end1: false,
-  capture: false,
-  hand: false,
-  end2: false,
-  remote: false,
+  engineView: false,
+  import: false,
+  connect: false,
 };
 
 export async function getSetup() {

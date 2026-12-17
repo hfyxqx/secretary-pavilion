@@ -6,11 +6,15 @@ interface RequestOptions {
   path: string;
   method?: string;
   body?: unknown;
+  headers?: Record<string, string>;
+  timeoutMs?: number;
 }
 
 contextBridge.exposeInMainWorld('secretaryPavilion', {
   request: (opts: RequestOptions) => ipcRenderer.invoke('proxy:request', opts),
   getLocalToken: () => ipcRenderer.invoke('proxy:local-token'),
+  appVersion: () => ipcRenderer.invoke('app:version'),
+  openVault: () => ipcRenderer.invoke('vault:open'),
   startStream: (opts: RequestOptions & { id: string }) => ipcRenderer.invoke('proxy:stream:start', opts),
   stopStream: (id: string) => ipcRenderer.invoke('proxy:stream:stop', id),
   // 用系统文件管理器打开一个目录；返回值是主进程那边「到底开没开」的真实结果

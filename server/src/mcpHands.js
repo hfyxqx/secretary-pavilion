@@ -1,0 +1,331 @@
+import { getConfig } from './config.js';
+import { createLogger } from './util.js';
+
+const log = createLogger('mcp');
+
+// id -> { spec, status: 'connected'|'connecting'|'offline', tools: [], toolMap: Map, serverInfo, lastError, connectedAt }
+const hands = new Map();
+let rpcSeq = 1;
+let retryTimer = null;
+let retryRunning = false;
+
+function safeId(v) {
+  return String(v || '')
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9_-]/g, '-');
+}
+
+function handUrl(raw) {
+  const u = new URL(String(raw || ''));
+  if (!u.pathname || u.pathname === '/') u.pathname = '/mcp';
+  return u.toString();
+}
+
+function configuredHands() {
+  const list = Array.isArray(getConfig().mcpHands) ? getConfig().mcpHands : [];
+  const out = [];
+  const seen = new Set();
+  for (const raw of list) {
+    if (!raw || typeof raw !== 'object' || raw.enabled === false) continue;
+    const id = safeId(raw.id);
+    if (!id || seen.has(id) || !raw.url) continue;
+    seen.add(id);
+    out.push({
+      id,
+      name: String(raw.name || id),
+      url: handUrl(raw.url),
+      token: String(raw.token || ''),
+      timeoutMs: Math.max(1000, Number(raw.timeoutMs) || 0),
+    });
+  }
+  return out;
+}
+
+function specById(id) {
+  return configuredHands().find((s) => s.id === safeId(id)) || null;
+}
+
+function rpcTimeout(spec, override) {
+  return override || spec.timeoutMs || Math.max(3000, Number(getConfig().toolTimeoutMs) || 60000);
+}
+
+function parseSse(text, wantId) {
+  let fallback = null;
+  let buf = '';
+  for (const chunk of String(text || '').split(/\r?\n/)) {
+    if (chunk.startsWith('data:')) {
+      buf += (buf ? '\n' : '') + chunk.slice(5).trim();
+      continue;
+    }
+    if (chunk.trim() === '' && buf) {
+      try {
+        const obj = JSON.parse(buf);
+        if (obj && typeof obj === 'object' && obj.id === wantId) return obj;
+        if (!fallback && obj && typeof obj === 'object') fallback = obj;
+      } catch {
+        // ignore
+      }
+      buf = '';
+    }
+  }
+  if (buf) {
+    try {
+      const obj = JSON.parse(buf);
+      if (obj && typeof obj === 'object' && obj.id === wantId) return obj;
+      if (!fallback && obj && typeof obj === 'object') fallback = obj;
+    } catch {
+      // ignore
+    }
+  }
+  return fallback;
+}
+
+async function rpc(entry, spec, method, params, { timeoutMs = 8000, notification = false } = {}) {
+  const id = notification ? undefined : rpcSeq++;
+  const body = { jsonrpc: '2.0', method };
+  if (!notification) body.id = id;
+  if (params !== undefined) body.params = params;
+  const headers = {
+    'Content-Type': 'application/json',
+    Accept: 'application/json, text/event-stream',
+  };
+  if (spec.token) headers.Authorization = `Bearer ${spec.token}`;
+  if (entry?.sessionId) headers['Mcp-Session-Id'] = entry.sessionId;
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  let res;
+  try {
+    res = await fetch(spec.url, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify(body),
+      signal: controller.signal,
+    });
+  } catch (e) {
+    clearTimeout(timer);
+    throw new Error(e.name === 'AbortError' ? `连接超时（${method}）` : `连接失败: ${e.message}`);
+  }
+  try {
+    const sid = res.headers.get('mcp-session-id');
+    if (sid && entry) entry.sessionId = sid;
+    if (notification && (res.status === 202 || res.ok)) return null;
+    if (!res.ok) {
+      const text = await res.text().catch(() => '');
+      throw new Error(`HTTP ${res.status}${text ? `: ${text.slice(0, 200)}` : ''}`);
+    }
+    if (res.status === 202) return null;
+    const ct = String(res.headers.get('content-type') || '');
+    let msg;
+    if (ct.includes('text/event-stream')) {
+      msg = parseSse(await res.text(), id);
+    } else {
+      const text = await res.text();
+      try {
+        const parsed = JSON.parse(text || '{}');
+        msg = Array.isArray(parsed) ? parsed.find((x) => x?.id === id) || parsed[0] : parsed;
+      } catch {
+        throw new Error(`返回不是合法 JSON: ${text.slice(0, 120)}`);
+      }
+    }
+    if (msg?.error) throw new Error(msg.error.message || JSON.stringify(msg.error));
+    if (!msg || !('result' in msg)) throw new Error(`MCP 响应缺少 result（${method}）`);
+    return msg.result;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+export async function connectHand(spec) {
+  const id = safeId(spec.id);
+  const cur = hands.get(id) || { spec };
+  cur.spec = spec;
+  cur.status = 'connecting';
+  cur.lastError = '';
+  hands.set(id, cur);
+  try {
+    const init = await rpc(cur, spec, 'initialize', {
+      protocolVersion: '2025-03-26',
+      capabilities: {},
+      clientInfo: { name: 'secretary-pavilion', version: '1.0.0' },
+    }, { timeoutMs: Math.min(4000, rpcTimeout(spec)) });
+    await rpc(cur, spec, 'notifications/initialized', undefined, { notification: true, timeoutMs: 4000 }).catch(() => {});
+    const listed = await rpc(cur, spec, 'tools/list', {}, { timeoutMs: 8000 });
+    const tools = (Array.isArray(listed?.tools) ? listed.tools : [])
+      .filter((t) => t && typeof t.name === 'string' && t.name.trim())
+      .map((t) => ({
+        name: String(t.name).trim(),
+        description: String(t.description || ''),
+        inputSchema: t.inputSchema && typeof t.inputSchema === 'object' ? t.inputSchema : { type: 'object', properties: {} },
+      }));
+    cur.tools = tools;
+    cur.toolMap = new Map(tools.map((t) => [t.name, t]));
+    cur.serverInfo = init?.serverInfo || null;
+    cur.status = 'connected';
+    cur.connectedAt = Date.now();
+    cur.lastError = '';
+    log.info(`MCP 手 ${id} 已连接（${tools.length} 个工具）${cur.serverInfo?.name ? ` · ${cur.serverInfo.name}` : ''}`);
+    return { ok: true, tools: tools.length };
+  } catch (e) {
+    cur.status = 'offline';
+    cur.tools = [];
+    cur.toolMap = new Map();
+    cur.lastError = e.message;
+    log.warn(`MCP 手 ${id} 连接失败: ${e.message}`);
+    return { ok: false, error: e.message };
+  }
+}
+
+async function ensureConnected(handId) {
+  const id = safeId(handId);
+  let entry = hands.get(id);
+  if (entry?.status === 'connected') return entry;
+  const spec = entry?.spec || specById(id);
+  if (!spec) return null;
+  await connectHand(spec);
+  entry = hands.get(id);
+  return entry?.status === 'connected' ? entry : null;
+}
+
+export async function initMcpHs() {
+  const specs = configuredHands();
+  await Promise.all(specs.map((spec) => connectHand(spec)));
+  // 掉线的端每 30 秒后台重连一次；已连接的由调用时失败再退化重连
+  if (!retryTimer) {
+    retryTimer = setInterval(() => {
+      if (retryRunning) return;
+      retryRunning = true;
+      (async () => {
+        for (const spec of configuredHands()) {
+          const cur = hands.get(spec.id);
+          if (!cur || cur.status === 'offline') await connectHand(spec);
+        }
+      })()
+        .catch(() => {})
+        .finally(() => {
+          retryRunning = false;
+        });
+    }, 30000);
+    if (retryTimer.unref) retryTimer.unref();
+  }
+  return getMcpHandsStatus();
+}
+
+export async function refreshMcpHs() {
+  const specs = configuredHands();
+  for (const spec of specs) await connectHand(spec);
+  return getMcpHandsStatus();
+}
+
+export function stopMcpHs() {
+  if (retryTimer) clearInterval(retryTimer);
+  retryTimer = null;
+  hands.clear();
+}
+
+export function getMcpHandsStatus() {
+  const specs = configuredHands();
+  const configuredIds = new Set(specs.map((s) => s.id));
+  return specs.map((spec) => {
+    const h = hands.get(spec.id);
+    return {
+      id: spec.id,
+      name: spec.name,
+      url: spec.url,
+      status: h?.status || 'offline',
+      toolCount: h?.tools?.length || 0,
+      tools: (h?.tools || []).map((t) => t.name),
+      serverInfo: h?.serverInfo || null,
+      lastError: h?.lastError || '',
+      connectedAt: h?.connectedAt || null,
+    };
+  }).concat(
+    [...hands.entries()]
+      .filter(([id]) => !configuredIds.has(id))
+      .map(([id, h]) => ({ id, name: h.spec?.name || id, status: h.status, toolCount: 0, tools: [] })),
+  );
+}
+
+/** OpenAI tools 定义：MCP 手的工具同样用 <手id>__<原工具名> 暴露给模型；allowed 为 null 时全量。 */
+export function mcpToolDefs({ allowed = null } = {}) {
+  const defs = [];
+  for (const spec of configuredHands()) {
+    if (allowed && !allowed.has(spec.id)) continue;
+    const h = hands.get(spec.id);
+    if (h?.status !== 'connected') continue;
+    for (const t of h.tools) {
+      defs.push({
+        type: 'function',
+        function: {
+          name: `${spec.id}__${t.name}`,
+          description: `[执行端: ${spec.id}] ${t.description || ''}`.trim(),
+          parameters: t.inputSchema || { type: 'object', properties: {} },
+        },
+      });
+    }
+  }
+  return defs;
+}
+
+export function isMcpHand(id) {
+  const h = hands.get(safeId(id));
+  return h?.status === 'connected';
+}
+
+export function isMcpConfigured(id) {
+  return Boolean(specById(id));
+}
+
+export function hasMcpTool(handId, toolName) {
+  const h = hands.get(safeId(handId));
+  return h?.status === 'connected' && h.toolMap.has(toolName);
+}
+
+function extractText(result) {
+  const parts = Array.isArray(result?.content) ? result.content : [];
+  return parts
+    .filter((p) => p && p.type === 'text' && typeof p.text === 'string')
+    .map((p) => p.text)
+    .join('\n');
+}
+
+/** 调用某只 MCP 手上的工具，返回与端执行器一致的 { ok:true, result } / { ok:false, error }。 */
+export async function callMcpTool(handId, toolName, args = {}, { timeoutMs } = {}) {
+  const id = safeId(handId);
+  let entry = await ensureConnected(id);
+  if (!entry) return { ok: false, error: `MCP 手未连接: ${id}` };
+  try {
+    const result = await rpc(entry, entry.spec, 'tools/call', { name: toolName, arguments: args }, {
+      timeoutMs: rpcTimeout(entry.spec, timeoutMs),
+    });
+    const text = extractText(result);
+    if (result?.isError) return { ok: false, error: text || 'MCP 工具执行失败' };
+    if (!text) return { ok: true, result: result ?? null };
+    try {
+      return { ok: true, result: JSON.parse(text) };
+    } catch {
+      return { ok: true, result: text };
+    }
+  } catch (e) {
+    // 连接可能断了：标记离线，下次调用会重连
+    if (/连接失败|连接超时|HTTP 401|HTTP 5\d\d|fetch failed|ECONNREFUSED/i.test(String(e.message))) {
+      entry.status = 'offline';
+      entry.lastError = e.message;
+    }
+    return { ok: false, error: e.message };
+  }
+}
+
+/** 通过 MCP 桥接把技能文件推进目标手的技能目录。 */
+export async function installSkillViaMcp(endId, { skill, files } = {}, { timeoutMs } = {}) {
+  const id = safeId(endId);
+  const entry = await ensureConnected(id);
+  if (!entry) return { ok: false, error: `MCP 手未连接: ${id}` };
+  if (!entry.toolMap.has('install_skill')) return { ok: false, error: `MCP 手 ${id} 没有 install_skill 工具` };
+  return callMcpTool(id, 'install_skill', { skill, files }, { timeoutMs: timeoutMs || 60000 });
+}
+
+export function mcpHasInstallSkill(endId) {
+  const h = hands.get(safeId(endId));
+  return Boolean(h?.status === 'connected' && h.toolMap?.has('install_skill'));
+}

@@ -19,6 +19,7 @@ import { atomicWrite, ensureDir, readFileIfExists, sha256 } from '../server/src/
 import * as migrationPlan from '../server/src/consciousness/import/plan.js';
 import * as migrationApply from '../server/src/consciousness/import/apply.js';
 import * as migrationSources from '../server/src/consciousness/import/sources/index.js';
+import { loadRules, applyPronounRules } from '../server/src/consciousness/import/rewrite.js';
 
 const SKIP_DIR_NAMES = new Set(['__pycache__', '.git', '.obsidian', 'node_modules']);
 const PLACEHOLDER_RE =
@@ -130,11 +131,26 @@ async function main() {
   const skippedDirs = ['_internal/', '管线/', '脚本/', '服务/', '<根>/*.exe', '<根>/config.json', '<根>/selfcheck.py', '<根>/启动.bat'];
   if (!args.includeScripts) skippedDirs.push('知识库/90-系统/Scripts/');
 
-  // 1) 人格 → consciousness 根
+  // 1) 人格 → consciousness 根（IDENTITY.md 不再独立存在，内容并入 SOUL.md）
   const personaDir = path.join(source, '人格');
-  for (const file of ['SOUL.md', 'IDENTITY.md', 'USER.md', 'MEMORY.md', 'AGENTS.md', 'DREAMS.md']) {
+  const identitySrc = path.join(personaDir, 'IDENTITY.md');
+  const soulSrc = path.join(personaDir, 'SOUL.md');
+  const hasIdentity = await exists(identitySrc);
+  const hasSoul = await exists(soulSrc);
+  if (hasIdentity) {
+    plan.push({
+      src: identitySrc,
+      dst: path.join(root, 'SOUL.md'),
+      category: 'core',
+      mergeWith: hasSoul ? soulSrc : '',
+    });
+  }
+  for (const file of ['USER.md', 'MEMORY.md', 'AGENTS.md', 'DREAMS.md']) {
     const src = path.join(personaDir, file);
     if (await exists(src)) plan.push({ src, dst: path.join(root, file), category: 'core' });
+  }
+  if (hasSoul && !hasIdentity) {
+    plan.push({ src: soulSrc, dst: path.join(root, 'SOUL.md'), category: 'core' });
   }
 
   // 2) 记忆/每日 → consciousness/memory
@@ -168,6 +184,7 @@ async function main() {
   const copied = [];
   const conflicts = [];
   const hashes = {};
+  const pronounRules = args.apply ? await loadRules() : [];
 
   for (const item of plan) {
     counts[item.category] += 1;
@@ -183,7 +200,19 @@ async function main() {
       }
     }
     await ensureDir(path.dirname(item.dst));
-    await fs.copyFile(item.src, item.dst);
+    if (item.mergeWith) {
+      const soul = (await readFileIfExists(item.mergeWith)) ?? '';
+      const ident = (await readFileIfExists(item.src)) ?? '';
+      await atomicWrite(item.dst, identity.mergeSoulIdentity(soul, ident));
+    } else if (item.mergeWith === '') {
+      const ident = (await readFileIfExists(item.src)) ?? '';
+      await atomicWrite(item.dst, identity.mergeSoulIdentity('', ident));
+    } else if (item.category === 'core' && path.basename(item.dst) === 'AGENTS.md') {
+      const raw = (await readFileIfExists(item.src)) ?? '';
+      await atomicWrite(item.dst, applyPronounRules(raw, pronounRules).text);
+    } else {
+      await fs.copyFile(item.src, item.dst);
+    }
     copied.push(item);
     if (item.category === 'core') {
       const text = (await readFileIfExists(item.dst)) ?? '';

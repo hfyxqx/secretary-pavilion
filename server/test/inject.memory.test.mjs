@@ -4,10 +4,10 @@ import { useTempData, loadTempConfig } from './helpers.mjs';
 
 const dataDir = useTempData();
 
-test('注入层：五件固定顺序 + 每文件字符上限 + 占位不注入', async () => {
+test('注入层：四件固定顺序 + 每文件字符上限 + 占位不注入', async () => {
   await loadTempConfig(dataDir);
   const { getConfig } = await import('../src/config.js');
-  getConfig().consciousness.injectionLimits = { 'SOUL.md': 10, 'AGENTS.md': 20, 'USER.md': 5, 'MEMORY.md': 8, 'IDENTITY.md': 4 };
+  getConfig().consciousness.injectionLimits = { 'SOUL.md': 10, 'AGENTS.md': 20, 'USER.md': 5, 'MEMORY.md': 8 };
   const identity = await import('../src/identity.js');
   const { ensureSkeleton } = await import('../src/consciousness/bootstrap.js');
   await ensureSkeleton();
@@ -15,26 +15,37 @@ test('注入层：五件固定顺序 + 每文件字符上限 + 占位不注入',
   await identity.writeDoc('AGENTS.md', 'A'.repeat(50), 'replace');
   await identity.writeDoc('USER.md', 'U'.repeat(50), 'replace');
   await identity.writeDoc('MEMORY.md', 'M'.repeat(50), 'replace');
-  await identity.writeDoc('IDENTITY.md', 'I'.repeat(50), 'replace');
   const injection = await identity.composeInjection();
   assert.deepEqual(
     injection.parts.map((p) => p.file),
-    ['SOUL.md', 'AGENTS.md', 'USER.md', 'MEMORY.md', 'IDENTITY.md'],
+    ['SOUL.md', 'AGENTS.md', 'USER.md', 'MEMORY.md'],
   );
   const { estimateTokens } = await import('../src/util.js');
   for (const p of injection.parts) {
-    assert.ok(estimateTokens(p.text) <= p.limit, `${p.file} 超 token 上限`);
+    if (p.file === 'AGENTS.md') {
+      assert.equal(p.baseline, true, 'AGENTS.md 必须带内置基线');
+      assert.ok(p.customTokens <= p.limit, 'AGENTS.md 用户自定义部分超 token 上限');
+    } else {
+      assert.ok(estimateTokens(p.text) <= p.limit, `${p.file} 超 token 上限`);
+    }
   }
   const flags = Object.fromEntries(injection.parts.map((p) => [p.file, p.truncated]));
   // 50 个 ASCII 字符 ≈ 15 token：AGENTS 上限 20 token 不超，按 token 语义不应截断（旧字符语义会切）
-  assert.deepEqual(flags, { 'SOUL.md': true, 'AGENTS.md': false, 'USER.md': true, 'MEMORY.md': true, 'IDENTITY.md': true });
+  assert.deepEqual(flags, { 'SOUL.md': true, 'AGENTS.md': false, 'USER.md': true, 'MEMORY.md': true });
   const agents = injection.parts.find((p) => p.file === 'AGENTS.md');
-  assert.equal(agents.chars, 50);
+  assert.equal(agents.customChars, 50);
+  assert.ok(agents.text.includes('API 代理 / 中继'));
+  assert.ok(agents.text.includes('像当前 agent 软件内置的智能体一样行动'));
+  assert.ok(agents.text.includes('禁止自行执行永久删除命令'));
 
-  // 占位文档不注入
+  // 占位文档不注入；AGENTS.md 即使为空也始终带内置基线
   await identity.writeDoc('SOUL.md', '# 人格\n\n（空。由秘书阁在运行时整理。）\n', 'replace');
+  await identity.writeDoc('AGENTS.md', '# 运行准则\n\n（空。由秘书阁在运行时整理。）\n', 'replace');
   const injection2 = await identity.composeInjection();
   assert.ok(!injection2.parts.some((p) => p.file === 'SOUL.md'));
+  const agentsEmpty = injection2.parts.find((p) => p.file === 'AGENTS.md');
+  assert.ok(agentsEmpty && agentsEmpty.text.includes('API 代理 / 中继'));
+  assert.equal(agentsEmpty.customChars, 0);
 });
 
 test('注入是每轮无条件的（不依赖 unified 是否存在）', async () => {

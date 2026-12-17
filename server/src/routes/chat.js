@@ -19,11 +19,20 @@ export async function chatRoutes(req, res, url) {
   }
 
   if ((pathname === '/v1/models' || pathname === '/models') && req.method === 'GET') {
-    const cfg = getConfig();
-    sendJSON(res, 200, {
-      object: 'list',
-      data: [{ id: cfg.upstream.model, object: 'model', owned_by: 'secretary-pavilion' }],
-    });
+    const { proxyModelObject } = await import('../modelCatalog.js');
+    const model = await proxyModelObject();
+    sendJSON(res, 200, { object: 'list', data: [model] });
+    return true;
+  }
+  const modelDetail = /^\/(?:v1\/)?models\/([^/]+)$/.exec(pathname);
+  if (modelDetail && req.method === 'GET') {
+    const wanted = decodeURIComponent(modelDetail[1]);
+    const { isActiveModelId, proxyModelObject } = await import('../modelCatalog.js');
+    if (!(await isActiveModelId(wanted))) {
+      sendError(res, 404, `模型不存在: ${wanted}`, 'not_found');
+      return true;
+    }
+    sendJSON(res, 200, await proxyModelObject());
     return true;
   }
   if ((pathname === '/v1/chat/completions' || pathname === '/chat/completions') && req.method === 'POST') {

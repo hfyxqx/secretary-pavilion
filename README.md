@@ -22,7 +22,9 @@
 
 双击桌面快捷方式「秘书阁」（或仓库根目录 `start-all.bat`）：
 
-- 启动：代理（18787）→ 管理端窗口；首次打开进入分步引导（接入模型 → 确认意识 → 连设备 → 保存自我介绍 → 收手 → 第二台设备 → 远程访问）
+- 桌面快捷方式经隐藏 VBS 启动：不弹 cmd 控制台，启动进度显示在 Electron 窗口里
+- 启动：代理（18787）→ 管理端窗口；首次打开进入 6 步引导（全流程概览 → 接入模型 API → 意识引擎 → 引擎查看 → 导入已有意识 → 连接第一台 agent）
+- 关闭管理端窗口只会折叠到任务栏托盘，代理继续运行；右键托盘可选择「仅关闭窗口」或「彻底关闭（同时停止代理）」
 - 已运行的服务会自动跳过，不会重复启动；开发调试需要 mock 时用 `start-all.bat --with-mock`
 - 日志写入 `logs/`；停止全部服务运行 `stop-all.bat`
 - 首次使用若管理端依赖缺失会自动安装（npmmirror 镜像）
@@ -50,13 +52,14 @@ mock 上游触发词：`run:desktop`、`run:phone`、`run:both`。
 ### 独立知识库（Obsidian，与系统实例隔离）
 
 ```powershell
-powershell -ExecutionPolicy Bypass -File scripts\setup-obsidian.ps1   # 复制应用副本 + 生成独立档案
+powershell -ExecutionPolicy Bypass -File scripts\setup-obsidian.ps1   # 准备项目自带副本 + 独立档案
 scripts\open-vault.bat                                                # 打开 data\wiki
 ```
 
-- 应用副本在 `tools\obsidian\`，独立配置档案在 `data\obsidian\User\`（启动器重定向 USERPROFILE/APPDATA/TEMP）
+- 运行期只使用项目自己的 `tools\obsidian\`（不读不写系统安装目录或固定盘符）；独立配置档案在 `data\obsidian\User\`（启动器重定向 USERPROFILE/APPDATA/TEMP）
+- `setup-obsidian.ps1` 会优先复用已有的 `tools\obsidian\`；副本缺失时自动探测本机已安装的 Obsidian，探测不到可用 `-AppSource "<Obsidian目录>"` 指定
 - 不读写系统 `%APPDATA%\obsidian`，不登记、不触碰你已有的 vault，可与系统 Obsidian 同时运行
-- Obsidian 升级：用新版来源重跑 `setup-obsidian.ps1 -Force`
+- Obsidian 升级：用新版来源重跑 `setup-obsidian.ps1 -AppSource "<Obsidian目录>" -Force`
 
 ## 管理端（Electron）
 
@@ -66,7 +69,7 @@ npm install
 npm run dev
 ```
 
-页面（三组）：日常（概览 / 对话 / 它记得什么）、接入（设备与工具 / 模型 / 远程访问）、维护（它是谁 / 知识库 / 运维 / 迁移 / 设置）；首次使用走分步引导。
+页面（三组）：日常（概览 / 对话 / 它记得什么）、接入（设备与工具 / Skill 书架 / 模型 / 远程访问）、维护（它是谁 / 知识库 / 运维 / 迁移 / 设置）；首次使用走分步引导。
 
 ## 接真实模型
 
@@ -98,7 +101,7 @@ API Key 建议走环境变量（`UPSTREAM_API_KEY`），也可在配置页直接
 六部件已全部落地（A 原文存储 / B 注入 / C 蒸馏 / D 检索 / E 知识库双向维护 / F 运维）：
 
 - **A 会话原文（唯一事实源）**：`transcript_events` 只追加；`session_nodes` 逻辑会话（归档/固定/闲置时间）；两种归档——`session_transcript_archives`（zstd + sha256，reason=deleted|archived）与 `session_transcript_cold_archives`（大会话分片）；`session_transcript_index_state` 续接。删除 = 先压档再移除事件（可恢复）；归档 ≠ 删除；**cron/subagent 会话只归档不删**。
-- **B 注入层**：SOUL→AGENTS→USER→MEMORY→IDENTITY **每轮无条件注入**，带每文件字符上限（4k/16k/2k/4k/500）；统一提示词只负责“手/环境”部分（meta v3）。核心文档唯一写入口 `memoryWrite`：一条一事、不写推导、查重、不加日期、超上限淘汰最旧并回报；三入口（梦境晋级 / `记住：` / 手动按钮）格式一致。
+- **B 注入层**：SOUL→AGENTS→USER→MEMORY **每轮无条件注入**，带每文件字符上限（4k/16k/2k/4k）；统一提示词只负责“手/环境”部分（meta v3）。核心文档唯一写入口 `memoryWrite`：一条一事、不写推导、查重、不加日期、超上限淘汰最旧并回报；三入口（梦境晋级 / `记住：` / 手动按钮）格式一致。
 - **C 蒸馏层**：`memory/YYYY-MM-DD.md` 每日原日志 → `.dreams/session-corpus/` 语料切片（近两天 user/assistant，滤 cron）→ **Light / REM / Deep 三段**（各自落盘 `memory/dreaming/*`），候选带 confidence 与证据（文件:行号）；证据不可解析或低于阈值不晋级；**宁可空跑（Promoted 0）**；每周日 22:00 画像回顾。
 - **D 检索层**：索引源严格限定为 `transcript_events`（sessions）与知识库独有分区（10/30/40/45/50）——**20-对话/daily/dreaming/corpus/核心文档不入索引**；已归档会话**保留索引并标注 `archived`**（有意设计：已结束的对话最需要被回顾，同权召回）。400/80 token 分块；FTS5(trigram)+触发器 + 向量通道（sqlite-vec vec0，缺失自动回退 BLOB+余弦；嵌入默认 Ollama bge-m3，可配 OpenAI 兼容端点；**vec0 扩展缺失时首次启动后台自动下载**——Windows，`consciousness.vector.autofetch=false` 或环境变量 `SECRETARY_VEC_AUTOFETCH=0` 可关，失败 24h 内不重试，也可手动 `npm run fetch:sqlite-vec`；`SECRETARY_VEC_DLL` 可指定自定义扩展路径）；meta（model/dims/chunkingVersion/scopeHash）变更即全量重建；**召回 = 向量 → FTS → MEMORY 判断 → 回原文**（已归档/已删明确标注）；索引去尸 + 孤儿向量行清理。
 - **E 知识库与双向维护**：唯一写入网关（uid → 校验 → 落盘 → 注册表 → 事件流）；`vault/90-系统/{Registry,Events,Logs,Health,reports,Vectors}`；**规则层 `00-规则/`**（`_index/权限/触发/命名/分区规则/synthesis-rules/retention` 七个权威文件，由 bootstrap 播种）与各分区四行 README 指针——规则/README **不入索引、不参与注册表与 lint**；20-对话 导出按规则（**导出日命名**、`uid/type/source/created/session_id/archived` frontmatter、`🧑 用户/🌙 智能体` 正文）；45-派生分 `Synthesis/`（跨素材）与 `Memory/`（预留）。每日维护链：事件消费 → 六步（补漏 → 双向对齐（**外部删 20-对话 md → 会话压档后从原文移除**；去残留/重复/孤儿）→ 注册表自愈 → 去空段 → 索引去尸 → 主题派生（**≥2 个可解析源 uid**、每轮限 N 页））→ **结构 lint（只报告）**。

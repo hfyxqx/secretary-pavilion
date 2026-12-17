@@ -4,6 +4,7 @@ import { renderOverview } from './views/overview.js';
 import { renderSessions } from './views/sessions.js';
 import { renderMemory } from './views/memory.js';
 import { renderDevices } from './views/devices.js';
+import { renderSkills } from './views/skills.js';
 import { renderModel } from './views/model.js';
 import { renderIdentity } from './views/identity.js';
 import { renderSettings } from './views/settings.js';
@@ -17,6 +18,7 @@ export type PageKey =
   | 'sessions'
   | 'memory'
   | 'devices'
+  | 'skills'
   | 'model'
   | 'access'
   | 'identity'
@@ -40,7 +42,7 @@ export interface PageDef {
 
 export const GROUPS: Array<{ key: 'daily' | 'connect' | 'maintain'; label: string; pages: PageKey[] }> = [
   { key: 'daily', label: '日常', pages: ['overview', 'sessions', 'memory'] },
-  { key: 'connect', label: '接入', pages: ['devices', 'model', 'access'] },
+  { key: 'connect', label: '接入', pages: ['devices', 'skills', 'model', 'access'] },
   { key: 'maintain', label: '维护', pages: ['identity', 'kb', 'ops', 'migrate', 'settings'] },
 ];
 
@@ -49,6 +51,7 @@ export const PAGES: PageDef[] = [
   { key: 'sessions', label: '对话', title: '对话', sub: '代理替你存下的完整对话，能查、能归档、能恢复', render: renderSessions },
   { key: 'memory', label: '它记得什么', title: '它记得什么', sub: '找东西、看每日记忆、手动记一条', render: renderMemory },
   { key: 'devices', label: '设备与工具', title: '设备与工具', sub: '有哪些设备在线、每台伸过来哪些工具、怎么再接一台', render: renderDevices },
+  { key: 'skills', label: 'Skill 书架', title: 'Skill 书架', sub: '收着你想留下的技能，也能传给接入的 agent 软件', render: renderSkills },
   { key: 'model', label: '模型', title: '模型', sub: '它用哪个模型、连不连得上', render: renderModel },
   { key: 'access', label: '远程访问', title: '远程访问', sub: '出门在外也能连上代理', render: renderAccessPage2 },
   { key: 'identity', label: '它是谁', title: '它是谁', sub: '人格、身份、做事准则，以及它对外说的话', render: renderIdentity },
@@ -75,6 +78,7 @@ const NAV_ICONS: Record<PageKey, IconName> = {
   sessions: 'sessions',
   memory: 'memory',
   devices: 'devices',
+  skills: 'skills',
   model: 'model',
   access: 'access',
   identity: 'identity',

@@ -235,6 +235,47 @@ export async function runDailyMaintenance({ date = todayStr(), dryRun = false } 
     result.steps.lint = { ok: false, error: e.message };
   }
 
+  // 5c) 归属筛选待规范汇总（只读记录，不改文档）
+  try {
+    const { summarizeDeferred } = await import('../handOwnership.js');
+    const sum = await summarizeDeferred();
+    result.steps.ownership = { ok: true, total: sum.total, distinct: sum.distinct, top: sum.top.slice(0, 5) };
+  } catch (e) {
+    result.steps.ownership = { ok: false, error: e.message };
+  }
+
+  // 5d) 文档事实校验：路径存在性 / 工具名是否在可用清单（只记录不改文档）
+  try {
+    const { runDocChecks } = await import('../docChecks.js');
+    const checks = await runDocChecks({ write: !dryRun });
+    result.steps.docChecks = {
+      ok: true,
+      pathsChecked: checks.pathsChecked,
+      toolsChecked: checks.toolsChecked,
+      findings: checks.findings.length,
+      counts: checks.counts,
+    };
+  } catch (e) {
+    result.steps.docChecks = { ok: false, error: e.message };
+  }
+
+  // 5e) 文档整理建议：模型批量判断疑点，只写 notes/doc-suggestions.md，不改文档
+  try {
+    const { runSuggestionReview } = await import('./docSuggestions.js');
+    result.steps.suggestions = await runSuggestionReview({ date, dryRun });
+  } catch (e) {
+    result.steps.suggestions = { ok: false, error: e.message };
+  }
+
+  // 5f) 文档整理预览（只读：有多少可搬运/可清理项，等用户确认后走管理接口执行）
+  try {
+    const { previewNormalization } = await import('./docNormalize.js');
+    const prev = await previewNormalization();
+    result.steps.normalizePreview = { ok: true, pending: prev.changes.length, summary: prev.summary };
+  } catch (e) {
+    result.steps.normalizePreview = { ok: false, error: e.message };
+  }
+
   // 6) 主题派生（每轮限 N 页）
   try {
     const maxPages = Math.max(0, Number(getConfig().consciousness?.knowledge?.themesPerRun) || 0);

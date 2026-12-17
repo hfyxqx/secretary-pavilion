@@ -9,6 +9,7 @@ export type IconName =
   | 'sessions'
   | 'memory'
   | 'devices'
+  | 'skills'
   | 'model'
   | 'access'
   | 'identity'
@@ -46,6 +47,14 @@ const DEVICES =
   '<line x1="4" y1="12.4" x2="7.8" y2="12.4"/>' +
   '<rect x="11.2" y="5.4" width="3.6" height="7.8" rx="1"/>' +
   '<line x1="12.3" y1="11.3" x2="13.7" y2="11.3"/>' +
+  '</svg>';
+
+const SKILLS =
+  '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">' +
+  '<rect x="2.4" y="3" width="3.1" height="9.4" rx="0.8"/>' +
+  '<rect x="6.6" y="3" width="3.1" height="9.4" rx="0.8"/>' +
+  '<path d="M10.8 4.1l2.4-.5 1.7 8.8-2.4.5z"/>' +
+  '<line x1="2" y1="13.3" x2="14" y2="13.3"/>' +
   '</svg>';
 
 const MODEL =
@@ -107,6 +116,7 @@ const ICONS: Record<IconName, string> = {
   sessions: SESSIONS,
   memory: MEMORY,
   devices: DEVICES,
+  skills: SKILLS,
   model: MODEL,
   access: ACCESS,
   identity: IDENTITY,

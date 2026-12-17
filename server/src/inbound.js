@@ -88,21 +88,26 @@ export function handlePoll(endId, res, waitSec) {
   });
 }
 
-// 向某端派发一批调用，返回 Map<callId, result>
+// 向某端派发一批调用，返回 [{ callId, result }]
 export async function dispatchBatch(endId, tasks) {
   const cfg = getConfig();
   const timeoutMs = cfg.toolTimeoutMs || 60000;
-  const waiting = tasks.map(
-    (t) =>
+  if (!Array.isArray(tasks) || !tasks.length) return [];
+  const waiting = [];
+  // 先把整批任务都放进队列，再投递一次：同一端多工具不会被拆成多次轮询
+  let q = queues.get(endId);
+  if (!q) queues.set(endId, (q = []));
+  for (const t of tasks) {
+    const callId = genId('c');
+    const task = {
+      callId,
+      sessionId: t.sessionId,
+      tool: t.tool,
+      args: t.args,
+      deadline: Date.now() + timeoutMs,
+    };
+    waiting.push(
       new Promise((resolve) => {
-        const callId = genId('c');
-        const task = {
-          callId,
-          sessionId: t.sessionId,
-          tool: t.tool,
-          args: t.args,
-          deadline: Date.now() + timeoutMs,
-        };
         const timer = setTimeout(() => {
           waiters.delete(callId);
           finished.add(callId);
@@ -110,13 +115,16 @@ export async function dispatchBatch(endId, tasks) {
         }, timeoutMs);
         if (timer.unref) timer.unref();
         waiters.set(callId, { resolve, timer, task });
-        let q = queues.get(endId);
-        if (!q) queues.set(endId, (q = []));
-        q.push(task);
-        deliver(endId);
-        t.onCallId?.(callId, task);
       }),
-  );
+    );
+    q.push(task);
+    try {
+      t.onCallId?.(callId, task);
+    } catch {
+      // 进度回调失败不影响派发
+    }
+  }
+  deliver(endId);
   const results = await Promise.all(waiting);
   return results;
 }

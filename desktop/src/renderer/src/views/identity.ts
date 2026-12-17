@@ -21,8 +21,8 @@ import {
 
 const DOCS: Array<{ file: string; label: string }> = [
   { file: 'SOUL.md', label: '人格' },
-  { file: 'IDENTITY.md', label: '身份' },
   { file: 'AGENTS.md', label: '做事准则' },
+  { file: 'tools.md', label: '软件提示词' },
   { file: 'DREAMS.md', label: '整理日志' },
 ];
 
@@ -57,6 +57,7 @@ interface CaptureRec {
 
 interface PromptsInfo {
   unified?: string;
+  source?: string;
   meta?: { generatedAt?: number } | null;
   captures?: Record<string, CaptureRec>;
 }
@@ -78,6 +79,22 @@ interface ReplacementResult {
   ok?: boolean;
   replacement?: string;
   original?: string;
+  error?: string;
+}
+
+interface AnalyzeSegment {
+  text?: string;
+  zh?: string;
+  rewrite?: string;
+  rewriteZh?: string;
+  keep?: boolean;
+  label?: string;
+}
+
+interface AnalyzeResult {
+  ok?: boolean;
+  segments?: AnalyzeSegment[];
+  software?: string;
   error?: string;
 }
 
@@ -184,6 +201,57 @@ function isPlaceholderText(text: string): boolean {
 }
 
 import { collapseContext, lineDiff, renderDiff } from '../diff.js';
+
+interface ToolSection {
+  title: string;
+  start: number;
+  end: number;
+}
+
+/** 只把带 `<!-- key: ... -->` 标记的顶层分节当软件分节；软件正文自带的 `## 小标题` 不算。 */
+function parseToolSections(text: string): ToolSection[] {
+  const out: ToolSection[] = [];
+  const re = /^## ([^\n]*)\n<!-- key: ([^\n]+) -->[ \t]*$/gm;
+  for (const m of text.matchAll(re)) {
+    const start = m.index ?? 0;
+    out.push({ title: m[1].trim() || m[2].trim(), start, end: start + m[0].length });
+  }
+  return out;
+}
+
+/** textarea 折行后没法按行号算位置：用同宽同字体的隐藏镜像量出目标偏移所在高度。 */
+function scrollTextareaToLine(ta: HTMLTextAreaElement, start: number, end: number): void {
+  const cs = getComputedStyle(ta);
+  const padLeft = parseFloat(cs.paddingLeft) || 0;
+  const padRight = parseFloat(cs.paddingRight) || 0;
+  const mirror = document.createElement('div');
+  Object.assign(mirror.style, {
+    position: 'absolute',
+    visibility: 'hidden',
+    left: '-9999px',
+    top: '0',
+    width: `${Math.max(0, ta.clientWidth - padLeft - padRight)}px`,
+    fontFamily: cs.fontFamily,
+    fontSize: cs.fontSize,
+    fontWeight: cs.fontWeight,
+    fontStyle: cs.fontStyle,
+    lineHeight: cs.lineHeight,
+    letterSpacing: cs.letterSpacing,
+    whiteSpace: 'pre-wrap',
+    overflowWrap: 'break-word',
+    tabSize: cs.tabSize,
+  });
+  mirror.appendChild(document.createTextNode(ta.value.slice(0, start)));
+  const marker = document.createElement('span');
+  marker.textContent = '\u200b';
+  mirror.appendChild(marker);
+  document.body.appendChild(mirror);
+  const y = marker.offsetTop;
+  document.body.removeChild(mirror);
+  ta.focus({ preventScroll: true });
+  ta.setSelectionRange(start, end);
+  ta.scrollTop = Math.max(0, y - 8);
+}
 
 function docByFile(file: string): { file: string; label: string } {
   return DOCS.find((d) => d.file === file) ?? DOCS[0];
@@ -301,10 +369,42 @@ async function renderDocs(body: HTMLElement, initialFile: string | undefined, ho
       editor.appendChild(warn);
     }
 
+    const jumpRow = d.file === 'tools.md' ? el('div', { class: 'doc-jump' }) : null;
+    if (jumpRow) editor.appendChild(jumpRow);
+
     const ta = el('textarea', { rows: '18', style: 'font-family:var(--mono);margin-top:12px' });
     ta.value = original;
     ta.setAttribute('spellcheck', 'false');
     editor.appendChild(ta);
+
+    if (jumpRow) {
+      let activeIdx = -1;
+      let signature = '';
+      const paintJump = (): void => {
+        const sections = parseToolSections(ta.value);
+        const sig = sections.map((s) => s.title).join('\n');
+        if (sig === signature) return;
+        signature = sig;
+        if (activeIdx >= sections.length) activeIdx = -1;
+        jumpRow.replaceChildren();
+        jumpRow.style.display = sections.length ? '' : 'none';
+        if (!sections.length) return;
+        jumpRow.appendChild(el('span', { class: 'muted', style: 'font-size:12px' }, '跳到分节'));
+        sections.forEach((s, i) => {
+          const chip = el('button', { class: `chip${i === activeIdx ? ' active' : ''}`, type: 'button', title: s.title }, esc(s.title));
+          chip.addEventListener('click', () => {
+            const fresh = parseToolSections(ta.value)[i];
+            if (!fresh) return;
+            activeIdx = i;
+            for (const b of jumpRow.querySelectorAll('.chip')) b.classList.toggle('active', b === chip);
+            scrollTextareaToLine(ta, fresh.start, fresh.end);
+          });
+          jumpRow.appendChild(chip);
+        });
+      };
+      ta.addEventListener('input', paintJump);
+      paintJump();
+    }
 
     const row = el('div', { class: 'row', style: 'margin-top:12px' });
     const save = button('保存', 'primary', () => void saveDoc());
@@ -487,16 +587,105 @@ async function renderUnified(body: HTMLElement, hooks: PageHooks): Promise<void>
     const pre = el('div', { class: 'pre', style: 'margin-top:8px;max-height:140px' });
     pre.textContent = rec.content || '';
     block.appendChild(pre);
+    const analyzeBtn = button('分析并提取保存段', 'ghost');
+    analyzeBtn.style.marginTop = '8px';
+    analyzeBtn.style.fontSize = '12px';
+    analyzeBtn.style.padding = '3px 9px';
+    const analyzeHost = el('div');
+    block.appendChild(analyzeBtn);
+    block.appendChild(analyzeHost);
+    analyzeBtn.addEventListener('click', () => void runAnalyze(end, rec.software || '', analyzeBtn, analyzeHost));
     left.appendChild(block);
+  }
+
+  async function runAnalyze(
+    end: string,
+    software: string,
+    btn: HTMLButtonElement,
+    host: HTMLElement,
+  ): Promise<void> {
+    btn.disabled = true;
+    btn.textContent = '分析中…';
+    host.replaceChildren(skeleton('detail', 2));
+    const res = await safeApi<AnalyzeResult>('/v1/admin/prompts/analyze', 'POST', { end });
+    if (stale()) return;
+    btn.disabled = false;
+    btn.textContent = '重新分析并提取';
+    host.replaceChildren();
+    if (!res.ok || res.data?.error) {
+      host.appendChild(note(res.data?.error || res.error || '分析失败', 'err'));
+      return;
+    }
+    const segments = Array.isArray(res.data?.segments) ? res.data!.segments! : [];
+    if (!segments.length) {
+      host.appendChild(note('没有分析出可保存的段落。'));
+      return;
+    }
+    const box = el('div', { class: 'card', style: 'margin-top:10px;padding:10px' });
+    const rows: Array<{ check: HTMLInputElement; ta: HTMLTextAreaElement }> = [];
+    for (const seg of segments) {
+      const row = el('div', { style: 'margin-top:8px' });
+      const head = el('div', { class: 'row', style: 'align-items:center;gap:6px;flex-wrap:wrap' });
+      const check = el('input', { type: 'checkbox' });
+      check.checked = seg.keep !== false;
+      head.appendChild(check);
+      head.appendChild(el('span', { class: 'tag' }, esc(seg.label || '段落')));
+      if (seg.zh && seg.zh !== seg.text) {
+        head.appendChild(el('span', { class: 'muted', style: 'font-size:11.5px' }, esc(seg.zh.slice(0, 120))));
+      }
+      row.appendChild(head);
+      const ta = el('textarea', { rows: '2', spellcheck: 'false' });
+      ta.style.width = '100%';
+      ta.style.marginTop = '4px';
+      ta.style.fontSize = '12px';
+      ta.value = String((seg.rewrite && seg.rewrite.trim()) || seg.text || '');
+      row.appendChild(ta);
+      rows.push({ check, ta });
+      box.appendChild(row);
+    }
+    const out = el('div', { style: 'margin-top:8px' });
+    const save = button('保存为已确认段落', 'primary');
+    save.addEventListener('click', async () => {
+      const parts = rows
+        .filter((r) => r.check.checked)
+        .map((r) => r.ta.value.trim())
+        .filter(Boolean);
+      if (!parts.length) {
+        out.replaceChildren(note('至少勾选并填写一段再保存。', 'err'));
+        return;
+      }
+      const header = `## ${end} 端${software ? `（客户端：${software}）` : ''}\n\n`;
+      save.disabled = true;
+      save.textContent = '保存中…';
+      const put = await safeApi(`/v1/admin/prompts/keep?end=${encodeURIComponent(end)}`, 'PUT', {
+        end,
+        content: header + parts.join('\n\n'),
+      });
+      if (stale()) return;
+      save.disabled = false;
+      save.textContent = '保存为已确认段落';
+      if (!put.ok) {
+        out.replaceChildren(note(put.error || '保存失败', 'err'));
+        return;
+      }
+      toast('已保存到「已确认保存的段落」');
+      rerender();
+    });
+    box.appendChild(save);
+    box.appendChild(out);
+    host.appendChild(box);
   }
 
   const meta = info.meta ?? null;
   const unified = info.unified || '';
+  const toolsManaged = info.source === 'tools';
   right.appendChild(
     el(
       'div',
       { class: 'muted', style: 'font-size:12px' },
-      esc(meta?.generatedAt ? `生成于 ${fmtTime(meta.generatedAt)}` : '还没有生成过'),
+      toolsManaged
+        ? '来自核心文档 tools.md（按接入的软件分节记录，引导/导入流程维护）'
+        : esc(meta?.generatedAt ? `生成于 ${fmtTime(meta.generatedAt)}` : '还没有生成过'),
     ),
   );
   if (unified.trim()) {
@@ -507,8 +696,12 @@ async function renderUnified(body: HTMLElement, hooks: PageHooks): Promise<void>
     right.appendChild(emptyState('还没有生成过统一提示词。'));
   }
   const btnRow = el('div', { class: 'row', style: 'margin-top:12px' });
-  const unifyBtn = button('重新生成', 'primary', () => void runUnify(unifyBtn));
-  btnRow.appendChild(unifyBtn);
+  if (toolsManaged) {
+    btnRow.appendChild(note('tools.md 由接入/导入流程维护，这里的「重新生成」不会覆盖它；要改请到「它是谁」的软件提示词页签编辑。'));
+  } else {
+    const unifyBtn = button('重新生成', 'primary', () => void runUnify(unifyBtn));
+    btnRow.appendChild(unifyBtn);
+  }
   right.appendChild(btnRow);
 
   const keepCard = card('已确认保存的段落');

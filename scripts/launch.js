@@ -71,12 +71,21 @@ function startAdmin() {
   }
   const out = fs.openSync(path.join(logDir, 'admin.log'), 'a');
   // dev：与根 package.json#app 同一启动口径（`start` = electron-vite preview，需要先 build；start-all 从不 build）
-  const child = spawn('cmd.exe', ['/c', 'npm --prefix desktop run dev'], {
-    cwd: root,
-    detached: true,
-    stdio: ['ignore', out, out],
-    windowsHide: true,
-  });
+  // 直接 node electron-vite，避免多一层 cmd/npm 控制台窗口；输出仍写 logs/admin.log。
+  const electronVite = path.join(root, 'desktop', 'node_modules', 'electron-vite', 'bin', 'electron-vite.js');
+  const child = fs.existsSync(electronVite)
+    ? spawn(process.execPath, [electronVite, 'dev'], {
+        cwd: path.join(root, 'desktop'),
+        detached: true,
+        stdio: ['ignore', out, out],
+        windowsHide: true,
+      })
+    : spawn('cmd.exe', ['/c', 'npm --prefix desktop run dev'], {
+        cwd: root,
+        detached: true,
+        stdio: ['ignore', out, out],
+        windowsHide: true,
+      });
   child.unref();
   const pids = loadPids();
   pids.admin = child.pid;
@@ -108,6 +117,29 @@ function isAlive(pid) {
   } catch {
     return false;
   }
+}
+
+function commandLineOf(pid) {
+  try {
+    if (process.platform === 'win32') {
+      const r = spawnSync(
+        'powershell.exe',
+        ['-NoProfile', '-NonInteractive', '-Command', `(Get-CimInstance Win32_Process -Filter "ProcessId=${pid}").CommandLine`],
+        { encoding: 'utf8', timeout: 4000 },
+      );
+      return String(r.stdout || '');
+    }
+    const r = spawnSync('ps', ['-p', String(pid), '-o', 'command='], { encoding: 'utf8', timeout: 3000 });
+    return String(r.stdout || '');
+  } catch {
+    return '';
+  }
+}
+
+/** pids.json 可能过期：只把确实是 electron-vite / desktop 管理端进程的 PID 当作已在运行。 */
+function isAdminProcess(pid) {
+  const cmd = commandLineOf(pid);
+  return /electron-vite|electron\.exe|desktop[\\/].*electron|npm.*desktop/i.test(cmd);
 }
 
 async function maybeStart(name, port, argv, label) {
@@ -142,8 +174,18 @@ async function main() {
 
   if (withAdmin) {
     const pids = loadPids();
-    if (isAlive(pids.admin)) console.log('管理端进程存活，跳过');
-    else startAdmin();
+    if (isAlive(pids.admin) && isAdminProcess(pids.admin)) {
+      // 管理端可能已折叠在托盘：写一个“显示窗口”请求，由 Electron 主进程监听并唤出。
+      const focusFile = path.join(runDir, 'focus.request');
+      try {
+        fs.writeFileSync(focusFile, String(Date.now()));
+        console.log('管理端已在运行，已请求显示窗口');
+      } catch {
+        console.log('管理端进程存活，跳过');
+      }
+    } else {
+      startAdmin();
+    }
   }
 
   console.log('');

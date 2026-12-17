@@ -1,5 +1,5 @@
 import crypto from 'node:crypto';
-import { getConfig, upstreamApiKey } from './config.js';
+import { activeUpstream, upstreamApiKey } from './config.js';
 import { iterateUpstreamSSE } from './sse.js';
 
 function sessionHeaderValue(sessionKey) {
@@ -8,33 +8,33 @@ function sessionHeaderValue(sessionKey) {
 }
 
 // 统一构造上游请求头：密钥、自定义附加头、OpenCode Go 会话头适配
-export function buildUpstreamHeaders(sessionKey) {
-  const cfg = getConfig();
+export function buildUpstreamHeaders(sessionKey, entry = activeUpstream()) {
   const h = { 'Content-Type': 'application/json' };
-  const key = upstreamApiKey();
+  const key = upstreamApiKey(entry);
   if (key) h.Authorization = `Bearer ${key}`;
-  const extra = cfg.upstream?.extraHeaders;
+  const extra = entry?.extraHeaders;
   if (extra && typeof extra === 'object') {
     for (const [k, v] of Object.entries(extra)) {
       if (typeof k === 'string' && k.trim() && v !== undefined && v !== null) h[k.trim()] = String(v);
     }
   }
-  if (/opencode/i.test(cfg.upstream?.baseUrl || '') && !h['x-opencode-session']) {
+  if (/opencode/i.test(entry?.baseUrl || '') && !h['x-opencode-session']) {
     h['x-opencode-session'] = sessionHeaderValue(sessionKey);
   }
   return h;
 }
 
-export function upstreamBaseUrl() {
-  const base = (getConfig().upstream.baseUrl || '').replace(/\/+$/, '');
+export function upstreamBaseUrl(entry = activeUpstream()) {
+  const base = (entry?.baseUrl || '').replace(/\/+$/, '');
   return base;
 }
 
 export async function callUpstreamStream(body, { signal, sessionKey } = {}) {
-  const url = `${upstreamBaseUrl()}/chat/completions`;
+  const entry = activeUpstream();
+  const url = `${upstreamBaseUrl(entry)}/chat/completions`;
   const res = await fetch(url, {
     method: 'POST',
-    headers: buildUpstreamHeaders(sessionKey),
+    headers: buildUpstreamHeaders(sessionKey, entry),
     body: JSON.stringify({ ...body, stream: true }),
     signal,
   });
@@ -48,10 +48,10 @@ export async function callUpstreamStream(body, { signal, sessionKey } = {}) {
 }
 
 export async function callUpstreamOnce(messages, opts = {}) {
-  const cfg = getConfig();
-  const url = `${upstreamBaseUrl()}/chat/completions`;
+  const entry = opts.entry || activeUpstream();
+  const url = `${upstreamBaseUrl(entry)}/chat/completions`;
   const body = {
-    model: opts.model || cfg.upstream.model,
+    model: opts.model || entry?.model,
     messages,
     stream: false,
     temperature: opts.temperature ?? 0,
@@ -62,7 +62,7 @@ export async function callUpstreamOnce(messages, opts = {}) {
   try {
     const res = await fetch(url, {
       method: 'POST',
-      headers: buildUpstreamHeaders(opts.sessionKey),
+      headers: buildUpstreamHeaders(opts.sessionKey, entry),
       body: JSON.stringify(body),
       signal: controller.signal,
     });

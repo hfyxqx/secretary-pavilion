@@ -1,0 +1,13 @@
+{
+  "id": "operit",
+  "name": "Operit",
+  "agent": "operit",
+  "host": "0.0.0.0",
+  "port": 8765,
+  "token": "换成一段足够长的随机串",
+  "skillsDir": "/sdcard/Download/Operit/skills",
+  "roots": ["/sdcard/Download/Operit"],
+  "allowExec": true,
+  "execTimeoutMs": 60000,
+  "cwd": "/sdcard/Download/Operit"
+}

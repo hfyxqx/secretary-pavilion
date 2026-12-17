@@ -27,7 +27,7 @@ export function snapshotDir() {
 }
 
 export function coreDocFiles() {
-  return ['SOUL.md', 'IDENTITY.md', 'AGENTS.md', 'USER.md', 'MEMORY.md', 'DREAMS.md'];
+  return ['SOUL.md', 'AGENTS.md', 'USER.md', 'MEMORY.md', 'DREAMS.md', 'tools.md'];
 }
 
 export const KB_LAYERS = ['00-规则', '10-素材', '20-对话', '30-背景', '40-知识', '45-派生', '50-文献', '90-系统'];

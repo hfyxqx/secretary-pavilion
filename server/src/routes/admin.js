@@ -3,7 +3,7 @@ import os from 'node:os';
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
 import * as access from '../access.js';
-import { getConfig, maskConfig, updateConfig, upstreamApiKey } from '../config.js';
+import { getConfig, maskConfig, resolveUpstreamEntry, updateConfig, upstreamApiKey } from '../config.js';
 import * as identity from '../identity.js';
 import * as memory from '../memory/engine.js';
 import { ENGINE_META, currentProvider, getEngine } from '../engines/index.js';
@@ -27,6 +27,7 @@ const ALLOWED_CONFIG_KEYS = [
   'port',
   'authToken',
   'upstream',
+  'mcpHands',
   'maxRounds',
   'toolTimeoutMs',
   'pollWaitSec',
@@ -57,13 +58,23 @@ function filteredPatch(body) {
   if (patch.authToken === '******') delete patch.authToken;
   if (patch.upstream?.apiKey === '******') delete patch.upstream.apiKey;
   if (patch.consciousness?.mem0?.apiKey === '******') delete patch.consciousness.mem0.apiKey;
+  if (Array.isArray(patch.mcpHands)) {
+    const cur = getConfig().mcpHands || [];
+    patch.mcpHands = patch.mcpHands.map((h) => {
+      if (h && typeof h === 'object' && h.token === '******') {
+        const old = cur.find((x) => x && x.id === h.id);
+        return { ...h, token: old?.token || '' };
+      }
+      return h;
+    });
+  }
   return patch;
 }
 
 const DOC_CONTENT_LIMIT = 8000;
 
 function isPlaceholderText(t) {
-  return /（空。由秘书阁在运行时整理。）|（空。由整理流程维护。）|（空。整理日志记录于此。）|（空。由智能体在运行时按自己的方式整理。）|（空。由记忆整理流程自动维护。）|（空。整理过程记录于此。）/.test(
+  return /（空。由秘书阁在运行时整理。）|（空。由整理流程维护。）|（空。整理日志记录于此。）|（空。由智能体在运行时按自己的方式整理。）|（空。由记忆整理流程自动维护。）|（空。整理过程记录于此。）|（空。由代理记录接入的 agent 软件提示词。）/.test(
     t || '',
   );
 }
@@ -87,6 +98,21 @@ export async function adminRoutes(req, res, url) {
   if (url.pathname.startsWith('/v1/admin/migration/')) {
     const { migrationRoutes } = await import('./migration.js');
     if (await migrationRoutes(req, res, url)) return true;
+  }
+
+  if (url.pathname.startsWith('/v1/admin/skills')) {
+    const { skillsRoutes } = await import('./skills.js');
+    if (await skillsRoutes(req, res, url)) return true;
+  }
+
+  if (url.pathname.startsWith('/v1/admin/onboarding/')) {
+    const { onboardingRoutes } = await import('./onboarding.js');
+    if (await onboardingRoutes(req, res, url)) return true;
+  }
+
+  if (url.pathname.startsWith('/v1/admin/upstreams')) {
+    const { upstreamsRoutes } = await import('./upstreams.js');
+    if (await upstreamsRoutes(req, res, url)) return true;
   }
 
   if (url.pathname === '/v1/admin/overview' && req.method === 'GET') {
@@ -115,8 +141,154 @@ export async function adminRoutes(req, res, url) {
   }
   if (url.pathname === '/v1/admin/config' && req.method === 'PUT') {
     const body = await readJSON(req).catch(() => ({}));
-    const cfg = await updateConfig(filteredPatch(body));
+    const patch = filteredPatch(body);
+    const cfg = await updateConfig(patch);
+    if (Object.prototype.hasOwnProperty.call(patch, 'mcpHands')) {
+      const mcp = await import('../mcpHands.js');
+      await mcp.refreshMcpHs().catch(() => {});
+    }
     sendJSON(res, 200, { ok: true, config: maskConfig(cfg) });
+    return true;
+  }
+
+  if (url.pathname === '/v1/admin/agent-connections' && req.method === 'GET') {
+    try {
+      const onboarding = await import('../agentOnboarding.js');
+      await onboarding.backfillAgentConnections();
+    } catch {
+      // 补建失败不影响读取已有列表
+    }
+    const agentTokens = await import('../agentTokens.js');
+    const list = await agentTokens.listAgentTokens();
+    const reg = getRegistry();
+    const now = Date.now();
+    const cfg = getConfig();
+    const baseUrl = `http://${lanAddress()}:${cfg.port}`;
+    const connections = list.map((rec) => {
+      const end = reg.ends?.[rec.id];
+      return {
+        ...rec,
+        connected: Boolean(end),
+        online: Boolean(end && now - (Number(end.lastSeen) || 0) < 90000),
+        lastSeen: end?.lastSeen || null,
+        registeredName: end?.name || '',
+      };
+    });
+    sendJSON(res, 200, {
+      ok: true,
+      apiBase: `${baseUrl}/v1`,
+      chatEndpoint: `${baseUrl}/v1/chat/completions`,
+      localhostApiBase: `http://127.0.0.1:${cfg.port}/v1`,
+      connections,
+    });
+    return true;
+  }
+  if (url.pathname === '/v1/admin/agent-connections' && req.method === 'POST') {
+    const body = await readJSON(req).catch(() => ({}));
+    try {
+      const agentTokens = await import('../agentTokens.js');
+      const rec = await agentTokens.ensureAgentToken({ id: body.id, name: body.name });
+      const cfg = getConfig();
+      const baseUrl = `http://${lanAddress()}:${cfg.port}`;
+      sendJSON(res, 200, {
+        ok: true,
+        connection: rec,
+        apiBase: `${baseUrl}/v1`,
+        chatEndpoint: `${baseUrl}/v1/chat/completions`,
+        localhostApiBase: `http://127.0.0.1:${cfg.port}/v1`,
+      });
+    } catch (e) {
+      sendError(res, 400, e.message, 'invalid_request_error');
+    }
+    return true;
+  }
+  const acConfirm = /^\/v1\/admin\/agent-connections\/([^/]+)\/confirm$/.exec(url.pathname);
+  if (acConfirm && req.method === 'POST') {
+    try {
+      const onboarding = await import('../agentOnboarding.js');
+      sendJSON(res, 200, await onboarding.confirmNewAgent(decodeURIComponent(acConfirm[1])));
+    } catch (e) {
+      sendError(res, 400, e.message, 'invalid_request_error');
+    }
+    return true;
+  }
+  const acm = /^\/v1\/admin\/agent-connections\/([^/]+)$/.exec(url.pathname);
+  if (acm && req.method === 'DELETE') {
+    const agentTokens = await import('../agentTokens.js');
+    const removed = await agentTokens.removeAgentToken(decodeURIComponent(acm[1]));
+    sendJSON(res, 200, { ok: true, removed });
+    return true;
+  }
+
+  if (url.pathname === '/v1/admin/mcp-hands' && req.method === 'GET') {
+    const mcp = await import('../mcpHands.js');
+    const hands = mcp.getMcpHandsStatus();
+    const now = Date.now();
+    const statusById = new Map(hands.map((h) => [h.id, h]));
+    const reg = getRegistry();
+    const ends = Object.entries(reg.ends || {}).map(([id, e]) => ({
+      id,
+      name: e.name || id,
+      online: now - (Number(e.lastSeen) || 0) < 90000,
+      mcpConfigured: statusById.has(id),
+      mcpStatus: statusById.get(id)?.status || '',
+    }));
+    sendJSON(res, 200, { ok: true, hands, ends });
+    return true;
+  }
+  if (url.pathname === '/v1/admin/mcp-hands/guide' && req.method === 'GET') {
+    try {
+      const mcpSetup = await import('../mcpSetup.js');
+      sendJSON(res, 200, await mcpSetup.buildGuide(url.searchParams.get('endId') || ''));
+    } catch (e) {
+      sendError(res, 400, e.message, 'invalid_request_error');
+    }
+    return true;
+  }
+  if (url.pathname === '/v1/admin/mcp-hands/bundle' && req.method === 'GET') {
+    const mcpSetup = await import('../mcpSetup.js');
+    await mcpSetup.handleAdminBundle(req, res, url);
+    return true;
+  }
+  if (url.pathname === '/v1/admin/mcp-hands/activate' && req.method === 'POST') {
+    const body = await readJSON(req).catch(() => ({}));
+    try {
+      const mcpSetup = await import('../mcpSetup.js');
+      const guide = await mcpSetup.buildGuide(String(body.endId || ''));
+      const cfg = getConfig();
+      const list = Array.isArray(cfg.mcpHands) ? cfg.mcpHands.slice() : [];
+      const next = {
+        id: guide.endId,
+        name: guide.name,
+        url: String(body.url || guide.suggestedUrl),
+        token: guide.config.token,
+        enabled: true,
+      };
+      const idx = list.findIndex((x) => x && String(x.id || '').toLowerCase() === guide.endId);
+      if (idx >= 0) list[idx] = next;
+      else list.push(next);
+      await updateConfig({ mcpHands: list });
+      const mcp = await import('../mcpHands.js');
+      const hands = await mcp.refreshMcpHs();
+      const deliver = await import('../skills/deliver.js');
+      const drained = await deliver.drainPendingDeliveries().catch(() => []);
+      sendJSON(res, 200, {
+        ok: true,
+        hand: { id: next.id, name: next.name, url: next.url, enabled: true },
+        hands,
+        drained,
+      });
+    } catch (e) {
+      sendError(res, 400, e.message, 'invalid_request_error');
+    }
+    return true;
+  }
+  if (url.pathname === '/v1/admin/mcp-hands/refresh' && req.method === 'POST') {
+    const mcp = await import('../mcpHands.js');
+    const hands = await mcp.refreshMcpHs();
+    const deliver = await import('../skills/deliver.js');
+    const drained = await deliver.drainPendingDeliveries().catch(() => []);
+    sendJSON(res, 200, { ok: true, hands, drained });
     return true;
   }
 
@@ -153,6 +325,7 @@ export async function adminRoutes(req, res, url) {
   if (url.pathname === '/v1/admin/identity' && req.method === 'GET') {
     sendJSON(res, 200, {
       stats: await identity.stats(),
+      environment: identity.ENV_DESCRIPTION,
       engine: {
         provider: currentProvider(),
         label: currentProvider() === 'mem0' ? 'Mem0（人格仍由本地文档提供）' : '内置（默认自带整套机制）',
@@ -244,8 +417,18 @@ export async function adminRoutes(req, res, url) {
       .filter((f) => /^\d{4}-\d{2}-\d{2}\.md$/.test(f))
       .sort();
     const latest = files[files.length - 1] || null;
-    const content = latest ? await fs.readFile(path.join(healthDir, latest), 'utf8').catch(() => '') : '';
-    sendJSON(res, 200, { latest, content });
+    const dates = files.map((f) => f.replace(/\.md$/, ''));
+    const requested = String(url.searchParams.get('date') || '').trim();
+    let selected = latest;
+    if (requested) {
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(requested) || !files.includes(`${requested}.md`)) {
+        sendError(res, 404, `没有 ${requested} 的健康报告`, 'not_found');
+        return true;
+      }
+      selected = `${requested}.md`;
+    }
+    const content = selected ? await fs.readFile(path.join(healthDir, selected), 'utf8').catch(() => '') : '';
+    sendJSON(res, 200, { latest, date: selected ? selected.replace(/\.md$/, '') : null, dates, content });
     return true;
   }
   if (url.pathname === '/v1/admin/consciousness/kb/objects' && req.method === 'GET') {
@@ -269,7 +452,7 @@ export async function adminRoutes(req, res, url) {
   if (url.pathname === '/v1/admin/consciousness' && req.method === 'GET') {
     const cfg = getConfig();
     const persona = await getEngine().persona();
-    const preview = [persona['SOUL.md'], persona['IDENTITY.md']]
+    const preview = [persona['SOUL.md']]
       .filter((x) => x && x.trim() && !isPlaceholderText(x))
       .join('\n\n')
       .slice(0, 1600);
@@ -301,11 +484,12 @@ export async function adminRoutes(req, res, url) {
           ok: true,
           info: { id: 'mem0', label: 'Mem0 记忆服务', ready: Boolean(baseUrl), details: { baseUrl } },
           docs,
+          environment: identity.ENV_DESCRIPTION,
         });
       } else {
         const all = await identity.readAll();
         const docs = identity.CORE_FILES.map((f) => toDocStat(f, all[f], true, isPlaceholderText(all[f])));
-        sendJSON(res, 200, { ok: true, info: await builtinEngine.info(), docs });
+        sendJSON(res, 200, { ok: true, info: await builtinEngine.info(), docs, environment: identity.ENV_DESCRIPTION });
       }
     } catch (e) {
       sendJSON(res, 200, { ok: false, error: e.message });
@@ -318,6 +502,26 @@ export async function adminRoutes(req, res, url) {
     try {
       const result = await schedule.runTask(task);
       sendJSON(res, 200, { ok: true, task, result });
+    } catch (e) {
+      sendError(res, 400, e.message);
+    }
+    return true;
+  }
+  if (url.pathname === '/v1/admin/consciousness/docs/normalize' && req.method === 'GET') {
+    try {
+      const docNormalize = await import('../consciousness/docNormalize.js');
+      sendJSON(res, 200, await docNormalize.previewNormalization());
+    } catch (e) {
+      sendError(res, 400, e.message);
+    }
+    return true;
+  }
+  if (url.pathname === '/v1/admin/consciousness/docs/normalize' && req.method === 'POST') {
+    const body = await readJSON(req).catch(() => ({}));
+    try {
+      const docNormalize = await import('../consciousness/docNormalize.js');
+      const out = body?.apply === false ? await docNormalize.previewNormalization() : await docNormalize.applyNormalization();
+      sendJSON(res, 200, out);
     } catch (e) {
       sendError(res, 400, e.message);
     }
@@ -473,9 +677,20 @@ export async function adminRoutes(req, res, url) {
   if (url.pathname === '/v1/admin/llm/test' && req.method === 'POST') {
     const body = await readJSON(req).catch(() => ({}));
     const cfg = getConfig();
-    const base = String(body.baseUrl || cfg.upstream.baseUrl || '').replace(/\/+$/, '');
-    const model = body.model || cfg.upstream.model;
-    const key = body.apiKey || upstreamApiKey();
+    let saved = null;
+    if (body.id) {
+      saved = resolveUpstreamEntry(String(body.id));
+      if (!saved) {
+        sendJSON(res, 200, { ok: false, error: `找不到上游配置: ${body.id}` });
+        return true;
+      }
+    } else {
+      saved = resolveUpstreamEntry() || cfg.upstream;
+    }
+    const base = String(body.baseUrl || saved?.baseUrl || cfg.upstream.baseUrl || '').replace(/\/+$/, '');
+    const model = body.model || saved?.model || cfg.upstream.model;
+    const key = body.apiKey || upstreamApiKey(saved || undefined);
+    const extraHeaders = body.extraHeaders && typeof body.extraHeaders === 'object' ? body.extraHeaders : saved?.extraHeaders || {};
     if (!base) {
       sendJSON(res, 200, { ok: false, error: '请先填写模型接口地址' });
       return true;
@@ -485,7 +700,7 @@ export async function adminRoutes(req, res, url) {
       const testHeaders = {
         'Content-Type': 'application/json',
         ...(key ? { Authorization: `Bearer ${key}` } : {}),
-        ...(getConfig().upstream?.extraHeaders || {}),
+        ...extraHeaders,
       };
       if (/opencode/i.test(base) && !testHeaders['x-opencode-session']) {
         testHeaders['x-opencode-session'] = `ses_${crypto.createHash('sha256').update('secretary-pavilion:test').digest('hex').slice(0, 32)}`;

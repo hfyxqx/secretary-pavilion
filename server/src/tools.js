@@ -1,5 +1,6 @@
 import { getRegistry } from './store.js';
 import { PROXY_TOOL_DEFS } from './proxyTools.js';
+import { mcpToolDefs } from './mcpHands.js';
 
 export function parseToolName(name) {
   if (!name) return null;
@@ -9,24 +10,36 @@ export function parseToolName(name) {
   return { kind: 'unknown', toolName: name };
 }
 
-export function buildToolDefs() {
+/**
+ * 生成给模型的工具定义：
+ * - 默认（不传参）保留全量，兼容旧调用；
+ * - 传入 endId + allowedHands 时：当前手工具 + allowedHands 内的跨手工具 + proxy 工具。
+ */
+export function buildToolDefs({ endId = '', allowedHands = null } = {}) {
   const registry = getRegistry();
+  const current = String(endId || '').toLowerCase();
+  const allowed =
+    allowedHands === null
+      ? null
+      : new Set([current, ...(Array.isArray(allowedHands) ? allowedHands : [])].map((x) => String(x || '').toLowerCase()).filter(Boolean));
   const defs = [];
-  for (const [endId, tools] of Object.entries(registry.tools || {})) {
+  for (const [owner, tools] of Object.entries(registry.tools || {})) {
+    const ownerId = String(owner || '').toLowerCase();
+    if (allowed && !allowed.has(ownerId)) continue;
     for (const tool of tools || []) {
       if (!tool?.function?.name) continue;
       const original = tool.function;
       defs.push({
         type: 'function',
         function: {
-          name: `${endId}__${original.name}`,
-          description: `[执行端: ${endId}] ${original.description || ''}`.trim(),
+          name: `${owner}__${original.name}`,
+          description: `[执行端: ${owner}] ${original.description || ''}`.trim(),
           parameters: original.parameters || { type: 'object', properties: {} },
         },
       });
     }
   }
-  return [...defs, ...PROXY_TOOL_DEFS];
+  return [...defs, ...mcpToolDefs({ allowed }), ...PROXY_TOOL_DEFS];
 }
 
 export function listEndTools() {
@@ -35,7 +48,18 @@ export function listEndTools() {
   for (const [endId, tools] of Object.entries(registry.tools || {})) {
     out[endId] = (tools || [])
       .filter((t) => t?.function?.name)
-      .map((t) => ({ name: t.function.name, description: t.function.description || '' }));
+      .map((t) => {
+        const params = t.function.parameters;
+        const paramCount =
+          params && typeof params === 'object' && params.properties && typeof params.properties === 'object'
+            ? Object.keys(params.properties).length
+            : undefined;
+        return {
+          name: t.function.name,
+          description: t.function.description || '',
+          ...(paramCount !== undefined ? { paramCount } : {}),
+        };
+      });
   }
   return out;
 }

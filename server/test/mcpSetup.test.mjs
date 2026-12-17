@@ -1,0 +1,102 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import path from 'node:path';
+import { useTempData, loadTempConfig } from './helpers.mjs';
+
+const dataDir = useTempData();
+
+function fakeRes() {
+  return {
+    status: 0,
+    headers: {},
+    chunks: [],
+    writeHead(s, h) {
+      this.status = s;
+      this.headers = h || {};
+    },
+    end(buf) {
+      if (buf !== undefined) this.chunks.push(Buffer.isBuffer(buf) ? buf : Buffer.from(String(buf)));
+    },
+    get body() {
+      return Buffer.concat(this.chunks);
+    },
+  };
+}
+
+test('桥接安装助手：按已接入端生成教程/提示词/打包 zip，token 稳定且公开下载需 token', async () => {
+  await loadTempConfig(dataDir);
+  const { ensureSkeleton } = await import('../src/consciousness/bootstrap.js');
+  await ensureSkeleton();
+  const store = await import('../src/store.js');
+  await store.registerEnd('hermes', 'Hermes');
+
+  const setup = await import('../src/mcpSetup.js');
+  // 默认情况不受宿主环境影响：模拟未设置 HERMES_HOME 的机器
+  const prevHome = process.env.HERMES_HOME;
+  const restoreHome = () => {
+    if (prevHome === undefined) delete process.env.HERMES_HOME;
+    else process.env.HERMES_HOME = prevHome;
+  };
+  let guide;
+  try {
+    delete process.env.HERMES_HOME;
+    guide = await setup.buildGuide('hermes');
+    assert.equal(guide.ok, true);
+    assert.equal(guide.name, 'Hermes');
+    assert.equal(guide.agent, 'hermes');
+    assert.equal(guide.config.id, 'hermes');
+    assert.match(guide.config.token, /^spa_[0-9a-f]+$/, '桥接 token 应与普通连接共用同一个 per-agent 口令');
+    assert.equal(guide.config.skillsDir, '~/.hermes/skills');
+    assert.ok(guide.tutorial.length >= 4);
+    assert.ok(guide.prompt.includes('bridge.mjs'));
+    assert.ok(guide.prompt.includes('sp-bridge.zip'));
+    assert.ok(guide.prompt.includes('HERMES_HOME'), 'Hermes 提示词应提醒按 HERMES_HOME 校正技能目录');
+    assert.ok(guide.tutorial.some((s) => s.includes('HERMES_HOME')));
+    assert.ok(guide.prompt.includes(guide.publicBundleUrl));
+    assert.deepEqual(guide.files.map((f) => f.path).sort(), ['README.txt', 'bridge.mjs', 'config.json']);
+    assert.ok(guide.suggestedUrl.endsWith(':8765/mcp'));
+
+    // token 稳定
+    const again = await setup.buildGuide('hermes');
+    assert.equal(again.config.token, guide.config.token);
+
+    // HERMES_HOME 存在时，教程/配置直接指向真实的 skills 目录
+    process.env.HERMES_HOME = path.join(dataDir, 'hermes-home');
+    const withHome = await setup.buildGuide('hermes');
+    assert.equal(withHome.config.skillsDir, path.join(dataDir, 'hermes-home', 'skills'));
+    assert.ok(withHome.config.roots.includes(path.resolve(dataDir, 'hermes-home')));
+  } finally {
+    restoreHome();
+  }
+
+  // 打包 zip 含三个文件
+  const bundle = await setup.buildBundle('hermes');
+  assert.equal(bundle.filename, 'sp-bridge-hermes.zip');
+  assert.equal(bundle.buffer.subarray(0, 4).toString('hex'), '504b0304');
+  for (const name of ['bridge.mjs', 'config.json', 'README.txt']) {
+    assert.ok(bundle.buffer.includes(Buffer.from(name)), `zip 缺 ${name}`);
+  }
+
+  // 没接入过的端生成失败
+  await assert.rejects(() => setup.buildGuide('nobody'), /还没接入/);
+
+  // 公开下载：错 token 403，对 token 200 zip
+  const bad = fakeRes();
+  await setup.handlePublicBundle({}, bad, new URL(`http://x/v1/mcp-bridge/bundle?end=hermes&token=wrong`));
+  assert.equal(bad.status, 403);
+  const good = fakeRes();
+  await setup.handlePublicBundle(
+    {},
+    good,
+    new URL(`http://x/v1/mcp-bridge/bundle?end=${encodeURIComponent('hermes')}&token=${encodeURIComponent(guide.config.token)}`),
+  );
+  assert.equal(good.status, 200);
+  assert.match(String(good.headers['Content-Type']), /application\/zip/);
+  assert.equal(good.body.subarray(0, 4).toString('hex'), '504b0304');
+
+  // 管理端打包
+  const adm = fakeRes();
+  await setup.handleAdminBundle({}, adm, new URL('http://x/v1/admin/mcp-hands/bundle?endId=hermes'));
+  assert.equal(adm.status, 200);
+  assert.ok(adm.headers['Content-Disposition'].includes('sp-bridge-hermes.zip'));
+});

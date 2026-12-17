@@ -314,7 +314,6 @@ export function injectBar(active: string, onJump: (file: string) => void): HTMLE
     ['AGENTS.md', '做事准则'],
     ['USER.md', '关于你'],
     ['MEMORY.md', '长期记忆'],
-    ['IDENTITY.md', '身份'],
   ];
   for (const [file, label] of order) {
     const b = el('button', { class: file === active ? 'active' : '' }, esc(label));

@@ -26,7 +26,7 @@
 |---|---|
 | `X-End-Id` | 端标识（`desktop` / `phone` / 任意新端）。缺省按 `desktop` |
 | `X-Session-Id` | 会话 ID，可选。缺失时按 messages 中第一条 user 内容哈希匹配已有会话，匹配不到则新建 |
-| `Authorization` | `Bearer <authToken>`（代理配置了 authToken 时必需） |
+| `Authorization` | 两种口令：① 管理端全局 `authToken`；② 每个 agent 一个的**专属连接口令**（管理端「普通连接」生成，`spa_…`，与 agent 一一对应）。用专属口令时请求只能访问对话/模型接口，且端身份直接由口令绑定（忽略 `X-End-Id`）；管理接口仍必须用全局口令 |
 
 请求体（OpenAI 标准）：
 
@@ -69,7 +69,10 @@
 ### 流式响应（SSE）
 
 - 数据帧为标准 `chat.completion.chunk`；全流程同一 `id`；结束帧 `finish_reason:"stop"` 后发送 `data: [DONE]`。
-- 工具循环期间，content 增量照常转发（模型对用户说的话），tool_calls 增量被代理拦截，不发给客户端。
+- 思考链增量（上游 `delta.reasoning_content` / `delta.reasoning`）以 `delta.reasoning_content`（原字段也保留）实时转发，不混入正文与记忆；非流式响应在 `message.reasoning_content` 返回。
+- 工具循环期间，content 增量照常转发（模型对用户说的话）；代理自带工具、端执行器工具、MCP 工具的 tool_calls 增量被代理拦截，不发给客户端。
+- **客户端原生工具透传**：聊天请求带 `tools` 时（如 Hermes Agent 的 terminal/文件/技能工具），这些工具定义会一并交给模型（描述加 `[当前客户端本机工具]` 前缀，排除 `proxy__` 前缀冲突）；模型调用它们时 `delta.tool_calls` 原样流式回传给客户端（不执行、不等待），本轮以 `finish_reason:"tool_calls"` 结束。客户端下一条请求带回的 `role:"tool"` 结果会按 `tool_call_id` 去重补进服务端会话后继续下一轮（不会重复追加 user 消息）；非流式请求返回 `message.tool_calls` + `finish_reason:"tool_calls"`。同一轮混用内部工具时内部照常执行并把结果留在会话里。
+- 当前客户端（如 Operit）系统提示词里声明的本地工具只在正文里用 XML 执行：模型若误把这类本地工具发成原生 tool_calls，代理把它们还原成 `<tool name="…"><param …>…</param></tool>` 正文增量发回客户端并结束本轮（同时正常执行的代理工具结果留在服务端会话里，等客户端带回本地结果后的下一轮继续）；这类调用不再进入 `/v1/end/poll` 等待。
 - **进度事件**使用 SSE 注释行（标准客户端会自动忽略）：
 
 ```
@@ -83,7 +86,9 @@
 
 ### GET /v1/models
 
-返回当前配置的模型（单一上游直通模型）。
+返回当前配置的模型（单一上游直通模型）。对外身份：**提供商 `owned_by`/`provider` = 项目名「秘书阁」**；**模型 `id`/`name` = 从 SOUL.md 自动识别的智能体名字**（如 `- **名字：** 小墨` → `小墨`，取不到退回「秘书阁」）；真实上游模型名放在 `upstream_id`/`upstream_name` 里，聊天请求发往上游时仍用配置的真实模型。能力元数据按真实上游模型从 `/models` 同步（缓存 5 分钟，上游不可达时退回最小对象）：保留上游原始字段（`limit`/`modalities`/`capabilities` 等），并补常见客户端别名：`context_length`、`context_window`、`max_input_tokens`、`max_output_tokens`、`attachment`、`reasoning`、`tool_call`、`input_modalities`/`output_modalities`、`architecture`、`supported_parameters`、`reasoning_effort_levels`/`reasoning_efforts`。另支持 `GET /v1/models/:id` 取单个模型详情（接受智能体名或上游模型名）。流式/非流式聊天响应里的 `model` 同样返回智能体名。
+
+聊天请求里的客户端能力参数（`reasoning_effort`、`reasoning`、`thinking`、`max_tokens`、`max_completion_tokens`、`top_p`、`top_k`、`stop`、`presence_penalty`、`frequency_penalty`、`seed`、`response_format`、`verbosity`）会原样透传给上游；多模态消息（`content` 为 parts 数组，如 `image_url`/`file`）原样保留转发，文本部分照常参与记忆注入与检索。
 
 ## 3. 端执行器接口
 
@@ -135,6 +140,40 @@
 - 单次调用默认超时 60 秒（config.toolTimeoutMs），超时后模型收到 `{"ok":false,"error":"timeout"}`，自行决定重试或告知用户。
 - 代理重启时未完结的调用被标记 aborted；相关会话下一次装配上下文时自动补 `{"ok":false,"error":"proxy_restart"}` 的 tool 消息配对，不重放（端上可能有副作用）。
 
+### 技能传送（skill 书架 → 接入的 agent 软件）
+
+管理端把「Skill 书架」里的某个技能排给某个已接入的端（agent 软件）；端按下面的接口来领文件并确认。传送记录在管理端显示为 待领取 / 正在领取 / 已送达 / 失败。
+
+- `GET /v1/end/skills` → 本端待领的传送列表 `{ok, end, deliveries: [{id, skill, displayName, files, bytes, createdAt, status}]}`（`status` 为 `pending` 或 `pulling`）。
+- `GET /v1/end/skills/:id` → 取清单 `{ok, delivery: {id, skill, displayName, descriptionZh, bytes, files: [{path, size}]}}`；首次取清单会把状态标成 `pulling`。
+- `GET /v1/end/skills/:id/file?path=<清单里的相对路径>` → 返回该文件原始字节（`application/octet-stream`）。只接受清单里出现过的路径，路径穿越或清单外路径一律 404。
+- `POST /v1/end/skills/:id/ack` `{ok: true}` → 标记 `done`；`{ok: false, error: "原因"}` → 标记 `failed` 并在管理端显示原因。只有 `delivery.end` 等于请求头 `X-End-Id` 的端才能取清单、取文件与确认。
+
+领取流程示例：`GET /v1/end/skills` 看有没有待领 → `GET /v1/end/skills/:id` 取清单 → 逐个 `GET .../file?path=` 落盘（保持清单里的相对路径，如 `SKILL.md`、`scripts/x.py`）→ `POST .../ack`。
+
+> 若目标端配置为 MCP 手（见下节）且桥接提供 `install_skill`：管理端排传送时由秘书阁作为 MCP client 直接调 `install_skill` 把文件推进该端技能目录，传送记录直接变 `done`/`failed`（`via:"mcp"`）；启动或刷新 MCP 手时会自动补发该端遗留的 `pending` 传送。未配置 MCP 的端仍走上面的 `/v1/end/skills` 领取。
+
+### MCP 手（无对话工具与文件通道）
+
+秘书阁可作为 MCP client（Streamable HTTP，JSON-RPC 2.0 子集），连接各端本机运行的桥接程序 `bridge/bridge.mjs`（零依赖 Node 单文件），无对话即可调用该端工具、读写文件、安装技能。配置在 `config.json` 的 `mcpHands`：
+
+```json
+"mcpHands": [
+  { "id": "operit", "name": "Operit", "url": "http://192.168.x.x:8765/mcp", "token": "和桥接配置一致", "enabled": true }
+]
+```
+
+桥接程序在端侧运行（`node bridge/bridge.mjs --config bridge.json`），配置字段：`id/name/agent/host/port/token/skillsDir/roots/allowExec/execTimeoutMs/cwd`。`token` 与该 agent 普通连接的专属口令是同一个（一个 agent 一个口令，聊天与桥接共用）。鉴权用 `Authorization: Bearer <token>`；`GET /health` 返回身份与工具列表；`POST /mcp` 实现 `initialize`、`tools/list`、`tools/call`：
+
+| 桥接工具 | 作用 |
+|---|---|
+| `hand_info` | 返回端 id/名称/平台/skillsDir/roots 等 |
+| `fs_list` / `fs_read` / `fs_write` | 在配置的 `roots` 内列目录/读文件/原子写文件（越界拒绝） |
+| `exec` | 在桥接环境执行 shell 命令（可配置 `allowExec:false` 关闭，带超时与输出截断） |
+| `install_skill` | `{skill, files:[{path, dataBase64}]}` 校验路径后写进 `skillsDir/<skill>/`（Operit 默认 `/sdcard/Download/Operit/skills`，Hermes 默认 `~/.hermes/skills`） |
+
+秘书阁把 MCP 手的工具以 `<手id>__<工具名>` 混入模型工具列表（与端执行器同前缀），工具调用经 MCP `tools/call` 直接派发并返回结果；SSE 仍向 `:evt tool_start/tool_result` 发同样的进度事件。管理接口：`GET /v1/admin/mcp-hands` 查看连接状态与工具，`POST /v1/admin/mcp-hands/refresh` 重连并补发 pending 传送。现有 `/v1/end/poll` 端执行器通道保留并存。
+
 ## 4. 会话同步与记忆
 
 | 接口 | 说明 |
@@ -149,25 +188,42 @@
 
 | 接口 | 说明 |
 |---|---|
-| `GET/PUT /v1/admin/config` | 配置读写（敏感值掩码） |
+| `GET/PUT /v1/admin/config` | 配置读写（敏感值掩码）；`upstream` 与默认上游保持同步 |
+| `GET/PUT /v1/admin/upstreams` | 多上游 API 列表（掩码）/ 整表保存 `{upstreams, defaultId}`；第一条或 `defaultId` 为默认主 API，后续流程都用它；空/掩码 key 沿用已存密钥 |
+| `GET /v1/admin/onboarding/agents` | 首次引导：扫描本机 agent 软件（OpenClaw/Hermes/OpenBot）与编码客户端个人偏好（Claude Code/Codex/Gemini CLI） |
+| `POST /v1/admin/onboarding/import/plan` | 首次引导：为选中来源生成导入计划 `{sourceId, withSkills?}`；doc 条目带 `preview`（改写前后、规则明细、脱敏行数） |
+| `POST /v1/admin/onboarding/import/skills` | 首次引导：仅扫描该来源已启用 skill 生成书架选择计划 `{sourceId}` |
+| `POST /v1/admin/onboarding/import/apply` | 首次引导：按计划应用导入 `{planId, ids}`（复用迁移备份/台账；偏好文件按软件分节写入 tools.md） |
+| `POST /v1/admin/onboarding/assist` | 首次引导 AI 帮写核心文档 `{file, instruction, content?}`（走默认主 API，独立帮写系统提示词，不落盘） |
+| `POST /v1/admin/onboarding/prompts/save` | 首次引导保存截取的系统提示词到 tools.md 分节 `{end, content?, software?}` |
 | `GET /v1/admin/overview` | 总览（健康、端、工具、会话统计） |
 | `POST /v1/admin/setup/probe` | 探测候选连接（设置页保存前验证地址与口令） |
 | `POST /v1/admin/consciousness/test` | 测试候选意识 provider（builtin / mem0） |
 | `POST /v1/admin/prompts/analyze/stream` | 系统提示词分段标注（SSE `:evt` 流式） |
 | `GET /v1/admin/migration/sources` | 扫描可迁移的意识源（OpenClaw / packed） |
 | `POST /v1/admin/migration/plan` | 生成迁移计划（返回 planId） |
-| `POST /v1/admin/migration/apply` | 按计划应用迁移 `{planId, ids}` |
+| `POST /v1/admin/migration/apply` | 按计划应用迁移 `{planId, ids}`（技能条目整份复制进 skill 书架） |
+| `GET /v1/admin/skills` | Skill 书架列表（技能、已接入端、传送记录） |
+| `POST /v1/admin/skills/deliver` | 把书架技能排给某个已接入端传送 `{skill, end}`（目标为已连接 MCP 手时直接经 `install_skill` 送达） |
+| `GET /v1/admin/mcp-hands` | MCP 手连接状态与工具清单 + 已接入端列表（供生成桥接安装引导） |
+| `POST /v1/admin/mcp-hands/refresh` | 重连全部 MCP 手并补发其遗留的 pending 技能传送 |
+| `GET /v1/admin/mcp-hands/guide?endId=` | 桥接安装助手：返回教程步骤、建议连接地址、稳定令牌与给该 agent 软件的安装提示词 |
+| `GET /v1/admin/mcp-hands/bundle?endId=` | 下载该端的桥接打包 zip（bridge.mjs + config.json + README.txt） |
+| `POST /v1/admin/mcp-hands/activate` | 安装引导完成后自动写入该端的桥接连接配置 `{endId, url?}`（复用专属口令，保存到 `mcpHands` 并立即重连） |
+| `GET /v1/mcp-bridge/bundle?end=<id>&token=<桥接token>` | 供 agent 自行下载的打包 zip（免代理 authToken，校验每端独立桥接 token） |
 | `GET /v1/admin/prompts` | 各端截取的系统提示词 + 统一提示词 + 输入快照 |
 | `POST /v1/admin/prompts/unify` | 手动触发统一提示词重新整理 |
-| `GET/PUT /v1/admin/identity/:file` | 核心文档读写（白名单：SOUL/IDENTITY/AGENTS/USER/MEMORY/DREAMS.md） |
-| `GET /v1/admin/identity` | 核心文档 token 统计 |
+| `GET/PUT /v1/admin/identity/:file` | 核心文档读写（白名单：SOUL/AGENTS/USER/MEMORY/DREAMS.md/tools.md） |
+| `GET /v1/admin/identity` | 核心文档 token 统计 + 内置代理环境描述 `environment` |
 | `GET /v1/admin/memory/notes` | 每日笔记日期列表 |
 | `GET /v1/admin/memory/notes/:date` | 某日笔记内容 |
 | `GET /v1/admin/memory/search?q=` | 跨层检索（每日笔记 + 知识库索引） |
-| `POST /v1/admin/memory/consolidate` | 手动触发整理提升（dreaming） |
+| `POST /v1/admin/memory/consolidate` | 兼容接口：手动触发记忆引擎整理（当前流程由夜间回路「梦境整理」覆盖，不再单独提供重复 UI 入口） |
 | `GET /v1/admin/consciousness` | 意识机制状态（引擎、统计、同步回路） |
 | `GET /v1/admin/consciousness/status` | 同步回路明细（任务时间、上次运行、SQLite、索引/FTS/向量） |
 | `POST /v1/admin/consciousness/maintenance` | 手动执行任务 `{task: events\|tidy\|knowledge\|dream\|health\|profile\|backup}` |
+| `GET /v1/admin/consciousness/docs/normalize` | 文档整理预览（只读）：待搬运到 tools.md 分节的环境节/路径行/软件专属行 + 待清理的失效项目索引行（敏感行脱敏） |
+| `POST /v1/admin/consciousness/docs/normalize` | 执行文档整理 `{apply:true}`（先备份到 archive/normalize-*，写 notes/normalize-*.json 账本；`{apply:false}` 等同预览） |
 | `GET /v1/admin/consciousness/health[?generate=1&date=]` | 最新健康巡检报告，或生成一份（只读巡检） |
 | `GET /v1/admin/consciousness/archives?reason=` | 会话归档列表（deleted/archived） |
 | `POST /v1/admin/consciousness/archives/restore` | 从归档恢复会话 `{sessionId}` |
@@ -183,8 +239,12 @@
 | `GET /v1/admin/consciousness/kb/list?layer=` | 某层文件列表 |
 | `GET /v1/admin/consciousness/kb/file?path=` | 知识库文件内容 |
 | `GET/POST /v1/admin/setup` | 引导状态读取 / 步骤标记、完成态 |
-| `POST /v1/admin/llm/test` | 用候选配置直连模型服务做连通性测试 |
+| `POST /v1/admin/llm/test` | 用候选配置直连模型服务做连通性测试；支持 `{id}` 测已存上游或内联 `{baseUrl, model, apiKey?}` |
 | `GET /v1/admin/setup/client-config` | 客户端接入信息（局域网接口地址、访问口令） |
+| `GET /v1/admin/agent-connections` | 普通连接：每 agent 专属口令列表 + API 地址/聊天接口（口令与 agent 一一对应） |
+| `POST /v1/admin/agent-connections` | 为某个 agent 生成/复用专属连接口令 `{id, name}`（`spa_…`，存 `data/agent-tokens.json`） |
+| `POST /v1/admin/agent-connections/:id/confirm` | 新 agent「已连接并发送过测试」：确认已用口令发过消息，挑主系统提示词（忽略起标题等辅助提示词），纠正软件名，并把提示词保存进 tools.md `end:<id>` 分节（已有手改分节不覆盖） |
+| `DELETE /v1/admin/agent-connections/:id` | 移除该 agent 的专属连接口令 |
 | `POST /v1/admin/prompts/analyze` | 系统提示词分段标注（哪些值得长期保存） |
 | `GET/PUT /v1/admin/prompts/keep?end=` | 已确认保存段的读写（参与统一提示词） |
 | `POST /v1/admin/prompts/replacement` | 生成替换用提示词，并自动备份原文 |
@@ -200,7 +260,7 @@
 
 **数据层（A）**：`transcript_events` 只追加（`{"type":"user"|"assistant","content"}`）；`session_nodes` 记录逻辑会话（归档/固定/闲置）；`session_transcript_archives`（zstd+sha256，reason=deleted|archived）与 `session_transcript_cold_archives`（大会话分片）承载归档；`session_transcript_index_state` 支撑增量索引。删除 = 压档后移除事件（可恢复）；归档 ≠ 删除；cron/subagent 会话只归档不删。
 
-**注入层（B）**：意识根 `data/consciousness/` 的五份核心文档（`SOUL/AGENTS/USER/MEMORY/IDENTITY`）按固定顺序**每轮无条件注入**，每份有字符上限；统一提示词仅承载各端“手/环境”（meta v3）。MEMORY/USER 唯一写入口遵守五条硬约束：一条一事、不写推导、写入前查重、超上限淘汰最旧、核心文件不加日期。
+**注入层（B）**：意识根 `data/consciousness/` 的四份核心文档（`SOUL/AGENTS/USER/MEMORY`）按固定顺序**每轮无条件注入**，每份有字符上限；`tools.md` 按软件分节记录接入的 agent 软件提示词，`getSystemPrompt()` 优先返回它（有内容时旧 `unified.md` 仅作回退且 `unify` 不覆盖；`promptInfo.source='tools'`）；固定的「代理环境描述」（`identity.ENV_DESCRIPTION`）作为独立系统段每轮注入，不落任何可编辑文件。统一提示词仅承载各端“手/环境”（meta v3）。MEMORY/USER 唯一写入口遵守五条硬约束：一条一事、不写推导、写入前查重、超上限淘汰最旧、核心文件不加日期。
 
 **蒸馏层（C）**：每日记忆为原日志；`.dreams/session-corpus/` 抽近两天 user/assistant 语料 → **Light/REM/Deep 三段**分别落盘 `memory/dreaming/*`，候选带 confidence 与证据（文件:行号）；证据不可解析或低于阈值不晋级；空跑（Promoted 0）是正常表现，且**不调模型**。
 
@@ -208,7 +268,7 @@
 
 **知识库与双向维护（E）**：唯一写入网关（uid → 校验 → 落盘 → 注册表 `90-系统/Registry` → 事件 `90-系统/Events`）；`00-规则/` 为权威规则层（7 个文件，bootstrap 播种），各分区 README 仅四行指针（两者不入索引/注册表/lint）；20-对话 按规则导出（导出日命名、`archived: true` frontmatter、`🧑/🌙` 正文）；45-派生分 `Synthesis/` 与 `Memory/`，派生页需 ≥2 个可解析源 uid。每日维护链：事件消费 → 补漏 → 双向对齐（外部删 `20-对话` md → 会话压档后从原文移除）→ 注册表自愈 → 去空段 → 索引去尸 → 主题派生（限 N 页）→ 结构 lint（只报告）。
 
-**运维层（F）**：事件消费每 15 分钟（失败死信）；23:00 会话整理（token×idle 分档，pinned/main/指定键永不处理）；23:15 知识库维护；23:30 梦境；08:30 健康巡检（只读，仅生成报告；含规则查重）；周日 22:00 画像；每 3 天备份（SQLite + md + 本地 Git）。
+**运维层（F）**：事件消费每 15 分钟（失败死信）；23:00 会话整理（默认 `tidy.policy=archive-30d`：普通会话闲置 30 天只归档不删除；可选 `legacy` 按 token×idle 分档且 `allowDelete=false` 时删除档改为归档，或 `off` 完全关闭；pinned/main/指定键永不处理）；23:15 知识库维护；23:30 梦境；08:30 健康巡检（只读，仅生成报告；含规则查重）；周日 22:00 画像；每 3 天备份（SQLite + md + 本地 Git）。
 
 provider：默认 `builtin`（以上全部）；`mem0` 可选（人格与知识库仍本地，记忆读写走 Mem0，本地夜间回路不启动）。
 

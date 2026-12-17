@@ -1,24 +1,34 @@
 import { getConfig } from './config.js';
 import { composeInjection } from './identity.js';
 import { annotateSource } from './marker.js';
-import { getSystemPrompt } from './prompt.js';
+import { getSystemPrompt, latestCaptures } from './prompt.js';
+import { getRegistry } from './store.js';
+import * as mcpHands from './mcpHands.js';
 import { createLogger, estimateMessagesTokens } from './util.js';
 
 const log = createLogger('context');
 
-function repairOrphans(messages) {
+function repairOrphans(messages, reason = 'tool_result_missing') {
   const out = [];
   let i = 0;
   while (i < messages.length) {
     const m = messages[i];
+    if (m.role === 'tool') {
+      // 没有对应 assistant tool_call 的孤立结果：丢弃，避免上游拒绝
+      i += 1;
+      continue;
+    }
     out.push(m);
     if (m.role === 'assistant' && Array.isArray(m.tool_calls) && m.tool_calls.length) {
-      const ids = new Set(m.tool_calls.map((t) => t.id));
+      const ids = m.tool_calls.map((t) => t.id).filter(Boolean);
+      const idSet = new Set(ids);
       let j = i + 1;
       const have = new Set();
       while (j < messages.length && messages[j].role === 'tool') {
-        have.add(messages[j].tool_call_id);
-        out.push(messages[j]);
+        if (idSet.has(messages[j].tool_call_id)) {
+          have.add(messages[j].tool_call_id);
+          out.push(messages[j]);
+        }
         j += 1;
       }
       for (const id of ids) {
@@ -26,7 +36,7 @@ function repairOrphans(messages) {
           out.push({
             role: 'tool',
             tool_call_id: id,
-            content: JSON.stringify({ ok: false, error: 'proxy_restart' }),
+            content: JSON.stringify({ ok: false, error: reason }),
             synthetic: true,
           });
         }
@@ -39,37 +49,181 @@ function repairOrphans(messages) {
   return out;
 }
 
+function historyUnits(history) {
+  const units = [];
+  let i = 0;
+  while (i < history.length) {
+    const m = history[i];
+    if (m.role === 'assistant' && Array.isArray(m.tool_calls) && m.tool_calls.length) {
+      const unit = [m];
+      let j = i + 1;
+      while (j < history.length && history[j].role === 'tool') {
+        unit.push(history[j]);
+        j += 1;
+      }
+      units.push(unit);
+      i = j;
+      continue;
+    }
+    if (m.role === 'tool') {
+      i += 1; // 孤立 tool 不单独成组
+      continue;
+    }
+    units.push([m]);
+    i += 1;
+  }
+  return units;
+}
+
 function trimToBudget(systemParts, history) {
   const cfg = getConfig();
   const budget = Math.floor((cfg.contextLimit || 128000) * 0.8);
-  let systemTokens = systemParts.reduce((n, m) => n + estimateMessagesTokens([m]), 0);
-  const kept = [];
+  const systemTokens = systemParts.reduce((n, m) => n + estimateMessagesTokens([m]), 0);
+  const units = historyUnits(history);
+  const keptUnits = [];
   let total = systemTokens;
-  for (let i = history.length - 1; i >= 0; i -= 1) {
-    const t = estimateMessagesTokens([history[i]]);
-    if (total + t > budget && kept.length > 0) break;
-    kept.unshift(history[i]);
+  for (let i = units.length - 1; i >= 0; i -= 1) {
+    const unit = units[i];
+    const t = unit.reduce((n, m) => n + estimateMessagesTokens([m]), 0);
+    if (total + t > budget && keptUnits.length > 0) break;
+    keptUnits.unshift(unit);
     total += t;
   }
-  return kept;
+  return keptUnits.flat();
 }
 
-/** 装配系统注入块（核心文档 + 统一提示词 + 记忆召回）。单次用户请求内应只调用一次。 */
-export async function buildSystemParts({ latestUserContent } = {}) {
-  const systemParts = [];
+/** 从客户端系统提示词里提取它自带的本地工具名与调用约定（Operit 用 XML <tool name="…">）。 */
+export function extractPromptTools(promptText) {
+  const text = String(promptText || '');
+  const names = [];
+  if (text) {
+    const re = /^###\s+([A-Za-z0-9_.:-]{1,64})\s*$/gm;
+    let m;
+    while ((m = re.exec(text))) {
+      if (!names.includes(m[1])) names.push(m[1]);
+    }
+  }
+  const xml = /<tool\s+name\s*=/.test(text) || /使用以下格式[\s\S]{0,300}<tool\b/.test(text);
+  return { names: names.slice(0, 60), xml };
+}
 
-  // B 注入层：核心文档每轮无条件注入（固定顺序 + 每文件上限）
+/** 解析当前这只手的上下文：端 id + 截取到的软件名/提示词。 */
+async function resolveHandContext(endId) {
+  const id = String(endId || '').toLowerCase();
+  let software = '';
+  let handPrompt = '';
+  if (id) {
+    try {
+      const captures = await latestCaptures();
+      const cap = captures?.[id];
+      software = String(cap?.software || '').trim();
+      handPrompt = String(cap?.content || '');
+    } catch {
+      // 读取失败不阻断
+    }
+  }
+  return { endId: id, software, handPrompt };
+}
+
+/** 当前发言的这只「手」是谁：来自发起请求的 endId + 已截取的系统提示词软件名。 */
+async function currentHandBlock(endId, handCtx = null, clientToolNames = []) {
+  const id = String(endId || '').toLowerCase();
+  if (!id) return '';
+  const resolved = handCtx || (await resolveHandContext(endId));
+  const software = resolved.software;
+  const promptText = resolved.handPrompt || '';
+  const registry = getRegistry();
+  const name = registry.ends?.[id]?.name || '';
+  const regTools = (registry.tools?.[id] || [])
+    .map((t) => t?.function?.name)
+    .filter(Boolean)
+    .slice(0, 40);
+  const promptTools = extractPromptTools(promptText);
+  const mcpTools = (mcpHands.getMcpHandsStatus().find((h) => h.id === id) || {}).tools || [];
+  const nativeTools = Array.from(
+    new Set((Array.isArray(clientToolNames) ? clientToolNames : []).map((n) => String(n || '').trim()).filter(Boolean)),
+  ).slice(0, 40);
+  const hasTools = regTools.length > 0 || promptTools.names.length > 0 || mcpTools.length > 0 || nativeTools.length > 0;
+  const lines = [
+    '## 当前这只手（本次请求的来源）',
+    `- 端 id：${id}${name && name !== id ? `（名称：${name}）` : ''}`,
+    `- 对应 agent 软件：${software || '尚未识别/尚未截取系统提示词'}`,
+  ];
+  if (regTools.length) {
+    lines.push(`- 这只手注册的工具（经代理路由，调用名带前缀 \`${id}__\`）：${regTools.join('、')}`);
+  }
+  if (mcpTools.length) {
+    lines.push(`- 这只手的桥接工具（经代理无会话调用，调用名带前缀 \`${id}__\`）：${mcpTools.join('、')}`);
+  }
+  if (nativeTools.length) {
+    lines.push(
+      `- 这只手本次请求提供的客户端本地工具（随请求 tools 下发、由客户端在本机直接执行，调用名不加端前缀）：${nativeTools.join('、')}`,
+    );
+  }
+  if (promptTools.names.length) {
+    const label = software || '该客户端';
+    lines.push(
+      `- 这只手可用的本地工具（由 ${label} 客户端直接执行，共 ${promptTools.names.length} 个）：${promptTools.names.join('、')}`,
+    );
+    if (promptTools.xml) {
+      lines.push(
+        `- 调用方式：直接在回复正文里按 ${label} 的系统提示词约定输出 XML 工具调用——\`<tool name="工具名">\` 换行接 \`<param name="参数名">参数值</param>\` 再 \`</tool>\`；起始标签必须单独起行（前面换行）。${label} 客户端会自动执行这些工具，并把结果作为下一条消息发回来。参数说明见注入的 tools.md 里这只手那一节；不要只说“没有工具”，也不要声称这些工具不能用。`,
+      );
+    } else {
+      lines.push(
+        `- 调用方式：按 ${label} 系统提示词里的工具约定直接调用这些工具；它执行后会以消息形式把结果发回来。不要声称“没有工具”。`,
+      );
+    }
+  }
+  if (!hasTools) {
+    lines.push('- 这只手当前没有注册任何工具（只能使用代理自带工具）。');
+  }
+  lines.push(
+    '- 代理自带工具（proxy__ 前缀）始终可用；需要操作这只手所在设备的文件、终端、界面或网络时，优先调用这只手的本地工具。',
+  );
+  lines.push(
+    '- 代理上还可能挂着别的手（工具名带别的端 id 前缀，如 `hermes__…`、`operit__…`）：它们不属于当前这只手。只有用户本轮明确点名要操作那台设备时才可使用；普通对话不要调用别的手的工具，更不要拿别的手的 exec/echo 来试错或顶替失败的工具。',
+  );
+  lines.push(
+    '- 如果当前客户端提示词/已激活包提供本地工具（包括 `包名:工具名` 形式，如 `Automatic_ui_base:list_windows`）或 XML 调用约定，它们属于当前这只手的本地工具：用正文里的 XML `<tool name="…">` 让客户端执行，不要发成原生 tool_calls。',
+  );
+  lines.push(
+    '- tools.md 里可能按软件分了多节（如多个 agent 软件的历史说明）；只有上面写明的软件是当前这只手。回答“我在哪/我是谁/我有什么能力”时以本段和实际可用工具为准，不要把其他软件的名字或路径当成自己当前的环境。',
+  );
+  lines.push('- 本段是每轮实时生成的当前能力说明，优先于历史对话消息或记忆里“没有工具 / 工具还没注册”之类的旧说法；直接用上面列出的本地工具即可。');
+  return lines.join('\n');
+}
+
+/** 装配系统注入块（核心文档 + 统一提示词 + 当前手 + 记忆召回）。单次用户请求内应只调用一次。 */
+export async function buildSystemParts({ latestUserContent, endId, clientToolNames = [] } = {}) {
+  const systemParts = [];
+  const handCtx = await resolveHandContext(endId);
+
+  // B 注入层：核心文档每轮无条件注入（固定顺序 + 每文件上限）；内置基线并入 AGENTS.md 注入块
+  // 传入当前手上下文后，按归属只注入「通用 + 当前这只手/本机」的内容（不改原文档）
   try {
-    const injection = await composeInjection();
+    const injection = await composeInjection(handCtx.endId ? handCtx : null);
     if (injection.text && injection.text.trim()) systemParts.push({ role: 'system', content: injection.text });
   } catch (e) {
     // 不阻断对话，但必须可观测（P4：静默注入失败会让模型“突然失忆”）
     log.warn('核心文档注入失败:', e.message);
   }
 
-  const systemPrompt = await getSystemPrompt();
+  let systemPrompt = '';
+  try {
+    systemPrompt = await getSystemPrompt(handCtx.endId ? handCtx : null);
+  } catch (e) {
+    log.warn('系统提示词读取失败:', e.message);
+  }
   if (systemPrompt && systemPrompt.trim()) {
     systemParts.push({ role: 'system', content: systemPrompt });
+  }
+
+  try {
+    const hand = await currentHandBlock(endId, handCtx, clientToolNames);
+    if (hand) systemParts.push({ role: 'system', content: hand });
+  } catch (e) {
+    log.warn('当前手信息注入失败:', e.message);
   }
 
   let recallBlock = '';
@@ -92,7 +246,31 @@ export function composeMessages(systemParts, session) {
   const rawHistory = [];
   for (const m of session.messages) {
     if (m.role === 'user') {
-      rawHistory.push({ role: 'user', content: annotateSource(m.content, m.sourceEnd || 'unknown') });
+      let rawParts = Array.isArray(m.parts) && m.parts.length ? m.parts : null;
+      if (!rawParts && typeof m.content === 'string') {
+        const s = m.content.trim();
+        if (/^\[\s*\{/.test(s)) {
+          try {
+            const arr = JSON.parse(s);
+            if (Array.isArray(arr) && arr.some((p) => p && typeof p === 'object' && typeof p.type === 'string')) rawParts = arr;
+          } catch {
+            // 普通文本
+          }
+        }
+      }
+      if (rawParts) {
+        const parts = rawParts.map((p) =>
+          p && p.type === 'text' && typeof p.text === 'string'
+            ? { ...p, text: annotateSource(p.text, m.sourceEnd || 'unknown') }
+            : p,
+        );
+        if (!parts.some((p) => p && p.type === 'text')) {
+          parts.unshift({ type: 'text', text: annotateSource('', m.sourceEnd || 'unknown') });
+        }
+        rawHistory.push({ role: 'user', content: parts });
+      } else {
+        rawHistory.push({ role: 'user', content: annotateSource(m.content, m.sourceEnd || 'unknown') });
+      }
     } else if (m.role === 'assistant') {
       const msg = { role: 'assistant', content: m.content || '' };
       if (m.tool_calls?.length) msg.tool_calls = m.tool_calls;
@@ -102,11 +280,11 @@ export function composeMessages(systemParts, session) {
     }
   }
 
-  const repaired = repairOrphans(rawHistory);
-  const trimmed = trimToBudget(systemParts, repaired);
-  return [...systemParts, ...trimmed];
+  const trimmed = trimToBudget(systemParts, rawHistory);
+  const repaired = repairOrphans(trimmed);
+  return [...systemParts, ...repaired];
 }
 
 export async function buildContext(session, { requesterEnd, latestUserContent }) {
-  return composeMessages(await buildSystemParts({ latestUserContent }), session);
+  return composeMessages(await buildSystemParts({ latestUserContent, endId: requesterEnd }), session);
 }

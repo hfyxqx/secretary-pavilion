@@ -10,6 +10,9 @@
     "forceModel": true,
     "extraHeaders": {}
   },
+  "upstreams": [],
+  "defaultUpstreamId": "",
+  "mcpHands": [],
   "maxRounds": 8,
   "toolTimeoutMs": 60000,
   "pollWaitSec": 55,
@@ -44,6 +47,9 @@
     },
     "vector": { "backend": "auto", "autofetch": true },
     "tidy": {
+      "policy": "archive-30d",
+      "archiveAfterDays": 30,
+      "allowDelete": false,
       "deleteBelowTokens": 60000,
       "deleteIdleHours": 2,
       "archiveMidIdleHours": 6,
@@ -55,7 +61,7 @@
       "coldBytes": 8388608
     },
     "dreaming": { "corpusDays": 2, "minPromoteConfidence": 0.6, "maxCandidates": 40 },
-    "knowledge": { "themesPerRun": 2, "componentLogDays": 90, "healthDays": 180 },
+    "knowledge": { "themesPerRun": 2, "suggestionsPerRun": 8, "componentLogDays": 90, "healthDays": 180 },
     "backup": { "everyDays": 3, "keep": 5 },
     "mem0": {
       "baseUrl": "",

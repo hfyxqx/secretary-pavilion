@@ -429,6 +429,7 @@ async function loadPaths(body: HTMLElement): Promise<void> {
       ['知识库', cfg.vault || '（未配置）'],
       ['状态库', dbFile || '（未配置）'],
       ['索引', '和状态库在同一个文件里，没有单独目录'],
+      ['日志目录', 'logs'],
     ]),
   );
   body.appendChild(note('相对路径以仓库根目录为准。'));
@@ -452,6 +453,20 @@ function reloadPaths(body: HTMLElement): Promise<void> {
 
 function aboutCard(): HTMLElement {
   const box = card('关于');
+  const version = el('div', { class: 'muted', style: 'font-size:12px;margin-bottom:8px' }, '版本读取中…');
+  box.appendChild(version);
+  const readVersion = window.secretaryPavilion.appVersion;
+  if (readVersion) {
+    void readVersion()
+      .then((v) => {
+        version.textContent = `管理端版本 ${v || '—'}`;
+      })
+      .catch(() => {
+        version.textContent = '管理端版本读取失败';
+      });
+  } else {
+    version.textContent = '管理端版本 —';
+  }
   box.appendChild(copyField('协议文档', 'docs/PROTOCOL.md', '相对仓库根目录，用编辑器打开。'));
   const row = el('div', { class: 'row' });
   row.appendChild(button('重新打开引导', 'ghost', () => void reopenOnboarding()));

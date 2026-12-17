@@ -31,13 +31,18 @@ export function statusBox(kind: 'ok' | 'err' | 'waiting', text: string): HTMLEle
 }
 
 let activePoll: number | null = null;
+let pollToken = 0;
 
 export function startPoll(fn: () => Promise<boolean>, ms = 3000): void {
   stopPoll();
+  const token = ++pollToken;
   const tick = async () => {
+    if (token !== pollToken) return;
     try {
       const stop = await fn();
-      if (stop) stopPoll();
+      // 轮询回调里可能已经切到下一步并启动了新轮询（如连接成功 → 进入截取提示词），
+      // 这时旧的 token 已失效，绝不能把新的定时器停掉。
+      if (stop && token === pollToken) stopPoll();
     } catch {
       // 下一轮继续
     }
@@ -47,6 +52,7 @@ export function startPoll(fn: () => Promise<boolean>, ms = 3000): void {
 }
 
 export function stopPoll(): void {
+  pollToken += 1;
   if (activePoll) {
     window.clearInterval(activePoll);
     activePoll = null;
@@ -92,11 +98,20 @@ export interface WizardClientConfig {
   token: string;
 }
 
+export interface EngineSelection {
+  provider: string;
+  mem0Base: string;
+  info: { id?: string; label?: string; ready: boolean; error?: string; details?: Record<string, any> };
+  docs: Array<Record<string, any>>;
+  environment?: string;
+}
+
 export interface WizardCtx {
   panel: HTMLElement;
   clientCfg: WizardClientConfig;
-  state: { firstEnd?: string; secondEnd?: string };
+  state: { firstEnd?: string; secondEnd?: string; engine?: EngineSelection };
   goNext: (steps?: number) => void;
   goTo: (key: string) => void;
   refreshStatus: () => Promise<SetupStatus | null>;
+  onDone: (next?: { page?: string; testbench?: boolean }) => void;
 }

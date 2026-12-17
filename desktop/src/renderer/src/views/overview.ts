@@ -9,7 +9,7 @@ import { subscribe, type ProxyState } from '../state.js';
  */
 
 /** 本页会跳的页面 */
-type JumpPage = 'sessions' | 'devices' | 'model' | 'kb' | 'ops' | 'settings';
+type JumpPage = 'sessions' | 'devices' | 'model' | 'access' | 'kb' | 'ops' | 'settings';
 
 function go(page: JumpPage, sessionId?: string): void {
   window.dispatchEvent(
@@ -249,7 +249,11 @@ function runsKey(s: ProxyState): unknown[] | null {
 function shortcuts(): HTMLElement {
   const row = el('div', { class: 'row', style: 'margin-top:var(--space-4)' });
   row.appendChild(button('接一台设备', 'ghost', () => go('devices')));
-  row.appendChild(button('去模型页', 'ghost', () => go('model')));
+  row.appendChild(
+    button('试一句', 'ghost', () => {
+      window.dispatchEvent(new CustomEvent('secretary-pavilion:open-testbench'));
+    }),
+  );
   row.appendChild(button('打开知识库', 'ghost', () => go('kb')));
   return row;
 }
@@ -302,6 +306,30 @@ function modelTile(s: ProxyState): HTMLElement {
   });
 }
 
+function actionItems(s: ProxyState): Array<{ text: string; label: string; onClick: () => void }> {
+  const out: Array<{ text: string; label: string; onClick: () => void }> = [];
+  const model = String(s.overview?.config?.upstream?.model || '');
+  if (!model) out.push({ text: '模型还没有配置，代理现在没有可用的模型。', label: '去配置', onClick: () => go('model') });
+  else if (s.lastLlmTest && !s.lastLlmTest.ok) {
+    out.push({ text: '模型上次检测没有通过。', label: '去模型页', onClick: () => go('model') });
+  }
+  const tsOn = s.access?.tailscale?.state === 'ready';
+  const cfOn = s.access?.cloudflared?.state === 'running';
+  if ((tsOn || cfOn) && s.access?.tokenSet === false) {
+    out.push({ text: '远程通道已开启，但还没有访问口令，别人可能连得上。', label: '去生成口令', onClick: () => go('access') });
+  }
+  const ends = Object.values((s.health?.ends || s.overview?.ends || {}) as Record<string, { online?: boolean } | null>);
+  const online = ends.filter((e) => e?.online).length;
+  const toolCount = Object.values((s.overview?.tools || {}) as Record<string, unknown[]>).reduce(
+    (n, list) => n + (Array.isArray(list) ? list.length : 0),
+    0,
+  );
+  if (online > 0 && toolCount === 0) {
+    out.push({ text: '有设备在线，但还没有工具伸过来。', label: '看设备与工具', onClick: () => go('devices') });
+  }
+  return out.slice(0, 3);
+}
+
 function build(s: ProxyState): HTMLElement {
   // 每次重建都换一棵新树，上一棵里的「已连续运行」节点随之作废
   uptimeNode = null;
@@ -327,6 +355,20 @@ function build(s: ProxyState): HTMLElement {
     root.appendChild(statusBox('err', '访问口令不对，读不到新数据。去「远程访问」页看看口令。'));
   } else if (!s.online) {
     root.appendChild(statusBox('err', '现在连不上代理，这一页显示的是上次读到的数据。'));
+  }
+
+  const actions = actionItems(s);
+  if (actions.length) {
+    const box = card('需要你处理');
+    for (const act of actions) {
+      const row = el('div', { class: 'row', style: 'align-items:center;justify-content:space-between;gap:10px;margin-top:8px' });
+      row.appendChild(note(act.text));
+      const btn = button(act.label, 'ghost', act.onClick);
+      btn.style.flexShrink = '0';
+      row.appendChild(btn);
+      box.appendChild(row);
+    }
+    root.appendChild(box);
   }
 
   const grid = el('div', { class: 'grid' });
@@ -396,6 +438,10 @@ function stateKey(s: ProxyState): string {
     sessionsKey(s),
     String(s.overview?.config?.upstream?.model || ''),
     s.lastLlmTest ? s.lastLlmTest.ok : null,
+    s.access?.tokenSet,
+    s.access?.tailscale?.state,
+    s.access?.cloudflared?.state,
+    JSON.stringify(s.overview?.tools || {}),
     runsKey(s),
   ]);
 }

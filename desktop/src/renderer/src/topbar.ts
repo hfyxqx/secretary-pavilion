@@ -110,6 +110,12 @@ export function mountTopbar(host: HTMLElement, opts: TopbarOptions): () => void 
 
   nodes.push(el('div', { class: 'topbar-spacer' }));
 
+  const testBtn = el('button', { class: 'btn ghost', style: 'font-size:13px', type: 'button' }, '试一句');
+  testBtn.addEventListener('click', () => {
+    window.dispatchEvent(new CustomEvent('secretary-pavilion:open-testbench'));
+  });
+  nodes.push(testBtn);
+
   const menu = el('div', { class: 'topbar-menu' });
   const trigger = el('button', { class: 'btn ghost', style: 'font-size:13px', 'aria-expanded': 'false' }, '⋯');
   const list = el('div', { class: 'topbar-menu-list' });
@@ -126,7 +132,14 @@ export function mountTopbar(host: HTMLElement, opts: TopbarOptions): () => void 
     applyMenu();
     opts.onRerunWizard();
   });
+  const settingsItem = el('button', { type: 'button' }, '设置与关于（数据目录 / 协议文档 / 版本）');
+  settingsItem.addEventListener('click', () => {
+    menuOpen = false;
+    applyMenu();
+    opts.onNavigate('settings');
+  });
   list.appendChild(rerun);
+  list.appendChild(settingsItem);
   trigger.addEventListener('click', () => {
     menuOpen = !menuOpen;
     applyMenu();

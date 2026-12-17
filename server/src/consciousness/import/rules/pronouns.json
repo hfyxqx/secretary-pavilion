@@ -1,0 +1,27 @@
+[
+  { "id": "pronoun.zh.plural", "type": "pronoun", "match": "我们|咱们|俺们|咱|俺", "flags": "g", "action": "rewrite", "to": "你", "why": "第一人称复数/口语统称改为第二人称“你”" },
+  { "id": "pronoun.zh.formal", "type": "pronoun", "match": "本人|我方", "flags": "g", "action": "rewrite", "to": "你", "why": "正式第一人称改为第二人称" },
+  { "id": "pronoun.zh.single", "type": "pronoun", "match": "(?<![自忘本超唯无真假大小敌物非行死])我(?![行我素])", "flags": "g", "action": "rewrite", "to": "你", "why": "第一人称“我”改为第二人称；保住“自我/自我介绍/忘我/我行我素”等非代词用法" },
+
+  { "id": "pronoun.en.im.cap", "type": "pronoun", "match": "\\bI['’]m\\b", "flags": "g", "action": "rewrite", "to": "You're", "why": "I'm → You're" },
+  { "id": "pronoun.en.im.lower", "type": "pronoun", "match": "\\bi['’]m\\b", "flags": "g", "action": "rewrite", "to": "you're", "why": "i'm → you're" },
+  { "id": "pronoun.en.me.cap", "type": "pronoun", "match": "\\bMe\\b", "flags": "g", "action": "rewrite", "to": "You", "why": "Me → You" },
+  { "id": "pronoun.en.my.cap", "type": "pronoun", "match": "\\bMy\\b", "flags": "g", "action": "rewrite", "to": "Your", "why": "My → Your" },
+  { "id": "pronoun.en.mine.cap", "type": "pronoun", "match": "\\bMine\\b", "flags": "g", "action": "rewrite", "to": "Yours", "why": "Mine → Yours" },
+  { "id": "pronoun.en.myself.cap", "type": "pronoun", "match": "\\bMyself\\b", "flags": "g", "action": "rewrite", "to": "Yourself", "why": "Myself → Yourself" },
+  { "id": "pronoun.en.we.cap", "type": "pronoun", "match": "\\bWe\\b", "flags": "g", "action": "rewrite", "to": "You", "why": "We/We're/We've/We'll/We'd → You…" },
+  { "id": "pronoun.en.us.cap", "type": "pronoun", "match": "\\bUs\\b", "flags": "g", "action": "rewrite", "to": "You", "why": "Us → You" },
+  { "id": "pronoun.en.our.cap", "type": "pronoun", "match": "\\bOur\\b", "flags": "g", "action": "rewrite", "to": "Your", "why": "Our → Your" },
+  { "id": "pronoun.en.ours.cap", "type": "pronoun", "match": "\\bOurs\\b", "flags": "g", "action": "rewrite", "to": "Yours", "why": "Ours → Yours" },
+  { "id": "pronoun.en.ourselves.cap", "type": "pronoun", "match": "\\bOurselves\\b", "flags": "g", "action": "rewrite", "to": "Yourselves", "why": "Ourselves → Yourselves" },
+  { "id": "pronoun.en.i.cap", "type": "pronoun", "match": "\\bI(?!/)\\b", "flags": "g", "action": "rewrite", "to": "You", "why": "I/I've/I'll/I'd → You…；避开 I/O" },
+  { "id": "pronoun.en.me.lower", "type": "pronoun", "match": "\\bme\\b", "flags": "g", "action": "rewrite", "to": "you", "why": "me → you" },
+  { "id": "pronoun.en.my.lower", "type": "pronoun", "match": "\\bmy\\b", "flags": "g", "action": "rewrite", "to": "your", "why": "my → your" },
+  { "id": "pronoun.en.mine.lower", "type": "pronoun", "match": "\\bmine\\b", "flags": "g", "action": "rewrite", "to": "yours", "why": "mine → yours" },
+  { "id": "pronoun.en.myself.lower", "type": "pronoun", "match": "\\bmyself\\b", "flags": "g", "action": "rewrite", "to": "yourself", "why": "myself → yourself" },
+  { "id": "pronoun.en.we.lower", "type": "pronoun", "match": "\\bwe\\b", "flags": "g", "action": "rewrite", "to": "you", "why": "we/we're/we've/we'll/we'd → you…" },
+  { "id": "pronoun.en.us.lower", "type": "pronoun", "match": "\\bus\\b", "flags": "g", "action": "rewrite", "to": "you", "why": "us → you" },
+  { "id": "pronoun.en.our.lower", "type": "pronoun", "match": "\\bour\\b", "flags": "g", "action": "rewrite", "to": "your", "why": "our → your" },
+  { "id": "pronoun.en.ours.lower", "type": "pronoun", "match": "\\bours\\b", "flags": "g", "action": "rewrite", "to": "yours", "why": "ours → yours" },
+  { "id": "pronoun.en.ourselves.lower", "type": "pronoun", "match": "\\bourselves\\b", "flags": "g", "action": "rewrite", "to": "yourselves", "why": "ourselves → yourselves" }
+]

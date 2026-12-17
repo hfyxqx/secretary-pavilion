@@ -24,6 +24,9 @@ function looksAutoSession(sessionId) {
  */
 export async function tidy({ now = Date.now(), dryRun = false } = {}) {
   const cfg = getConfig().consciousness?.tidy || {};
+  const policy = ['archive-30d', 'legacy', 'off'].includes(String(cfg.policy)) ? String(cfg.policy) : 'archive-30d';
+  const archiveAfterDays = Math.max(1, Number(cfg.archiveAfterDays) || 30);
+  const allowDelete = cfg.allowDelete === true;
   const delBelow = Number(cfg.deleteBelowTokens) || 60000;
   const delIdle = Number(cfg.deleteIdleHours) || 2;
   const midIdle = Number(cfg.archiveMidIdleHours) || 6;
@@ -32,7 +35,11 @@ export async function tidy({ now = Date.now(), dryRun = false } = {}) {
   const protectEnds = new Set(cfg.protectEnds || ['main']);
   const protectKeys = new Set(cfg.protectedSessionKeys || []);
 
-  const out = { dryRun, deleted: [], archived: [], skipped: [], protected: [] };
+  const out = { policy, dryRun, deleted: [], archived: [], skipped: [], protected: [] };
+  if (policy === 'off') {
+    log.info('tidy 已按配置关闭（tidy.policy=off）');
+    return out;
+  }
 
   for (const node of nodes.allNodes()) {
     const sid = node.current_session_id;
@@ -60,10 +67,13 @@ export async function tidy({ now = Date.now(), dryRun = false } = {}) {
     }
 
     let action = null;
-    if (isCron) {
+    if (policy === 'archive-30d') {
+      // 默认：所有普通会话闲置超过 archiveAfterDays 天只归档，不删除
+      if (idleH >= archiveAfterDays * 24) action = 'archive';
+    } else if (isCron) {
       if (idleH >= highIdle) action = 'archive';
     } else if (tokens < delBelow && idleH > delIdle) {
-      action = 'delete';
+      action = allowDelete ? 'delete' : 'archive';
     } else if (tokens < highTokens && tokens >= delBelow && idleH > midIdle) {
       action = 'archive';
     } else if (tokens >= highTokens && idleH > highIdle) {
@@ -102,7 +112,7 @@ export async function tidy({ now = Date.now(), dryRun = false } = {}) {
   }
 
   log.info(
-    `tidy${dryRun ? '（dry-run）' : ''} deleted=${out.deleted.length} archived=${out.archived.length} skipped=${out.skipped.length} protected=${out.protected.length}`,
+    `tidy${dryRun ? '（dry-run）' : ''} policy=${policy} deleted=${out.deleted.length} archived=${out.archived.length} skipped=${out.skipped.length} protected=${out.protected.length}`,
   );
   return out;
 }

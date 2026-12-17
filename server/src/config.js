@@ -23,6 +23,10 @@ export const DEFAULTS = {
     forceModel: true,
     extraHeaders: {},
   },
+  upstreams: [],
+  defaultUpstreamId: '',
+  // MCP 手（无对话通道）：[{ id:'operit', name:'Operit', url:'http://手机:8765/mcp', token:'...', enabled:true }]
+  mcpHands: [],
   maxRounds: 8,
   toolTimeoutMs: 60000,
   pollWaitSec: 55,
@@ -57,6 +61,12 @@ export const DEFAULTS = {
     },
     vector: { backend: 'auto', autofetch: true },
     tidy: {
+      // archive-30d（默认）：普通会话闲置 30 天后只归档，不删除
+      // legacy：按体量与闲置分档整理；allowDelete=false 时删除档改为归档
+      // off：不自动处理会话
+      policy: 'archive-30d',
+      archiveAfterDays: 30,
+      allowDelete: false,
       deleteBelowTokens: 60000,
       deleteIdleHours: 2,
       archiveMidIdleHours: 6,
@@ -68,7 +78,7 @@ export const DEFAULTS = {
       coldBytes: 8388608,
     },
     dreaming: { corpusDays: 2, minPromoteConfidence: 0.6, maxCandidates: 40 },
-    knowledge: { themesPerRun: 2, componentLogDays: 90, healthDays: 180 },
+    knowledge: { themesPerRun: 2, suggestionsPerRun: 8, componentLogDays: 90, healthDays: 180 },
     backup: { everyDays: 3, keep: 5 },
     mem0: { baseUrl: '', apiKey: '' },
   },
@@ -85,6 +95,117 @@ function deepMerge(base, patch) {
     out[k] = v && typeof v === 'object' && !Array.isArray(v) ? deepMerge(out[k], v) : v;
   }
   return out;
+}
+
+function sanitizeUpstreamEntry(entry, fallbackId) {
+  const src = entry && typeof entry === 'object' ? entry : {};
+  const id = String(src.id || fallbackId || '').trim() || fallbackId;
+  const name = String(src.name || (id === 'default' ? '默认主 API' : id)).trim().slice(0, 80);
+  const entryOut = {
+    id,
+    name,
+    baseUrl: String(src.baseUrl || ''),
+    model: String(src.model || ''),
+    apiKey: String(src.apiKey || ''),
+    apiKeyEnv: src.apiKeyEnv === undefined ? (id === 'default' ? 'UPSTREAM_API_KEY' : '') : String(src.apiKeyEnv || ''),
+    forceModel: src.forceModel !== false,
+    extraHeaders: src.extraHeaders && typeof src.extraHeaders === 'object' && !Array.isArray(src.extraHeaders) ? { ...src.extraHeaders } : {},
+  };
+  return entryOut;
+}
+
+function syncUpstreamFromActive() {
+  const list = Array.isArray(config.upstreams) ? config.upstreams : [];
+  if (!list.length) return false;
+  let active = list.find((u) => u && u.id === config.defaultUpstreamId);
+  if (!active) {
+    active = list[0];
+    config.defaultUpstreamId = active.id;
+  }
+  const next = {
+    baseUrl: active.baseUrl || '',
+    apiKeyEnv: active.apiKeyEnv === undefined ? '' : active.apiKeyEnv,
+    apiKey: active.apiKey || '',
+    model: active.model || '',
+    forceModel: active.forceModel !== false,
+    extraHeaders: active.extraHeaders && typeof active.extraHeaders === 'object' ? { ...active.extraHeaders } : {},
+  };
+  const changed = JSON.stringify(config.upstream || {}) !== JSON.stringify(next);
+  config.upstream = next;
+  return changed;
+}
+
+function syncActiveFromUpstream() {
+  const list = Array.isArray(config.upstreams) ? config.upstreams : [];
+  if (!list.length) return false;
+  const up = config.upstream && typeof config.upstream === 'object' ? config.upstream : {};
+  let active = list.find((u) => u && u.id === config.defaultUpstreamId) || list[0];
+  const before = JSON.stringify(active);
+  active.baseUrl = String(up.baseUrl || '');
+  active.model = String(up.model || '');
+  active.apiKey = String(up.apiKey || '');
+  active.apiKeyEnv = up.apiKeyEnv === undefined ? '' : String(up.apiKeyEnv || '');
+  active.forceModel = up.forceModel !== false;
+  active.extraHeaders = up.extraHeaders && typeof up.extraHeaders === 'object' && !Array.isArray(up.extraHeaders) ? { ...up.extraHeaders } : {};
+  return before !== JSON.stringify(active);
+}
+
+function normalizeUpstreams({ fromPatch = null } = {}) {
+  let changed = false;
+  const raw = Array.isArray(config.upstreams) ? config.upstreams : [];
+  if (!raw.length) {
+    const seeded = sanitizeUpstreamEntry({ ...(config.upstream || {}), id: 'default', name: '默认主 API' }, 'default');
+    config.upstreams = [seeded];
+    config.defaultUpstreamId = 'default';
+    syncUpstreamFromActive();
+    return true;
+  }
+  const seen = new Set();
+  const next = [];
+  raw.forEach((item, idx) => {
+    let id = String(item?.id || '').trim();
+    if (!id || seen.has(id)) {
+      let n = idx + 1;
+      do {
+        id = `up-${n++}`;
+      } while (seen.has(id));
+    }
+    seen.add(id);
+    const clean = sanitizeUpstreamEntry({ ...item, id }, id);
+    if (JSON.stringify(clean) !== JSON.stringify(item)) changed = true;
+    next.push(clean);
+  });
+  config.upstreams = next;
+  if (!config.defaultUpstreamId || !next.some((u) => u.id === config.defaultUpstreamId)) {
+    config.defaultUpstreamId = next[0].id;
+    changed = true;
+  }
+  if (fromPatch === 'upstream') {
+    if (syncActiveFromUpstream()) changed = true;
+  } else {
+    if (syncUpstreamFromActive()) changed = true;
+  }
+  return changed;
+}
+
+export function activeUpstream() {
+  // 运行时始终以 config.upstream 为准（由 normalizeUpstreams 与默认项同步；兼容直接修改 upstream 的调用方/测试）
+  const cfg = getConfig();
+  if (cfg.upstream && typeof cfg.upstream === 'object') return cfg.upstream;
+  const list = cfg.upstreams;
+  if (Array.isArray(list) && list.length) {
+    return list.find((u) => u && u.id === cfg.defaultUpstreamId) || list[0];
+  }
+  return cfg.upstream || {};
+}
+
+export function resolveUpstreamEntry(id) {
+  const cfg = getConfig();
+  if (id) {
+    const found = (cfg.upstreams || []).find((u) => u && u.id === String(id));
+    return found || null;
+  }
+  return activeUpstream();
 }
 
 function normalizeConsciousness() {
@@ -115,7 +236,8 @@ export async function loadConfig() {
       console.error('[config] config.json 解析失败，使用默认配置:', e.message);
     }
   }
-  if (normalizeConsciousness()) {
+  const upstreamChanged = normalizeUpstreams();
+  if (normalizeConsciousness() || upstreamChanged) {
     await atomicWrite(CONFIG_FILE, JSON.stringify(config, null, 2));
   }
   return config;
@@ -126,7 +248,11 @@ export function getConfig() {
 }
 
 export async function updateConfig(patch) {
-  config = deepMerge(config, patch);
+  const p = patch && typeof patch === 'object' ? patch : {};
+  const touchesUpstreams = Object.prototype.hasOwnProperty.call(p, 'upstreams') || Object.prototype.hasOwnProperty.call(p, 'defaultUpstreamId');
+  const touchesUpstream = Object.prototype.hasOwnProperty.call(p, 'upstream');
+  config = deepMerge(config, p);
+  normalizeUpstreams({ fromPatch: touchesUpstreams ? null : touchesUpstream ? 'upstream' : null });
   normalizeConsciousness();
   await atomicWrite(CONFIG_FILE, JSON.stringify(config, null, 2));
   return config;
@@ -136,11 +262,23 @@ export function maskConfig(cfg = config) {
   const copy = structuredClone(cfg);
   copy.authToken = copy.authToken ? '******' : '';
   if (copy.upstream) copy.upstream.apiKey = copy.upstream.apiKey ? '******' : '';
+  if (Array.isArray(copy.upstreams)) {
+    for (const u of copy.upstreams) {
+      if (u && typeof u === 'object') u.apiKey = u.apiKey ? '******' : '';
+    }
+  }
   if (copy.consciousness?.mem0) copy.consciousness.mem0.apiKey = copy.consciousness.mem0.apiKey ? '******' : '';
+  if (copy.consciousness?.embedding) copy.consciousness.embedding.apiKey = copy.consciousness.embedding.apiKey ? '******' : '';
+  if (Array.isArray(copy.mcpHands)) {
+    for (const h of copy.mcpHands) {
+      if (h && typeof h === 'object' && h.token) h.token = '******';
+    }
+  }
   return copy;
 }
 
-export function upstreamApiKey() {
-  const u = config.upstream;
-  return process.env[u.apiKeyEnv || 'UPSTREAM_API_KEY'] || u.apiKey || '';
+export function upstreamApiKey(entry = activeUpstream()) {
+  const e = entry || config.upstream || {};
+  const envName = e.apiKeyEnv === undefined ? 'UPSTREAM_API_KEY' : String(e.apiKeyEnv || '');
+  return (envName && process.env[envName]) || e.apiKey || '';
 }

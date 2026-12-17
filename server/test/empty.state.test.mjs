@@ -30,8 +30,8 @@ test('空态：所有任务空跑、0 模型/嵌入调用、索引 0、骨架不
     const identity = await import('../src/identity.js');
     const hashCore = async () => {
       const out = {};
-      // DREAMS 是整理日志（允许记空跑账），其余五件不得被改写
-      for (const f of ['SOUL.md', 'IDENTITY.md', 'AGENTS.md', 'USER.md', 'MEMORY.md']) {
+      // DREAMS 是整理日志（允许记空跑账），其余四件不得被改写
+      for (const f of ['SOUL.md', 'AGENTS.md', 'USER.md', 'MEMORY.md']) {
         out[f] = crypto.createHash('sha256').update(await identity.readDoc(f)).digest('hex');
       }
       return out;
@@ -72,7 +72,7 @@ test('空态：所有任务空跑、0 模型/嵌入调用、索引 0、骨架不
 
     assert.equal(chatCalls, 0, '空态不得产生任何模型调用');
     assert.equal(embedCalls, 0, '空态不得产生任何嵌入调用');
-    assert.deepEqual(await hashCore(), before, '空态跑任务不得改写五件核心文档');
+    assert.deepEqual(await hashCore(), before, '空态跑任务不得改写四件核心文档');
     const dreams = await identity.readDoc('DREAMS.md');
     assert.ok(dreams.includes('知识库维护'), 'DREAMS 可记录空跑账');
     const counts = index.verifyCounts();

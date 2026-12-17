@@ -1,12 +1,27 @@
-import { el, fmtTime } from '../shared.js';
-import { emptyState, note, pageHeader, pill, skeleton, statusBox, table, td } from '../ui.js';
+import { api, el, esc, fmtTime } from '../shared.js';
+import {
+  badge,
+  button,
+  card,
+  copyField,
+  drawer,
+  emptyState,
+  kvList,
+  note,
+  pageHeader,
+  pill,
+  setLoading,
+  skeleton,
+  statusBox,
+  table,
+  td,
+  toast,
+} from '../ui.js';
 import { subscribe, type ProxyState } from '../state.js';
+import { BRIDGE_TIP_TEXT, openBridgeGuide, renderMcpHandsCard, type EndBrief } from './mcpHands.js';
 
 /**
- * 设备与工具（临时只读版，M3 会重做成真正的「设备与工具」页）。
- *
- * 这里只回答一件事：现在有哪些设备连着、哪一台掉了。
- * 只读 `state.ts` 的快照并订阅顶栏轮询：自己不发请求、不自己轮询、没有任何写操作。
+ * 设备与工具：设备在线状态、每台伸过来的工具、最近请求、桥接安装与接入新设备。
  */
 
 interface EndInfo {
@@ -15,12 +30,22 @@ interface EndInfo {
   online?: boolean;
 }
 
+interface BridgeState {
+  configured: boolean;
+  status: string;
+}
+
+interface ToolInfo {
+  name: string;
+  description?: string;
+  paramCount?: number;
+}
+
 function endsOf(s: ProxyState): Array<[string, EndInfo]> {
   const raw = (s.health?.ends || {}) as Record<string, EndInfo | null | undefined>;
   return Object.entries(raw)
     .filter(([, info]) => Boolean(info))
     .map(([id, info]) => [id, info as EndInfo] as [string, EndInfo])
-    // 在线排前面，其次按名字：一眼能看出是哪一台掉了
     .sort((a, b) => {
       const onlineA = a[1].online === true ? 0 : 1;
       const onlineB = b[1].online === true ? 0 : 1;
@@ -29,35 +54,170 @@ function endsOf(s: ProxyState): Array<[string, EndInfo]> {
     });
 }
 
-/** 本页画出来的全部内容（含状态文字），用来判断「画出来变没变」。 */
-function stateKey(s: ProxyState): string {
+function toolsMapOf(s: ProxyState): Record<string, ToolInfo[]> {
+  const raw = s.overview?.tools;
+  if (!raw || typeof raw !== 'object') return {};
+  const out: Record<string, ToolInfo[]> = {};
+  for (const [id, list] of Object.entries(raw as Record<string, unknown>)) {
+    if (!Array.isArray(list)) continue;
+    out[id] = list
+      .filter((t) => t && typeof t === 'object' && typeof (t as ToolInfo).name === 'string')
+      .map((t) => t as ToolInfo);
+  }
+  return out;
+}
+
+function stateKey(s: ProxyState, bridgeMap: Map<string, BridgeState>): string {
   return JSON.stringify([
     s.health === null,
-    endsOf(s).map(([id, info]) => [id, String(info.name ?? ''), info.online === true, fmtTime(info.lastSeen)]),
+    endsOf(s).map(([id, info]) => [
+      id,
+      String(info.name ?? ''),
+      info.online === true,
+      fmtTime(info.lastSeen),
+      bridgeMap.get(id)?.configured || false,
+      bridgeMap.get(id)?.status || '',
+    ]),
+    toolsMapOf(s),
   ]);
 }
 
-function build(s: ProxyState): HTMLElement {
-  const wrap = el('div');
+let tipNode: HTMLElement | null = null;
 
+function hideBridgeTip(): void {
+  if (tipNode) {
+    tipNode.remove();
+    tipNode = null;
+  }
+}
+
+function attachBridgeTip(target: HTMLElement, text: string): void {
+  const show = (): void => {
+    hideBridgeTip();
+    const tip = el('div', { class: 'bridge-tip' });
+    tip.style.cssText =
+      'position:fixed;z-index:2000;max-width:380px;padding:10px 12px;border-radius:8px;background:var(--panel-2,#1b2233);border:1px solid var(--border,#333);box-shadow:var(--shadow,0 6px 24px rgba(0,0,0,.35));font-size:12px;line-height:1.7;color:var(--text,#e6e6e6);white-space:normal;pointer-events:none';
+    tip.textContent = text;
+    document.body.appendChild(tip);
+    const r = target.getBoundingClientRect();
+    const w = Math.min(380, window.innerWidth - 16);
+    tip.style.width = `${w}px`;
+    const th = tip.offsetHeight;
+    const left = Math.min(Math.max(8, r.left), window.innerWidth - w - 8);
+    let top = r.bottom + 6;
+    if (top + th > window.innerHeight - 8) top = Math.max(8, r.top - th - 6);
+    tip.style.left = `${left}px`;
+    tip.style.top = `${top}px`;
+    tipNode = tip;
+  };
+  target.addEventListener('mouseenter', show);
+  target.addEventListener('mouseleave', hideBridgeTip);
+  target.addEventListener('focus', show);
+  target.addEventListener('blur', hideBridgeTip);
+  target.addEventListener('click', hideBridgeTip);
+  window.addEventListener('scroll', hideBridgeTip, true);
+}
+
+function openLastRequest(id: string, name: string): void {
+  const d = drawer(`最近一次请求 · ${name || id}`);
+  d.body.appendChild(skeleton('detail', 4));
+  void (async () => {
+    const r = await api<any>(`/v1/admin/clients/${encodeURIComponent(id)}/last-request`);
+    d.body.replaceChildren();
+    if (!r.ok) {
+      d.body.appendChild(emptyState(r.status === 404 ? '还没有收到该端的请求。' : r.error || '读取最近请求失败'));
+      return;
+    }
+    const data = r.data || {};
+    const messages: Array<{ role?: string; content?: string }> = Array.isArray(data.messages) ? data.messages : [];
+    d.body.appendChild(
+      kvList([
+        ['端', `${name || id}（${id}）`],
+        ['模型', String(data.model || data.clientModel || '—')],
+        ['消息条数', `${messages.length} 条${typeof data.systemCount === 'number' ? ` · 系统提示词 ${data.systemCount} 条` : ''}`],
+      ]),
+    );
+    if (!messages.length) {
+      d.body.appendChild(note('这次请求里没有可展示的消息。'));
+      return;
+    }
+    for (const m of messages) {
+      const item = el('div', { class: 'card', style: 'margin-top:10px;padding:10px' });
+      item.appendChild(el('div', { class: 'row', style: 'margin-bottom:6px' }, esc(String(m.role || 'message'))));
+      const pre = el('div', { class: 'pre', style: 'white-space:pre-wrap;max-height:180px;font-size:11.5px' });
+      pre.textContent = String(m.content ?? '');
+      item.appendChild(pre);
+      d.body.appendChild(item);
+    }
+  })();
+}
+
+function renderNewDeviceCard(): HTMLElement {
+  const box = card('接一台新设备（通用 OpenAI 接口）');
+  const body = el('div');
+  body.appendChild(skeleton('detail', 2));
+  box.appendChild(body);
+  void (async () => {
+    const r = await api<{ baseUrl?: string; chatEndpoint?: string; token?: string }>('/v1/admin/setup/client-config');
+    body.replaceChildren();
+    if (!r.ok) {
+      body.appendChild(statusBox('err', r.error || '读取接入信息失败'));
+      return;
+    }
+    const cfg = r.data || {};
+    body.appendChild(
+      note('任何支持 OpenAI 兼容接口的客户端都可以先从这里接入；需要无会话工具调用或接收技能时，再在设备行或下方给对应 agent 安装桥接。'),
+    );
+    body.appendChild(copyField('完整端点（chat/completions）', cfg.chatEndpoint || '', '客户端要求填「模型接口 / Chat Completions URL」时用这条。'));
+    body.appendChild(copyField('基础地址（Base URL）', cfg.baseUrl ? `${cfg.baseUrl}/v1` : '', '客户端会自己补 /chat/completions 时用这条。'));
+    body.appendChild(
+      copyField(
+        '访问口令（Bearer Token）',
+        cfg.token || '（未设置，可留空）',
+        cfg.token ? '和「远程访问」里的口令是同一个。' : '当前没有设置鉴权口令；建议到「远程访问」生成一个。',
+      ),
+    );
+    const row = el('div', { class: 'row', style: 'margin-top:10px' });
+    const probeBtn = button('探测一下能不能连', 'ghost');
+    const out = el('div', { style: 'margin-top:8px' });
+    probeBtn.addEventListener('click', async () => {
+      setLoading(probeBtn, '检测中…');
+      const p = await api<{ ok?: boolean; status?: number; error?: string; url?: string }>('/v1/admin/setup/probe', 'POST');
+      setLoading(probeBtn, null);
+      out.replaceChildren(
+        p.ok && p.data?.ok
+          ? statusBox('ok', `连接正常（HTTP ${p.data.status ?? 200}）`)
+          : statusBox('err', `没连上：${p.data?.error || p.error || `HTTP ${p.data?.status ?? '?'}`}`),
+      );
+    });
+    row.appendChild(probeBtn);
+    body.appendChild(row);
+    body.appendChild(out);
+  })();
+  return box;
+}
+
+function build(s: ProxyState, bridgeMap: Map<string, BridgeState>, onBridgeChanged: () => void): HTMLElement {
+  const wrap = el('div');
   if (s.health === null) {
-    // 还没有任何一次刷新完成：等，不算失败
     wrap.appendChild(statusBox('waiting', '正在读取设备状态…'));
     wrap.appendChild(skeleton('list', 3));
     return wrap;
   }
 
   const ends = endsOf(s);
+  const tools = toolsMapOf(s);
+  const allToolCount = Object.values(tools).reduce((n, list) => n + list.length, 0);
   if (!ends.length) {
     wrap.appendChild(emptyState('还没有任何设备连上来。'));
     wrap.appendChild(
-      note('在设备上装一个能连代理的聊天客户端，把「远程访问」里的地址和口令填进去，随便说一句话，它就会出现在这里。'),
+      note('在上面「接一台新设备」或下方「连接 agent 客户端 → 普通连接」里生成接入信息，填进客户端的模型设置里，随便说一句话，它就会出现在这里。'),
     );
     return wrap;
   }
 
   const online = ends.filter(([, info]) => info.online === true).length;
-  wrap.appendChild(note(`一共 ${ends.length} 台，现在在线 ${online} 台。`));
+  wrap.appendChild(note(`一共 ${ends.length} 台，现在在线 ${online} 台，共伸过来 ${allToolCount} 个工具。`));
 
   const rows = ends.map(([id, info]) => {
     const name = el('div');
@@ -70,35 +230,139 @@ function build(s: ProxyState): HTMLElement {
       name.appendChild(sub);
     }
     const state = info.online === true ? pill('在线', 'ok') : pill('离线', 'off');
-    return [td(name), td(state), td(fmtTime(info.lastSeen))];
+    const list = tools[id] || [];
+
+    const b = bridgeMap.get(id);
+    const status = b?.status || '';
+    const bridgeCell = el('div', { class: 'row', style: 'align-items:center;gap:6px;flex-wrap:wrap' });
+    bridgeCell.appendChild(
+      status === 'connected' ? pill('桥接已连接', 'ok') : b?.configured ? pill('桥接未连上', 'warn') : pill('未装桥接', 'off'),
+    );
+    const btn = button(
+      status === 'connected' ? '重新安装桥接…' : b?.configured ? '检查桥接…' : '安装桥接…',
+      'ghost',
+      () => void openBridgeGuide({ id, name: info.name || id }, { onDone: onBridgeChanged }),
+    );
+    btn.style.fontSize = '11.5px';
+    btn.style.padding = '2px 8px';
+    attachBridgeTip(btn, BRIDGE_TIP_TEXT);
+    bridgeCell.appendChild(btn);
+
+    const actionCell = el('div', { class: 'row', style: 'gap:6px;flex-wrap:wrap' });
+    const reqBtn = button('看它最近一次请求', 'ghost', () => openLastRequest(id, String(info.name || id)));
+    reqBtn.style.fontSize = '11.5px';
+    reqBtn.style.padding = '2px 8px';
+    actionCell.appendChild(reqBtn);
+
+    return [
+      td(name),
+      td(state),
+      td(`${list.length} 个`),
+      td(bridgeCell),
+      td(fmtTime(info.lastSeen)),
+      td(actionCell),
+    ];
   });
-  wrap.appendChild(table(['设备', '状态', '最近一次联系'], rows));
+  wrap.appendChild(table(['设备', '状态', '工具', '桥接', '最近一次联系', '操作'], rows));
+
+  const toolsCard = card(`工具清单（${allToolCount}）`);
+  const toolRows: HTMLElement[][] = [];
+  for (const [id, info] of ends) {
+    const list = tools[id] || [];
+    for (const tool of list) {
+      toolRows.push([
+        td(badge(String(info.name || id))),
+        td(tool.name),
+        td(`${id}__${tool.name}`),
+        td(tool.description || '—'),
+        td(typeof tool.paramCount === 'number' ? String(tool.paramCount) : '—'),
+      ]);
+    }
+  }
+  if (!toolRows.length) {
+    toolsCard.appendChild(note('还没有设备伸过来工具。'));
+  } else {
+    toolsCard.appendChild(table(['设备', '原始工具名', '注入给模型的名字', '说明', '参数'], toolRows));
+  }
+  wrap.appendChild(toolsCard);
   return wrap;
 }
 
 export async function renderDevices(host: HTMLElement, opts?: { file?: string; sessionId?: string }): Promise<void> {
   void opts;
-
+  const refreshBtn = button('刷新桥接连接', 'ghost');
+  const testBtn = button('试一句', 'ghost', () => {
+    window.dispatchEvent(new CustomEvent('secretary-pavilion:open-testbench'));
+  });
   const root = el('div');
-  root.appendChild(pageHeader('设备与工具', '有哪些设备在线、每台伸过来哪些工具、怎么再接一台'));
-  root.appendChild(note('这一页目前只列出设备在不在线；每台设备伸过来哪些工具、怎么再接一台，要等下一阶段。'));
+  root.appendChild(
+    pageHeader('设备与工具', '有哪些设备在线、每台伸过来哪些工具、怎么再接一台', [testBtn, refreshBtn]),
+  );
+  root.appendChild(note('每台设备右侧可「安装桥接…」：装好后秘书阁不用聊天就能直接调用它的工具、读写文件、装技能；「看它最近一次请求」可查看它发来的最近内容。'));
+
   const body = el('div');
   root.appendChild(body);
+  root.appendChild(renderNewDeviceCard());
+  root.appendChild(renderMcpHandsCard());
   host.replaceChildren(root);
 
+  let bridgeMap = new Map<string, BridgeState>();
   let off: (() => void) | null = null;
   let lastKey = '';
-  // 顶栏每 15 秒刷新一次：这里跟着重画本页，内容没变就一棵节点都不拆
+  let lastState: ProxyState | null = null;
+
+  const paint = (s: ProxyState): void => {
+    const key = stateKey(s, bridgeMap);
+    if (key === lastKey) return;
+    lastKey = key;
+    body.replaceChildren(build(s, bridgeMap, onBridgeChanged));
+  };
+
+  const refreshBridge = async (btn?: HTMLButtonElement): Promise<void> => {
+    if (btn) setLoading(btn, '连接中…');
+    const r = await api<{ ok?: boolean; ends?: EndBrief[] }>('/v1/admin/mcp-hands');
+    if (btn) setLoading(btn, null);
+    if (!r.ok) {
+      if (btn) toast(r.error || '刷新桥接连接失败', { error: true });
+      return;
+    }
+    const next = new Map<string, BridgeState>();
+    for (const e of r.data?.ends || []) {
+      next.set(e.id, { configured: Boolean(e.mcpConfigured), status: String(e.mcpStatus || '') });
+    }
+    bridgeMap = next;
+    lastKey = '';
+    if (lastState) paint(lastState);
+    if (btn) toast('已刷新桥接状态');
+  };
+
+  async function refreshBridgesWithReconnect(btn: HTMLButtonElement): Promise<void> {
+    setLoading(btn, '正在重连…');
+    const r = await api('/v1/admin/mcp-hands/refresh', 'POST', {});
+    if (!r.ok) {
+      setLoading(btn, null);
+      toast(r.error || '重连桥接失败', { error: true });
+      return;
+    }
+    setLoading(btn, null);
+    toast('已重连 MCP 桥接并刷新状态');
+    await refreshBridge();
+  }
+
+  function onBridgeChanged(): void {
+    void refreshBridge();
+  }
+
+  refreshBtn.addEventListener('click', () => void refreshBridgesWithReconnect(refreshBtn));
+
   off = subscribe((s) => {
     if (!root.isConnected) {
-      // 本页已经被别的页换掉：退订，别去覆盖别人的画面
       off?.();
       off = null;
       return;
     }
-    const key = stateKey(s);
-    if (key === lastKey) return;
-    lastKey = key;
-    body.replaceChildren(build(s));
+    lastState = s;
+    paint(s);
   });
+  void refreshBridge();
 }

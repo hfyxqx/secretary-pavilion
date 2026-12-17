@@ -1,6 +1,7 @@
 import { api, el, esc, page, saveSettings } from './shared.js';
 import { bigButton, copyLine, ghostButton, statusBox } from './wizard/run.js';
 import { subscribe } from './state.js';
+import { advanced, modal } from './ui.js';
 
 interface AccessStatus {
   tokenSet: boolean;
@@ -76,6 +77,7 @@ export async function mountAccessPanel(host: HTMLElement): Promise<void> {
     const draft = typing?.value ?? '';
     const wasFocused = Boolean(typing && document.activeElement === typing);
     host.replaceChildren();
+    host.appendChild(summaryBar(st));
     host.appendChild(tokenCard(st, redraw));
     host.appendChild(tailscaleCard(st, redraw));
     host.appendChild(cloudflareCard(st, redraw));
@@ -111,11 +113,66 @@ export async function mountAccessPanel(host: HTMLElement): Promise<void> {
   });
 }
 
+function summaryBar(st: AccessStatus): HTMLElement {
+  const tsOn = st.tailscale.state === 'ready';
+  const cfOn = st.cloudflared.state === 'running';
+  let text = '远程通道未开启';
+  if (tsOn && cfOn) text = 'Tailscale 已就绪 · Cloudflare 已开启（建议只保留一个通道）';
+  else if (tsOn) text = 'Tailscale 已就绪';
+  else if (cfOn) text = st.cloudflared.mode === 'named' ? 'Cloudflare 命名隧道已开启' : 'Cloudflare 临时地址已开启';
+  const box = statusBox(tsOn || cfOn ? 'ok' : 'waiting', text);
+  box.style.marginBottom = '12px';
+  return box;
+}
+
+function showGeneratedToken(card: HTMLElement, token: string, redraw: () => Promise<void>): void {
+  card.replaceChildren();
+  card.appendChild(el('h3', {}, '访问口令（只显示这一次）'));
+  card.appendChild(copyLine('口令', token, '已自动保存到代理配置与管理端本机设置；请记录在你的密码管理里。'));
+  const ok = ghostButton('我已保存，继续');
+  card.appendChild(el('div', { class: 'row', style: 'margin-top:10px' }, ''));
+  card.lastChild?.appendChild(ok);
+  ok.addEventListener('click', () => void redraw());
+}
+
 function tokenCard(st: AccessStatus, redraw: () => Promise<void>): HTMLElement {
   const card = el('div', { class: 'card' });
   card.appendChild(el('h3', {}, '访问口令'));
   if (st.tokenSet) {
-    card.appendChild(el('div', { class: 'muted', style: 'font-size:12.5px' }, '已设置。客户端连接远程地址时，需要携带这个口令（Bearer）。这个口令只在生成的那一次显示，生成之后代理不会再把它明文给出来；「设置」页里的「访问口令」是管理端自己连代理用的，不是查看或重设这个口令的地方。'));
+    card.appendChild(
+      el(
+        'div',
+        { class: 'muted', style: 'font-size:12.5px;line-height:1.7' },
+        '已设置。客户端连接远程地址时，需要携带这个口令（Bearer）。口令只在生成的那一次显示；如需更换可点下面的「重设口令」。',
+      ),
+    );
+    const row = el('div', { class: 'row', style: 'margin-top:10px' });
+    const btn = ghostButton('重设口令');
+    row.appendChild(btn);
+    card.appendChild(row);
+    const out = el('div', { style: 'margin-top:8px' });
+    card.appendChild(out);
+    btn.addEventListener('click', async () => {
+      const confirmed = await modal({
+        title: '重设访问口令？',
+        body: '重设后所有已连接的远程客户端都会立即失效，需要用新口令重新连接；原口令将无法找回。管理端本机会自动保存新口令。',
+        confirmLabel: '重设口令',
+        cancelLabel: '取消',
+        danger: true,
+      });
+      if (!confirmed) return;
+      btn.disabled = true;
+      btn.textContent = '生成中…';
+      const r = await api<{ token?: string }>('/v1/admin/access/token/generate', 'POST');
+      if (!r.ok || !r.data?.token) {
+        btn.disabled = false;
+        btn.textContent = '重设口令';
+        out.replaceChildren(statusBox('err', r.error || '重设失败'));
+        return;
+      }
+      saveSettings({ token: r.data.token });
+      showGeneratedToken(card, r.data.token, redraw);
+    });
     return card;
   }
   card.appendChild(
@@ -136,13 +193,7 @@ function tokenCard(st: AccessStatus, redraw: () => Promise<void>): HTMLElement {
       return;
     }
     saveSettings({ token: r.data.token });
-    card.replaceChildren();
-    card.appendChild(el('h3', {}, '访问口令（只显示这一次）'));
-    card.appendChild(copyLine('口令', r.data.token, '已自动保存到代理配置与管理端本机设置；请记录在你的密码管理里。'));
-    const ok = ghostButton('我已保存，继续');
-    card.appendChild(el('div', { class: 'row', style: 'margin-top:10px' }, ''));
-    card.lastChild?.appendChild(ok);
-    ok.addEventListener('click', () => void redraw());
+    showGeneratedToken(card, r.data.token, redraw);
   });
   return card;
 }
@@ -284,5 +335,43 @@ function cloudflareCard(st: AccessStatus, redraw: () => Promise<void>): HTMLElem
     }
     await redraw();
   });
+
+  const adv = advanced('高级：使用 Cloudflare 命名隧道');
+  adv.body.appendChild(
+    el(
+      'div',
+      { class: 'muted', style: 'font-size:12px;line-height:1.7' },
+      '已有 Cloudflare 后台生成的隧道 Token 时，可以直接用命名隧道启动（地址固定，不随重启变化）。',
+    ),
+  );
+  const tokenIn = el('input', { type: 'password', placeholder: '粘贴命名隧道 Token', autocomplete: 'off' });
+  adv.body.appendChild(tokenIn);
+  const namedOut = el('div', { style: 'margin-top:8px' });
+  const namedBtn = ghostButton('用命名隧道启动');
+  namedBtn.style.marginTop = '8px';
+  adv.body.appendChild(namedBtn);
+  adv.body.appendChild(namedOut);
+  namedBtn.addEventListener('click', async () => {
+    const token = tokenIn.value.trim();
+    if (!token) {
+      namedOut.replaceChildren(statusBox('err', '先粘贴命名隧道 Token'));
+      return;
+    }
+    namedBtn.disabled = true;
+    namedBtn.textContent = '正在启动…';
+    const r = await api<{ ok?: boolean; error?: string }>('/v1/admin/access/cloudflared/start', 'POST', {
+      mode: 'named',
+      token,
+    });
+    namedBtn.disabled = false;
+    namedBtn.textContent = '用命名隧道启动';
+    if (!r.ok) {
+      namedOut.replaceChildren(statusBox('err', r.error || '启动失败'));
+      return;
+    }
+    namedOut.replaceChildren(statusBox('ok', '命名隧道启动中，就绪后状态会自动更新。'));
+    await redraw();
+  });
+  card.appendChild(adv.root);
   return card;
 }

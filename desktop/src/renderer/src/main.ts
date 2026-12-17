@@ -7,6 +7,7 @@ import { clearDirtyProbe, confirmDiscard, isDirty } from './dirty.js';
 import { mountTopbar } from './topbar.js';
 import { renderWizard } from './wizard/index.js';
 import { stopPoll } from './wizard/run.js';
+import { openTestbench } from './testbench.js';
 // 副作用导入：在任何页面渲染之前先按已存偏好上好明暗与主题色。
 import './theme.js';
 
@@ -81,7 +82,7 @@ window.addEventListener('secretary-pavilion:navigate', (e) => {
   go(detail.page, { file: detail.file, sessionId: detail.sessionId });
 });
 
-async function boot(autoTokenTried = false): Promise<void> {
+async function boot(autoTokenTried = false, pending?: { page?: string; testbench?: boolean }): Promise<void> {
   let mounted: HTMLElement | null = null;
   try {
     stopPoll();
@@ -91,15 +92,23 @@ async function boot(autoTokenTried = false): Promise<void> {
     mounted = host;
     const loading = document.createElement('div');
     loading.className = 'boot-screen';
-    loading.textContent = '正在连接代理…';
+    loading.textContent = '正在启动代理…';
     host.replaceChildren(loading);
 
-    const health = await api('/v1/health');
-    if (!health.ok) {
+    // 启动器先拉代理、再拉管理端，端口可能晚几秒才就绪；在 Electron 启动画面里等待并显示进度，
+    // 不再让用户去看外部命令行窗口。
+    let health = await api('/v1/health', 'GET', undefined, { timeoutMs: 1500 });
+    for (let i = 0; i < 15 && !health.ok && health.status !== 401; i += 1) {
+      loading.textContent = `正在等待代理就绪…（${i + 1}/15）`;
+      await new Promise((r) => setTimeout(r, 700));
+      health = await api('/v1/health', 'GET', undefined, { timeoutMs: 1500 });
+    }
+    if (!health.ok && health.status !== 401) {
       renderProxyDown(host, () => void boot());
       return;
     }
 
+    loading.textContent = '正在读取引导状态…';
     const setup = await api<{ setup: { completed: boolean } }>('/v1/admin/setup');
     if (!setup.ok) {
       if (setup.status === 401) {
@@ -120,7 +129,7 @@ async function boot(autoTokenTried = false): Promise<void> {
 
     if (!setup.data?.setup?.completed) {
       renderNav(navHost(), current, (k) => go(k));
-      await renderWizard(host, () => void boot());
+      await renderWizard(host, (next) => void boot(false, next));
       return;
     }
 
@@ -159,7 +168,9 @@ async function boot(autoTokenTried = false): Promise<void> {
       });
     }
     startPolling();
-    go(current);
+    if (pending?.page && isPageKey(pending.page)) go(pending.page);
+    else go(current);
+    if (pending?.testbench) openTestbench();
   } catch (e) {
     // 预加载桥缺失 / IPC 断线 / 取本机口令失败：不能让 boot() 变成未处理拒绝，
     // 否则界面永远停在「正在连接代理…」。统一落到「代理还没有启动」+ 重试按钮。
@@ -170,4 +181,5 @@ async function boot(autoTokenTried = false): Promise<void> {
 }
 
 window.addEventListener('secretary-pavilion:open-wizard', () => void boot());
+window.addEventListener('secretary-pavilion:open-testbench', () => openTestbench());
 void boot();

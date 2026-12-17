@@ -1,4 +1,6 @@
-// 模拟端：注册工具、长轮询领取调用、执行、回传结果、上报进度
+// 模拟端：注册工具、长轮询领取调用、执行、回传结果、上报进度；加 --skills-dir 还能领取传送来的技能
+import path from 'node:path';
+import { promises as fs } from 'node:fs';
 import { parseArgs } from 'node:util';
 
 const { values } = parseArgs({
@@ -7,6 +9,7 @@ const { values } = parseArgs({
     proxy: { type: 'string', default: 'http://127.0.0.1:18787' },
     token: { type: 'string', default: process.env.PROXY_TOKEN || '' },
     wait: { type: 'string', default: '55' },
+    'skills-dir': { type: 'string', default: '' },
   },
 });
 
@@ -14,6 +17,7 @@ const END = values.end;
 const PROXY = values.proxy.replace(/\/+$/, '');
 const TOKEN = values.token;
 const WAIT = Number(values.wait) || 55;
+const SKILLS_DIR = values['skills-dir'] ? path.resolve(values['skills-dir']) : '';
 
 function headers() {
   return {
@@ -70,11 +74,47 @@ async function execute(tool, args) {
   return { ok: false, error: `未知工具: ${tool}` };
 }
 
+async function receiveSkills() {
+  if (!SKILLS_DIR) return;
+  const list = await api('/v1/end/skills');
+  const pending = list.json?.deliveries || [];
+  for (const d of pending) {
+    const manif = await api(`/v1/end/skills/${encodeURIComponent(d.id)}`);
+    const delivery = manif.json?.delivery;
+    if (!delivery) continue;
+    for (const f of delivery.files || []) {
+      const segs = String(f.path || '').split('/');
+      if (!segs.length || segs.some((s) => !s || s === '.' || s === '..')) throw new Error(`非法文件路径: ${f.path}`);
+      const res = await fetch(`${PROXY}/v1/end/skills/${encodeURIComponent(d.id)}/file?path=${encodeURIComponent(f.path)}`, {
+        headers: headers(),
+      });
+      if (!res.ok) throw new Error(`下载 ${f.path} 失败: HTTP ${res.status}`);
+      const dst = path.join(SKILLS_DIR, delivery.skill, ...segs);
+      await fs.mkdir(path.dirname(dst), { recursive: true });
+      await fs.writeFile(dst, Buffer.from(await res.arrayBuffer()));
+    }
+    const ack = await api(`/v1/end/skills/${encodeURIComponent(d.id)}/ack`, 'POST', { ok: true });
+    console.log(`[mock-end:${END}] 已领取技能 ${delivery.skill}（${(delivery.files || []).length} 个文件）→ ${SKILLS_DIR}`, ack.json);
+  }
+}
+
 async function main() {
   const reg = await api('/v1/end/register', 'POST', { name: `${END}-mock` });
   console.log(`[mock-end:${END}] 注册:`, reg.json);
   const tools = await api('/v1/end/tools', 'POST', { tools: TOOLS });
   console.log(`[mock-end:${END}] 工具注册:`, tools.json);
+  if (SKILLS_DIR) {
+    let skillBusy = false;
+    setInterval(() => {
+      if (skillBusy) return;
+      skillBusy = true;
+      receiveSkills()
+        .catch((e) => console.warn(`[mock-end:${END}] 领取技能失败:`, e.message))
+        .finally(() => {
+          skillBusy = false;
+        });
+    }, 4000);
+  }
   let running = true;
   process.on('SIGINT', () => {
     running = false;

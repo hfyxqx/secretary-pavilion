@@ -67,6 +67,12 @@ test('流式端到端：上游多行 data / CRLF / 尾帧 → 客户端 SSE 不�
     assert.ok(res.body.includes('"content":"世界"'), `CRLF 帧丢了: ${res.body.slice(0, 600)}`);
     assert.ok(res.body.includes('"content":"尾句"'), '尾帧丢了');
     assert.ok(res.body.trim().endsWith('data: [DONE]'), '必须以 [DONE] 结束');
+
+    // 对话请求本身也要把客户端登记成设备（顶栏/设备页读的是 ends）
+    const store = await import('../src/store.js');
+    const end = store.getRegistry().ends?.desktop;
+    assert.ok(end, '聊天请求后应出现 desktop 设备');
+    assert.ok(typeof end.lastSeen === 'number' && end.lastSeen > 0);
   } finally {
     await mock.close();
   }

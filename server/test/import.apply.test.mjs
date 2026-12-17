@@ -45,18 +45,61 @@ test('applyPlan：按勾选落盘、改写生效、备份、重跑冲突跳过',
   assert.ok(ledger.entries.every((e) => e.path && e.sha256 && e.at && e.migrateId === planId));
 });
 
-test('applyPlan：全部导入只写 core/daily/projects，不碰三骨架', async () => {
+test('applyPlan：全部导入写 core/daily/projects + skill 书架，不碰三骨架', async () => {
   const { planId } = await setup();
   const applyMod = await import('../src/consciousness/import/apply.js');
   const store = await import('../src/consciousness/store.js');
+  const identity = await import('../src/identity.js');
+  await fs.rm(store.consciousnessRoot(), { recursive: true, force: true });
+  const { ensureSkeleton } = await import('../src/consciousness/bootstrap.js');
+  await ensureSkeleton();
   const out = await applyMod.applyPlan({ planId, ids: 'all' });
   assert.equal(out.ok, true);
-  const core = new Set(['SOUL.md', 'IDENTITY.md', 'AGENTS.md', 'USER.md', 'MEMORY.md', 'DREAMS.md']);
+  const core = new Set(['SOUL.md', 'AGENTS.md', 'USER.md', 'MEMORY.md', 'DREAMS.md']);
   for (const a of out.applied) {
+    if (a.kind === 'skill') {
+      assert.ok(a.dst.startsWith('skills/'));
+      continue;
+    }
+    if (a.kind === 'tools-section') {
+      assert.equal(a.dst, 'tools.md');
+      continue;
+    }
     const rel = a.dst.replace(/\\/g, '/');
     assert.ok(core.has(rel) || rel.startsWith('memory/') || rel.startsWith('projects/'), `越界写入: ${rel}`);
   }
-  const jobs = await fs.readFile(path.join(store.consciousnessRoot(), 'cron', 'jobs.json'), 'utf8');
+  const rootDir = store.consciousnessRoot();
+  assert.equal(await fs.stat(path.join(rootDir, 'IDENTITY.md')).catch(() => null), null, '不再生成 IDENTITY.md');
+  const soul = await identity.readDoc('SOUL.md');
+  assert.match(soul, /name: 小墨/, '身份内容应并入 SOUL.md');
+  assert.match(soul, /我是小墨/, 'SOUL 里的第一人称保持原样');
+  assert.match(soul, /data\/consciousness/, '旧 workspace 路径应改成意识根');
+  assert.ok(!/openclaw/i.test(soul), 'SOUL.md 不应残留旧路径');
+  const agentsText = await fs.readFile(path.join(rootDir, 'AGENTS.md'), 'utf8');
+  assert.match(agentsText, /你是助手/);
+  assert.match(agentsText, /你的工作区在 data\/consciousness/);
+  assert.match(agentsText, /你自己决定，但你要先问铭；你不擅自操作；你保持一致；你确认。/);
+  assert.match(agentsText, /自我纠偏；自我介绍要简短；我行我素不可取。/);
+  assert.match(agentsText, /`I am my own`/);
+  assert.match(agentsText, /I\/O 不换算/);
+  assert.match(agentsText, /You're ready\. Your duty is to help; you follow your rules\./);
+  assert.ok(!/我是助手|我的工作区|我自己决定|I'm ready/.test(agentsText), 'AGENTS.md 不应残留第一人称');
+  const tools = await identity.readDoc('tools.md');
+  assert.match(tools, /工具路径与环境规则/);
+  assert.match(tools, /设备/);
+  assert.match(tools, /源目录/);
+  assert.match(tools, /AGENTS\.md/);
+  assert.match(tools, /你的技能目录：C:\\Users\\me\\.openclaw\\skills\\demo/, 'tools.md 保留原路径且清理第一人称');
+  assert.ok(!tools.includes('我的技能目录'));
+  assert.ok(!tools.includes('data/consciousness\\skills'), 'tools.md 不得混入被改写的路径');
+  const memKeep = await fs.readFile(path.join(rootDir, 'memory', '2026-12-01.md'), 'utf8');
+  assert.match(memKeep, /今天我学了向量检索/, '每日记忆第一人称不改');
+  assert.match(memKeep, /C:\\Users\\me\\.openclaw\\skills\\demo/, '每日记忆里的非意识根路径保持原样');
+  const memRewritten = await fs.readFile(path.join(rootDir, 'memory', '2026-12-02.md'), 'utf8');
+  assert.match(memRewritten, /明天我整理项目/, '每日记忆第一人称不改');
+  assert.match(memRewritten, /data\/consciousness\\memory/, '每日记忆里的旧 workspace 路径应改写');
+  assert.ok(!memRewritten.includes('.openclaw\\workspace'));
+  const jobs = await fs.readFile(path.join(rootDir, 'cron', 'jobs.json'), 'utf8');
   assert.equal(JSON.parse(jobs).jobs.length, 0, 'cron/jobs.json 不得被写入');
 });
 

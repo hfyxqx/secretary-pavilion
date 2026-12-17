@@ -9,6 +9,8 @@ async function setup() {
   const { getConfig } = await import('../src/config.js');
   const cfg = getConfig();
   cfg.consciousness.tidy = {
+    policy: 'legacy',
+    allowDelete: true,
     deleteBelowTokens: 100,
     deleteIdleHours: 2,
     archiveMidIdleHours: 6,
@@ -86,6 +88,50 @@ test('归档→删除→判死→恢复；归档未删不算死；sha 篡改拒�
   const bad = await archive.restoreSession('sB');
   assert.equal(bad.ok, false);
   assert.match(String(bad.error), /sha256/);
+});
+
+test('默认策略：所有普通会话闲置 30 天只归档、不删除；固定/主会话保护', async () => {
+  await setup();
+  const { getConfig } = await import('../src/config.js');
+  const cfg = getConfig();
+  cfg.consciousness.tidy.policy = 'archive-30d';
+  cfg.consciousness.tidy.archiveAfterDays = 30;
+  cfg.consciousness.tidy.allowDelete = false;
+  const transcript = await import('../src/consciousness/transcript.js');
+  const sessionNodes = await import('../src/consciousness/sessionNodes.js');
+  const tidy = await import('../src/consciousness/tidy.js');
+  const now = Date.now();
+  const D = 24 * 3600000;
+
+  transcript.appendEvent({ sessionId: 'oldSmall', endId: 'desktop', content: '短', at: now - 35 * D });
+  transcript.appendEvent({ sessionId: 'young', endId: 'desktop', content: '短', at: now - 29 * D });
+  transcript.appendEvent({ sessionId: 'pinnedOld', endId: 'desktop', content: '短', at: now - 40 * D });
+  const pinned = sessionNodes.nodeBySessionId('pinnedOld');
+  sessionNodes.pinNode(pinned.session_key, true);
+  transcript.appendEvent({ sessionId: 'mainOld', endId: 'main', content: '主', at: now - 40 * D });
+
+  const out = await tidy.tidy({ now });
+  assert.equal(out.policy, 'archive-30d');
+  assert.deepEqual(out.deleted, []);
+  assert.ok(out.archived.some((x) => x.sessionId === 'oldSmall'), '超过 30 天应归档');
+  assert.ok(!out.archived.some((x) => x.sessionId === 'young'), '未满 30 天不动');
+  assert.ok(out.protected.some((x) => x.sessionId === 'pinnedOld'));
+  assert.ok(out.protected.some((x) => x.sessionId === 'mainOld'));
+  assert.equal(transcript.eventsFor('oldSmall').length, 1, '归档不删除原文');
+});
+
+test('legacy 策略不允许删除时，删除档改为归档', async () => {
+  await setup();
+  const { getConfig } = await import('../src/config.js');
+  getConfig().consciousness.tidy.allowDelete = false;
+  const transcript = await import('../src/consciousness/transcript.js');
+  const tidy = await import('../src/consciousness/tidy.js');
+  const now = Date.now();
+  transcript.appendEvent({ sessionId: 'smallNoDelete', endId: 'desktop', content: '短', at: now - 3 * 3600000 });
+  const out = await tidy.tidy({ now });
+  assert.deepEqual(out.deleted, []);
+  assert.ok(out.archived.some((x) => x.sessionId === 'smallNoDelete'));
+  assert.equal(transcript.eventsFor('smallNoDelete').length, 1);
 });
 
 test('冷归档分片与多代恢复', async () => {

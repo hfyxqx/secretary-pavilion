@@ -1,4 +1,7 @@
 import { api, el, esc, fmtTime, toast } from '../shared.js';
+import { renderTidyPolicyCard } from '../tidyPolicy.js';
+import { renderDocNormalizeCard } from './docNormalize.js';
+import { renderEmbeddingPanel, renderIndexPanel } from './opsPanels.js';
 
 interface EngineInfo {
   id?: string;
@@ -121,13 +124,14 @@ export async function renderKbTab(body: HTMLElement): Promise<void> {
 
 interface MigrationItem {
   id: string;
-  group: 'comes' | 'changed' | 'stays';
+  group: 'comes' | 'changed' | 'skills' | 'stays';
   what: string;
   from?: string;
   to?: string;
   why: string;
   files: string[];
   rules: string[];
+  skill?: { name?: string; agentOnly?: boolean; agentOnlyReason?: string };
 }
 
 interface MigrationPlan {
@@ -137,7 +141,12 @@ interface MigrationPlan {
   truncated: Array<{ what: string; why: string }>;
 }
 
-const GROUP_LABELS: Record<string, string> = { comes: '原样搬', changed: '改一下再搬', stays: '留下（不搬）' };
+const GROUP_LABELS: Record<string, string> = {
+  comes: '原样搬',
+  changed: '改一下再搬',
+  skills: '技能 → skill 书架',
+  stays: '留下（不搬）',
+};
 
 export async function renderMigrateTab(body: HTMLElement): Promise<void> {
   body.replaceChildren();
@@ -147,7 +156,7 @@ export async function renderMigrateTab(body: HTMLElement): Promise<void> {
     el(
       'div',
       { class: 'muted', style: 'font-size:12px;line-height:1.7' },
-      '先扫描本机的 OpenClaw 数据（或手动填一个旧数据目录），生成搬家清单；清单里每条都有一句理由，勾选后才会落盘。搬前自动备份，回滚可用命令行 --rollback。',
+      '先扫描本机的 OpenClaw 数据（或手动填一个旧数据目录），生成搬家清单；清单里每条都有一句理由，勾选后才会落盘。启用的技能会整份放进「Skill 书架」，之后可以在那里传送给接入的 agent 软件；标「agent 专用」的依赖原软件，默认不勾选。搬前自动备份，回滚可用命令行 --rollback。',
     ),
   );
   const srcRow = el('div', { class: 'row', style: 'margin-top:10px' });
@@ -213,7 +222,7 @@ export async function renderMigrateTab(body: HTMLElement): Promise<void> {
     }
     genBtn.setAttribute('disabled', 'disabled');
     genBtn.textContent = '生成中…';
-    const r = await api('/v1/admin/migration/plan', 'POST', { app: target.app, root: target.root, agent: target.agent || undefined });
+    const r = await api('/v1/admin/migration/plan', 'POST', { app: target.app, root: target.root, agent: target.agent || undefined }, { timeoutMs: 90000 });
     genBtn.removeAttribute('disabled');
     genBtn.textContent = '生成计划';
     if (!r.ok) {
@@ -227,22 +236,34 @@ export async function renderMigrateTab(body: HTMLElement): Promise<void> {
     planBody.replaceChildren();
     planBody.appendChild(el('div', { class: 'muted', style: 'font-size:12px' }, `来源：${esc(plan.source.root)}（${esc(plan.source.label || plan.source.app)} · ${esc(plan.source.agent)}）`));
     const checks = new Map<string, boolean>();
-    for (const group of ['comes', 'changed', 'stays'] as const) {
+    for (const group of ['comes', 'changed', 'skills', 'stays'] as const) {
       const items = plan.items.filter((i) => i.group === group);
       if (!items.length) continue;
       planBody.appendChild(el('h3', { style: 'margin:14px 0 6px' }, `${GROUP_LABELS[group]}（${items.length}）`));
       for (const it of items) {
         const row = el('div', { class: 'list-item', style: 'cursor:default' });
         const head = el('div', { class: 'row' });
+        const agentOnly = group === 'skills' && Boolean(it.skill?.agentOnly);
+        const defaultOn = group !== 'stays' && !agentOnly;
         const check = el('input', { type: 'checkbox', style: 'margin-right:8px' });
-        check.checked = group !== 'stays';
-        checks.set(it.id, check.checked);
+        check.checked = defaultOn;
+        checks.set(it.id, defaultOn);
         check.addEventListener('change', () => checks.set(it.id, check.checked));
         head.appendChild(check);
         head.appendChild(el('div', {}, esc(it.what)));
+        if (agentOnly) head.appendChild(el('span', { class: 'tag warn' }, 'agent 专用'));
         if (it.to && it.to !== '—') head.appendChild(el('span', { class: 'tag' }, esc(it.to)));
         row.appendChild(head);
         row.appendChild(el('div', { class: 'muted', style: 'font-size:12px;margin-top:4px' }, esc(it.why)));
+        if (agentOnly) {
+          row.appendChild(
+            el(
+              'div',
+              { class: 'muted', style: 'font-size:11.5px;color:var(--warn);margin-top:3px' },
+              esc(`默认未勾选：${it.skill?.agentOnlyReason || '依赖原 agent 软件'}（确需保留可手动勾上）`),
+            ),
+          );
+        }
         if (it.rules.length) row.appendChild(el('div', { class: 'muted mono', style: 'font-size:11px;margin-top:2px' }, it.rules.map((x) => esc(x)).join(' · ')));
         planBody.appendChild(row);
       }
@@ -259,7 +280,7 @@ export async function renderMigrateTab(body: HTMLElement): Promise<void> {
     }
 
     const applyRow = el('div', { class: 'row', style: 'margin-top:14px' });
-    const allBtn = el('button', { class: 'btn' }, '全部导入');
+    const allBtn = el('button', { class: 'btn' }, '全部导入（含专用）');
     const pickBtn = el('button', { class: 'btn ghost' }, '按勾选导入');
     applyRow.appendChild(allBtn);
     applyRow.appendChild(pickBtn);
@@ -269,7 +290,7 @@ export async function renderMigrateTab(body: HTMLElement): Promise<void> {
 
     const doApply = async (ids: string[] | 'all', btn: HTMLButtonElement): Promise<void> => {
       btn.setAttribute('disabled', 'disabled');
-      const r = await api('/v1/admin/migration/apply', 'POST', { planId, ids });
+      const r = await api('/v1/admin/migration/apply', 'POST', { planId, ids }, { timeoutMs: 300000 });
       btn.removeAttribute('disabled');
       resultBox.replaceChildren();
       if (!r.ok) {
@@ -277,9 +298,23 @@ export async function renderMigrateTab(body: HTMLElement): Promise<void> {
         return;
       }
       const d = r.data || {};
+      const applied: any[] = d.applied || [];
+      const skillCount = applied.filter((a) => a?.kind === 'skill').length;
+      const fileCount = applied.length - skillCount;
       resultBox.appendChild(
-        el('div', { class: 'status-box ok' }, `已写入 ${d.applied?.length ?? 0} 个文件 · 跳过 ${d.skipped?.length ?? 0} · 冲突 ${d.conflicts?.length ?? 0} · 仅参考 ${d.reference?.length ?? 0}`),
+        el(
+          'div',
+          { class: 'status-box ok' },
+          `已写入 ${fileCount} 个文件${skillCount ? ` · ${skillCount} 个技能` : ''} · 跳过 ${d.skipped?.length ?? 0} · 冲突 ${d.conflicts?.length ?? 0} · 仅参考 ${d.reference?.length ?? 0}`,
+        ),
       );
+      if (skillCount) {
+        const goShelf = el('button', { class: 'btn ghost', style: 'margin-top:8px' }, '去 Skill 书架看看');
+        goShelf.addEventListener('click', () => {
+          window.dispatchEvent(new CustomEvent('secretary-pavilion:navigate', { detail: { page: 'skills' } }));
+        });
+        resultBox.appendChild(goShelf);
+      }
       resultBox.appendChild(el('div', { class: 'muted mono', style: 'font-size:11.5px;margin-top:6px' }, `回滚：node scripts/import-consciousness.js --rollback ${planId}`));
     };
 
@@ -349,23 +384,73 @@ export function renderControlTab(body: HTMLElement, sched: ScheduleStatus, onSav
     actionRow.appendChild(mk('立即备份', 'backup'));
     statusCard.appendChild(actionRow);
     body.appendChild(statusCard);
+    body.appendChild(renderIndexPanel(cons, schedule, onSaved));
+    body.appendChild(renderEmbeddingPanel(cons, onSaved));
+    body.appendChild(renderDocNormalizeCard(onSaved));
 
-    // 健康巡检（最新报告）
+    const tidyCard = renderTidyPolicyCard(cons.tidy || {});
+    const tidySaveRow = el('div', { class: 'row', style: 'margin-top:12px' });
+    const tidySave = el('button', { class: 'btn' }, '保存会话整理策略');
+    tidySaveRow.appendChild(tidySave);
+    tidyCard.root.appendChild(tidySaveRow);
+    tidySave.addEventListener('click', async () => {
+      tidySave.setAttribute('disabled', 'disabled');
+      tidySave.textContent = '保存中…';
+      const r = await api('/v1/admin/config', 'PUT', { consciousness: { tidy: tidyCard.get() } });
+      tidySave.removeAttribute('disabled');
+      tidySave.textContent = '保存会话整理策略';
+      toast(r.ok ? '会话整理策略已保存' : r.error || '保存失败', !r.ok);
+      if (r.ok) onSaved();
+    });
+    body.appendChild(tidyCard.root);
+
+    // 健康巡检（最新报告 / 历史日期）
     const healthCard = el('div', { class: 'card' });
-    healthCard.appendChild(el('h3', { style: 'margin-top:0' }, '健康巡检（最新报告）'));
+    const healthHead = el('div', { class: 'row', style: 'align-items:center;gap:10px' });
+    healthHead.appendChild(el('h3', { style: 'margin:0' }, '健康巡检报告'));
+    const dateSel = el('select');
+    dateSel.style.marginLeft = 'auto';
+    dateSel.style.display = 'none';
+    healthHead.appendChild(dateSel);
+    healthCard.appendChild(healthHead);
     const healthBody = el('div');
     healthCard.appendChild(healthBody);
-    const loadHealth = async (): Promise<void> => {
-      const r = await api('/v1/admin/consciousness/health');
+    let currentHealthDate = '';
+    const loadHealth = async (date?: string): Promise<void> => {
+      const target = date || currentHealthDate || '';
+      const q = target ? `?date=${encodeURIComponent(target)}` : '';
+      const r = await api(`/v1/admin/consciousness/health${q}`);
       healthBody.replaceChildren();
-      if (r.ok && r.data?.content) {
-        const pre = el('div', { class: 'pre', style: 'max-height:220px;white-space:pre-wrap;font-size:11.5px' });
+      if (!r.ok) {
+        healthBody.appendChild(el('div', { class: 'status-box err' }, esc(r.error || '读取健康报告失败')));
+        return;
+      }
+      const dates: string[] = Array.isArray(r.data?.dates) ? r.data.dates : [];
+      const selectedDate = String(r.data?.date || r.data?.latest || '').replace(/\.md$/, '');
+      if (dates.length) {
+        dateSel.style.display = '';
+        dateSel.replaceChildren();
+        for (const d of dates.slice().reverse()) {
+          const opt = el('option', { value: d }, d === (r.data?.latest || '').replace(/\.md$/, '') ? `${d}（最新）` : d);
+          if (d === selectedDate) opt.setAttribute('selected', 'selected');
+          dateSel.appendChild(opt);
+        }
+        dateSel.value = selectedDate;
+      } else {
+        dateSel.style.display = 'none';
+      }
+      if (r.data?.content) {
+        const pre = el('div', { class: 'pre', style: 'max-height:260px;white-space:pre-wrap;font-size:11.5px;margin-top:8px' });
         pre.textContent = r.data.content;
         healthBody.appendChild(pre);
       } else {
-        healthBody.appendChild(el('div', { class: 'muted', style: 'font-size:12px' }, '还没有健康报告，点「立即巡检」生成。'));
+        healthBody.appendChild(el('div', { class: 'muted', style: 'font-size:12px;margin-top:8px' }, '还没有健康报告，点「健康巡检」生成。'));
       }
     };
+    dateSel.addEventListener('change', () => {
+      currentHealthDate = dateSel.value;
+      void loadHealth(currentHealthDate);
+    });
     void loadHealth();
     body.appendChild(healthCard);
 

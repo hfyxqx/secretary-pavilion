@@ -1,7 +1,9 @@
-import { app, BrowserWindow, ipcMain, nativeTheme, shell } from 'electron';
+import { app, BrowserWindow, ipcMain, Menu, nativeImage, nativeTheme, shell, Tray } from 'electron';
+import { spawn, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { TRAY_ICON_DATA_URL } from './trayIcon.js';
 
 interface RequestOptions {
   baseUrl: string;
@@ -9,6 +11,8 @@ interface RequestOptions {
   path: string;
   method?: string;
   body?: unknown;
+  headers?: Record<string, string>;
+  timeoutMs?: number;
 }
 
 interface StreamOptions extends RequestOptions {
@@ -26,6 +30,223 @@ const NATIVE_THEME = {
 
 // 当前创建的窗口（createWindow 里赋值 / closed 时清空），主题 IPC 按它应用。
 let mainWindow: BrowserWindow | null = null;
+let tray: Tray | null = null;
+let trayBalloonShown = false;
+let quitting = false;
+let cachedRepoRoot: string | null = null;
+
+/** 管理端与代理同仓：从应用目录向上找包含 server/src/server.js 的仓库根。 */
+function repoRoot(): string {
+  if (cachedRepoRoot) return cachedRepoRoot;
+  const bases = new Set<string>([
+    path.resolve(app.getAppPath()),
+    path.resolve(process.cwd()),
+    path.resolve(app.getAppPath(), '..'),
+    path.resolve(process.cwd(), '..'),
+  ]);
+  for (const base of bases) {
+    let cur = base;
+    for (let i = 0; i < 5; i += 1) {
+      if (fs.existsSync(path.join(cur, 'server', 'src', 'server.js'))) {
+        cachedRepoRoot = cur;
+        return cur;
+      }
+      const up = path.dirname(cur);
+      if (up === cur) break;
+      cur = up;
+    }
+  }
+  cachedRepoRoot = path.resolve(app.getAppPath(), '..');
+  return cachedRepoRoot;
+}
+
+function pidsFile(): string {
+  return path.join(repoRoot(), 'data', 'run', 'pids.json');
+}
+
+function readPids(): Record<string, number> {
+  try {
+    const parsed = JSON.parse(fs.readFileSync(pidsFile(), 'utf8'));
+    const out: Record<string, number> = {};
+    for (const [name, pid] of Object.entries(parsed || {})) {
+      const n = Number(pid);
+      if (Number.isInteger(n) && n > 0) out[name] = n;
+    }
+    return out;
+  } catch {
+    return {};
+  }
+}
+
+function savePids(pids: Record<string, number>): void {
+  try {
+    fs.mkdirSync(path.dirname(pidsFile()), { recursive: true });
+    fs.writeFileSync(pidsFile(), `${JSON.stringify(pids, null, 2)}\n`);
+  } catch (e) {
+    console.warn('[lifecycle] 写入 pids.json 失败:', e);
+  }
+}
+
+function proxyPort(): number {
+  try {
+    const cfg = JSON.parse(fs.readFileSync(path.join(repoRoot(), 'server', 'config.json'), 'utf8'));
+    const port = Number(cfg?.port);
+    return Number.isInteger(port) && port > 0 ? port : 18787;
+  } catch {
+    return 18787;
+  }
+}
+
+function isAlive(pid: number): boolean {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function commandLineOf(pid: number): string {
+  try {
+    if (process.platform === 'win32') {
+      const r = spawnSync(
+        'powershell.exe',
+        [
+          '-NoProfile',
+          '-NonInteractive',
+          '-Command',
+          `(Get-CimInstance Win32_Process -Filter "ProcessId=${pid}").CommandLine`,
+        ],
+        { encoding: 'utf8', timeout: 5000 },
+      );
+      return String(r.stdout || '').trim();
+    }
+    const r = spawnSync('ps', ['-p', String(pid), '-o', 'command='], { encoding: 'utf8', timeout: 3000 });
+    return String(r.stdout || '').trim();
+  } catch {
+    return '';
+  }
+}
+
+/** 防止 pids.json 过期导致误杀：必须确认命令行是 server/src/server.js。 */
+function looksLikeProxy(pid: number): boolean {
+  const cmd = commandLineOf(pid);
+  return /server[\\/]src[\\/]server\.js/i.test(cmd);
+}
+
+function pidFromPort(): number | null {
+  const port = proxyPort();
+  try {
+    if (process.platform === 'win32') {
+      const r = spawnSync('netstat', ['-ano', '-p', 'tcp'], { encoding: 'utf8', timeout: 5000 });
+      for (const line of String(r.stdout || '').split(/\r?\n/)) {
+        if (!line.includes(`:${port}`) || !/LISTENING/i.test(line)) continue;
+        const parts = line.trim().split(/\s+/);
+        const pid = Number(parts[parts.length - 1]);
+        if (Number.isInteger(pid) && pid > 0) return pid;
+      }
+    } else {
+      const r = spawnSync('lsof', ['-ti', `tcp:${port}`, '-sTCP:LISTEN'], { encoding: 'utf8', timeout: 5000 });
+      const pid = Number(String(r.stdout || '').trim().split(/\s+/)[0]);
+      if (Number.isInteger(pid) && pid > 0) return pid;
+    }
+  } catch {
+    // fall through
+  }
+  return null;
+}
+
+function findProxyPid(): number | null {
+  const fromFile = readPids().proxy;
+  if (fromFile && isAlive(fromFile) && looksLikeProxy(fromFile)) return fromFile;
+  const fromPort = pidFromPort();
+  if (fromPort && isAlive(fromPort) && looksLikeProxy(fromPort)) return fromPort;
+  return null;
+}
+
+function stopProxy(): boolean {
+  const pid = findProxyPid();
+  if (!pid) {
+    console.warn('[lifecycle] 未找到由管理端可停止的代理进程（pids.json / 端口 18787 均未匹配）');
+    return false;
+  }
+  try {
+    if (process.platform === 'win32') {
+      const r = spawnSync('taskkill', ['/PID', String(pid), '/T', '/F'], { stdio: 'ignore', timeout: 8000 });
+      if (r.status !== 0 && isAlive(pid)) throw new Error(`taskkill 退出码 ${r.status}`);
+    } else {
+      process.kill(pid, 'SIGTERM');
+    }
+  } catch (e) {
+    console.warn('[lifecycle] 停止代理失败:', e);
+    return false;
+  }
+  const pids = readPids();
+  if (pids.proxy === pid) {
+    delete pids.proxy;
+    savePids(pids);
+  }
+  console.log(`[lifecycle] 已停止代理进程 ${pid}`);
+  return true;
+}
+
+function showMainWindow(): void {
+  if (!mainWindow || mainWindow.isDestroyed()) createWindow();
+  const win = mainWindow;
+  if (!win) return;
+  if (win.isMinimized()) win.restore();
+  win.show();
+  win.focus();
+}
+
+function hideMainWindow(): void {
+  const win = mainWindow;
+  if (win && !win.isDestroyed()) win.hide();
+  if (!trayBalloonShown && tray && process.platform === 'win32') {
+    trayBalloonShown = true;
+    tray.displayBalloon({
+      title: '秘书阁已折叠到托盘',
+      content: '关闭窗口不会停止代理；要彻底关闭，请右键托盘图标选择「彻底关闭（同时停止代理）」。',
+    });
+  }
+}
+
+async function quitFully(): Promise<void> {
+  if (quitting) return;
+  quitting = true;
+  stopProxy();
+  app.quit();
+}
+
+/** 已在托盘时再次点桌面快捷方式：启动器写 focus.request，这里监听并唤出窗口。 */
+function watchFocusRequest(): void {
+  const file = path.join(repoRoot(), 'data', 'run', 'focus.request');
+  try {
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+  } catch {
+    // ignore
+  }
+  fs.watchFile(file, { interval: 800 }, () => {
+    showMainWindow();
+  });
+}
+
+function createTray(): void {
+  if (tray) return;
+  const image = nativeImage.createFromDataURL(TRAY_ICON_DATA_URL).resize({ width: 16, height: 16 });
+  tray = new Tray(image);
+  tray.setToolTip('秘书阁 · 管理端（关闭窗口后驻留托盘）');
+  tray.setContextMenu(
+    Menu.buildFromTemplate([
+      { label: '打开管理端', click: () => showMainWindow() },
+      { label: '仅关闭窗口', click: () => hideMainWindow() },
+      { type: 'separator' },
+      { label: '彻底关闭（同时停止代理）', click: () => void quitFully() },
+    ]),
+  );
+  tray.on('click', () => showMainWindow());
+  tray.on('double-click', () => showMainWindow());
+}
 
 function normalizeBase(baseUrl: string): string {
   const trimmed = String(baseUrl || '').replace(/\/+$/, '');
@@ -60,6 +281,12 @@ function createWindow(): void {
   });
 
   mainWindow = win;
+  // 点窗口关闭 = 折叠到托盘；只有托盘「彻底关闭」/ 系统退出才真正结束进程并停止代理。
+  win.on('close', (event) => {
+    if (quitting) return;
+    event.preventDefault();
+    hideMainWindow();
+  });
   win.on('closed', () => {
     if (mainWindow === win) mainWindow = null;
   });
@@ -111,16 +338,44 @@ app.whenReady().then(() => {
     }
   });
 
+  ipcMain.handle('app:version', () => app.getVersion());
+
+  ipcMain.handle('vault:open', async () => {
+    if (process.platform !== 'win32') return { ok: false, error: '独立 Obsidian 启动仅支持 Windows' };
+    const root = repoRoot();
+    const exe = path.join(root, 'tools', 'obsidian', 'Obsidian.exe');
+    const script = path.join(root, 'scripts', 'open-vault.bat');
+    if (!fs.existsSync(exe)) {
+      return { ok: false, error: '还没有准备独立 Obsidian 副本，请先运行 scripts\\setup-obsidian.ps1' };
+    }
+    if (!fs.existsSync(script)) return { ok: false, error: '找不到 scripts\\open-vault.bat' };
+    try {
+      const child = spawn('cmd.exe', ['/c', script], {
+        cwd: root,
+        detached: true,
+        stdio: 'ignore',
+        windowsHide: true,
+      });
+      child.unref();
+      return { ok: true };
+    } catch (e) {
+      return { ok: false, error: e instanceof Error ? e.message : String(e) };
+    }
+  });
+
   ipcMain.handle('proxy:request', async (_e, opts: RequestOptions) => {
     try {
       const base = normalizeBase(opts.baseUrl);
+      // 普通请求 20 秒兜底；大的整批操作（迁移导入/生成计划）可在调用处显式放宽；
+      // 启动期健康检查允许 1–5 秒的快失败，便于 Electron 启动画面快速重试。
+      const timeoutMs = Math.min(Math.max(Number(opts.timeoutMs) || 20000, 1000), 600000);
       const res = await fetch(`${base}${opts.path}`, {
         method: opts.method || 'GET',
-        headers: { 'Content-Type': 'application/json', ...authHeaders(opts.token) },
+        headers: { ...(opts.headers || {}), 'Content-Type': 'application/json', ...authHeaders(opts.token) },
         body: opts.body === undefined ? undefined : JSON.stringify(opts.body),
-        // 代理接了连接却一直不答也要有尽头：20 秒后放弃，照常返回 { ok:false, status:0, error }。
+        // 代理接了连接却一直不答也要有尽头：默认 20 秒后放弃，照常返回 { ok:false, status:0, error }。
         // 没有这个超时的话，渲染端每 15 秒排一个永不结束的请求，顶栏永远显示不出「代理 · 已停止」。
-        signal: AbortSignal.timeout(20000),
+        signal: AbortSignal.timeout(timeoutMs),
       });
       const text = await res.text();
       let json: unknown = null;
@@ -136,7 +391,7 @@ app.whenReady().then(() => {
       return {
         ok: false,
         status: 0,
-        error: timedOut ? '代理在 20 秒内没有应答（请求已超时）' : e instanceof Error ? e.message : String(e),
+        error: timedOut ? '代理在限定时间内没有应答（请求已超时）' : e instanceof Error ? e.message : String(e),
       };
     }
   });
@@ -148,7 +403,7 @@ app.whenReady().then(() => {
       streamControllers.set(opts.id, controller);
       const res = await fetch(`${base}${opts.path}`, {
         method: opts.method || 'POST',
-        headers: { 'Content-Type': 'application/json', ...authHeaders(opts.token) },
+        headers: { ...(opts.headers || {}), 'Content-Type': 'application/json', ...authHeaders(opts.token) },
         body: opts.body === undefined ? undefined : JSON.stringify(opts.body),
         signal: controller.signal,
       });
@@ -253,12 +508,28 @@ app.whenReady().then(() => {
   });
 
   createWindow();
+  createTray();
+  watchFocusRequest();
 
   app.on('activate', () => {
-    if (BrowserWindow.getAllWindows().length === 0) createWindow();
+    if (mainWindow && !mainWindow.isDestroyed()) showMainWindow();
+    else createWindow();
   });
 });
 
+// 任何真正的退出（托盘「彻底关闭」、系统 Cmd+Q/关机）都先停代理，再退管理端。
+app.on('before-quit', (event) => {
+  if (quitting) return;
+  event.preventDefault();
+  void quitFully();
+});
+
+app.on('will-quit', () => {
+  tray?.destroy();
+  tray = null;
+});
+
 app.on('window-all-closed', () => {
-  if (process.platform !== 'darwin') app.quit();
+  // 普通关窗已被拦截并隐藏；只有彻底退出流程才真的走到这里。
+  if (quitting && process.platform !== 'darwin') app.quit();
 });

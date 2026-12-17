@@ -14,7 +14,9 @@ $name = (Chars @(0x79D8, 0x4E66, 0x9601)) + '.lnk'                      # 秘书
 $vaultName = (Chars @(0x79D8, 0x4E66, 0x9601, 0x77E5, 0x8BC6, 0x5E93)) + '.lnk'  # 秘书阁知识库
 
 $sc = $ws.CreateShortcut((Join-Path $desktop $name))
-$sc.TargetPath = Join-Path $repo 'start-all.bat'
+# 经 wscript 启动隐藏 VBS：没有 cmd 控制台窗口，启动进度显示在 Electron 自己窗口里。
+$sc.TargetPath = Join-Path $env:WINDIR 'System32\wscript.exe'
+$sc.Arguments = '"' + (Join-Path $repo 'scripts\start-all-hidden.vbs') + '"'
 $sc.WorkingDirectory = $repo
 $sc.IconLocation = (Join-Path $repo 'desktop\node_modules\electron\dist\electron.exe') + ',0'
 $sc.Description = 'Start Secretary Pavilion + admin app'
