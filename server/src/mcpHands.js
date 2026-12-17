@@ -363,6 +363,17 @@ export async function installSkillViaMcp(endId, { skill, files } = {}, { timeout
   return callMcpTool(id, 'install_skill', { skill, files }, { timeoutMs: timeoutMs || 60000 });
 }
 
+/** 让桥接按自身配置改写所属 agent 的模型配置（如 Hermes config.yaml）。 */
+export async function applyConnectionViaMcp(endId) {
+  const id = safeId(endId);
+  const entry = await ensureConnected(id);
+  if (!entry) return { ok: false, error: `MCP 手未连接: ${id}` };
+  if (!entry.toolMap.has('apply_connection')) {
+    return { ok: false, error: `MCP 手 ${id} 的桥接不支持 apply_connection（请重新生成并更新桥接包）` };
+  }
+  return callMcpTool(id, 'apply_connection', {}, { timeoutMs: 15000 });
+}
+
 export function mcpHasInstallSkill(endId) {
   const h = hands.get(safeId(endId));
   return Boolean(h?.status === 'connected' && h.toolMap?.has('install_skill'));

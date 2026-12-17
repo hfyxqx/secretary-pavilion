@@ -202,6 +202,7 @@ async function coreGuide(endIdRaw) {
     allowExec: true,
     execTimeoutMs: 60000,
     cwd: defs.cwd,
+    connection: { adapter: agent === 'hermes' ? 'hermes' : '', configPath: '' },
   };
   const cfg = getConfig();
   const lan = lanAddress();

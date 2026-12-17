@@ -67,6 +67,7 @@ test('桥接安装助手：按已接入端生成教程/提示词/打包 zip，to
     assert.equal(guide.config.id, 'hermes');
     assert.match(guide.config.token, /^spa_[0-9a-f]+$/, '桥接 token 应与普通连接共用同一个 per-agent 口令');
     assert.equal(guide.config.skillsDir, '~/.hermes/skills');
+    assert.deepEqual(guide.config.connection, { adapter: 'hermes', configPath: '' });
     assert.ok(guide.tutorial.length >= 4);
     assert.ok(guide.prompt.includes('bridge.mjs'));
     assert.ok(guide.prompt.includes('sp-bridge.zip'));
@@ -141,6 +142,7 @@ test('桥接包附带手机侧 tsnet 助手与配置，提示词说明无感连�
     assert.equal(tm.localPort, 18787);
     assert.equal(tm.binary, './tsnet-mobile');
     assert.equal(tm.hostname, 'sp-hermes');
+    assert.equal(guide.config.connection.adapter, 'hermes');
     assert.ok(guide.files.some((f) => f.path === 'tsnet-mobile'), '应附带手机侧助手二进制');
     assert.ok(guide.prompt.includes('tsnet-mobile'));
     assert.ok(guide.prompt.includes('127.0.0.1:18787'));

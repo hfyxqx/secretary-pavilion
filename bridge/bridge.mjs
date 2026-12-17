@@ -29,6 +29,8 @@ const DEFAULTS = {
   allowExec: true,
   execTimeoutMs: 60000,
   cwd: '',
+  // 自动改写 agent 模型配置的适配器（如 Hermes 的 config.yaml）；空由 agent 类型推断/不支持
+  connection: { adapter: '', configPath: '' },
   // 手机侧内置 tsnet 助手（用户态加入 tailnet，不需要安装 Tailscale App）；默认关闭，由安装引导的压缩包配置启用
   tsnetMobile: {
     enabled: false,
@@ -94,6 +96,11 @@ export function resolveConfig(overrides = {}, opts = {}) {
   tm.localPort = Math.max(1, Number(tm.localPort) || 18787);
   tm.authKey = String(tm.authKey || '').trim();
   cfg.tsnetMobile = tm;
+  const explicitConnection = overrides.connection && typeof overrides.connection === 'object' ? overrides.connection : {};
+  const conn = { ...DEFAULTS.connection, ...Object.fromEntries(Object.entries(explicitConnection).filter(([, v]) => v !== undefined && v !== null)) };
+  conn.adapter = String(conn.adapter || '').trim().toLowerCase();
+  conn.configPath = conn.configPath ? relToBase(conn.configPath) : '';
+  cfg.connection = conn;
   if (!cfg.name) cfg.name = cfg.id;
   if (!cfg.skillsDir) cfg.skillsDir = defaultSkillsDir(cfg.agent);
   cfg.skillsDir = normPath(cfg.skillsDir);
@@ -200,6 +207,17 @@ export function toolDefs(cfg) {
         required: ['skill', 'files'],
       },
     },
+    {
+      name: 'apply_connection',
+      description: '把当前 agent 的模型接口写为秘书阁本机通道（按桥接配置 connection.adapter，如 Hermes 的 config.yaml；旧配置先备份）。',
+      inputSchema: {
+        type: 'object',
+        properties: {
+          baseUrl: { type: 'string', description: '可选：覆盖桥接本机模型地址（默认 http://127.0.0.1:<localPort>/v1）' },
+          model: { type: 'string', description: '可选：写入的默认模型名' },
+        },
+      },
+    },
   ];
   if (cfg.allowExec) {
     defs.push({
@@ -244,6 +262,101 @@ async function atomicWriteFile(abs, data) {
   const tmp = path.join(dir, `.${path.basename(abs)}.${process.pid}.${Date.now()}.tmp`);
   await fs.writeFile(tmp, data);
   await fs.rename(tmp, abs);
+}
+
+function connectionAdapterOf(cfg) {
+  const explicit = String(cfg.connection?.adapter || '').trim().toLowerCase();
+  if (explicit) return explicit;
+  if (cfg.agent === 'hermes') return 'hermes';
+  return '';
+}
+
+function yamlScalar(value) {
+  return JSON.stringify(String(value ?? ''));
+}
+
+/** 仅改 model 段的 provider/base_url/api_key/default，保留其它配置与注释。 */
+export function applyHermesConfigText(text, fields) {
+  const crlf = /\r\n/.test(text);
+  const lines = text ? text.replace(/\r\n/g, '\n').split('\n') : [];
+  if (lines.length && lines[lines.length - 1] === '') lines.pop();
+  const modelIdx = lines.findIndex((l) => /^model:\s*(#.*)?$/.test(l));
+  if (modelIdx < 0) {
+    lines.push('model:');
+    for (const [k, v] of Object.entries(fields)) lines.push(`  ${k}: ${yamlScalar(v)}`);
+  } else {
+    let end = lines.length;
+    for (let i = modelIdx + 1; i < lines.length; i += 1) {
+      const line = lines[i];
+      if (/^\S/.test(line) && !/^\s*#/.test(line)) {
+        end = i;
+        break;
+      }
+    }
+    const remaining = new Map(Object.entries(fields));
+    let indent = '  ';
+    for (let i = modelIdx + 1; i < end; i += 1) {
+      const m = /^(\s+)([A-Za-z0-9_-]+):(?:\s*(.*))?$/.exec(lines[i]);
+      if (!m) continue;
+      const ind = m[1];
+      const key = m[2];
+      if (remaining.has(key)) {
+        lines[i] = `${ind}${key}: ${yamlScalar(remaining.get(key))}`;
+        remaining.delete(key);
+        indent = ind;
+      }
+    }
+    if (remaining.size) {
+      let insertAt = end;
+      while (insertAt > modelIdx + 1 && lines[insertAt - 1].trim() === '') insertAt -= 1;
+      const add = [...remaining.entries()].map(([k, v]) => `${indent}${k}: ${yamlScalar(v)}`);
+      lines.splice(insertAt, 0, ...add);
+    }
+  }
+  let out = lines.join('\n');
+  if (!out.endsWith('\n')) out += '\n';
+  if (crlf) out = out.replace(/\n/g, '\r\n');
+  return out;
+}
+
+async function applyConnectionForAgent(cfg, args = {}) {
+  const adapter = connectionAdapterOf(cfg);
+  if (!adapter) {
+    return toolError(`该 agent 尚未配置自动改配置适配器（connection.adapter）: ${cfg.agent || 'unknown'}`);
+  }
+  if (adapter !== 'hermes') return toolError(`不支持的配置适配器: ${adapter}`);
+  const tm = cfg.tsnetMobile || {};
+  const baseUrl =
+    String(args.baseUrl || '').trim() ||
+    (tm.enabled ? `http://127.0.0.1:${Number(tm.localPort) || 18787}/v1` : '');
+  if (!baseUrl) return toolError('未启用手机侧 tsnet 助手，无法确定本机代理地址（tsnetMobile.enabled=false）');
+  const apiKey = String(args.apiKey || cfg.token || '').trim();
+  if (!apiKey) return toolError('桥接缺少 token，无法写入 agent 口令');
+  const homeEnv = String(process.env.HERMES_HOME || '').trim();
+  const dir = homeEnv ? path.resolve(expandHome(homeEnv)) : path.join(os.homedir(), '.hermes');
+  const file = cfg.connection?.configPath || path.join(dir, 'config.yaml');
+  const before = await fs.readFile(file, 'utf8').catch(() => null);
+  const fields = { provider: 'custom', base_url: baseUrl, api_key: apiKey };
+  if (args.model) fields.default = String(args.model);
+  if (!before || !before.trim()) fields.default = fields.default || 'secretary';
+  const next = applyHermesConfigText(before || '', fields);
+  await fs.mkdir(path.dirname(file), { recursive: true });
+  let backup = '';
+  if (before !== null && before !== next) {
+    backup = `${file}.sp-bak-${Date.now()}`;
+    await fs.writeFile(backup, before, 'utf8');
+  }
+  await atomicWriteFile(file, next);
+  return toolOk({
+    ok: true,
+    adapter,
+    path: file,
+    baseUrl,
+    keySet: true,
+    model: fields.default || '',
+    backup,
+    changed: before !== next,
+  });
 }
 
 export async function callTool(cfg, name, args = {}, runtime = {}) {
@@ -325,6 +438,9 @@ export async function callTool(cfg, name, args = {}, runtime = {}) {
         bytes += buf.length;
       }
       return toolOk({ ok: true, skill, dir: destRoot, files: written.length, bytes });
+    }
+    if (name === 'apply_connection') {
+      return await applyConnectionForAgent(cfg, args);
     }
     if (name === 'exec') {
       if (!cfg.allowExec) return toolError('此桥接已禁用 exec');
