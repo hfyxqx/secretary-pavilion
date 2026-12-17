@@ -14,7 +14,8 @@
     "app": "npm --prefix desktop run dev",
     "test": "npm --prefix server test",
     "test:e2e": "node scripts/e2e-memory.js",
-    "build:tsnet-mobile": "node scripts/build-tsnet.js --mobile",
+    "build:tsnet-mobile": "node scripts/build-tsnet.js --target=linux-arm64",
+    "build:tsnet-mobile:all": "node scripts/build-tsnet.js --target=linux-arm64 && node scripts/build-tsnet.js --target=linux-x64 && node scripts/build-tsnet.js --target=win32-x64 && node scripts/build-tsnet.js --target=darwin-arm64 && node scripts/build-tsnet.js --target=darwin-x64",
     "fetch:sqlite-vec": "node scripts/fetch-sqlite-vec.js"
   }
 }

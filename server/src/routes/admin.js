@@ -228,6 +228,7 @@ export async function adminRoutes(req, res, url) {
   if (url.pathname === '/v1/admin/mcp-hands' && req.method === 'GET') {
     const mcp = await import('../mcpHands.js');
     await mcp.refreshBridgeHealths().catch(() => {});
+    await mcp.refreshHandProbes().catch(() => {});
     const hands = mcp.getMcpHandsStatus();
     const now = Date.now();
     const statusById = new Map(hands.map((h) => [h.id, h]));
@@ -239,8 +240,50 @@ export async function adminRoutes(req, res, url) {
       mcpConfigured: statusById.has(id),
       mcpStatus: statusById.get(id)?.status || '',
       tsnetMobile: statusById.get(id)?.tsnetMobile || null,
+      probe: statusById.get(id)?.probe || null,
     }));
     sendJSON(res, 200, { ok: true, hands, ends });
+    return true;
+  }
+  if (url.pathname === '/v1/admin/mcp-hands/helper-bundle' && req.method === 'GET') {
+    try {
+      const mcpSetup = await import('../mcpSetup.js');
+      await mcpSetup.handleAdminHelperBundle(req, res, url);
+    } catch (e) {
+      sendError(res, 400, e instanceof Error ? e.message : String(e), 'invalid_request_error');
+    }
+    return true;
+  }
+  if (url.pathname === '/v1/admin/mcp-hands/push-helper' && req.method === 'POST') {
+    const body = await readJSON(req).catch(() => ({}));
+    const endId = String(body.endId || '').trim();
+    if (!endId) {
+      sendError(res, 400, '缺少 endId', 'invalid_request_error');
+      return true;
+    }
+    try {
+      const mcp = await import('../mcpHands.js');
+      const out = await mcp.pushHelper(endId, { writeConfig: body.writeConfig === true });
+      sendJSON(res, 200, out);
+    } catch (e) {
+      sendJSON(res, 200, { ok: false, error: e instanceof Error ? e.message : String(e) });
+    }
+    return true;
+  }
+  if (url.pathname === '/v1/admin/mcp-hands/probe' && req.method === 'POST') {
+    const body = await readJSON(req).catch(() => ({}));
+    const endId = String(body.endId || '').trim();
+    if (!endId) {
+      sendError(res, 400, '缺少 endId', 'invalid_request_error');
+      return true;
+    }
+    try {
+      const mcp = await import('../mcpHands.js');
+      const out = await mcp.probeEnvironmentViaMcp(endId);
+      sendJSON(res, 200, out);
+    } catch (e) {
+      sendJSON(res, 200, { ok: false, error: e instanceof Error ? e.message : String(e) });
+    }
     return true;
   }
   if (url.pathname === '/v1/admin/mcp-hands/guide' && req.method === 'GET') {

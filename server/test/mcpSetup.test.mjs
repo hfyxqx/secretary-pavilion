@@ -67,12 +67,15 @@ test('桥接安装助手：按已接入端生成教程/提示词/打包 zip，to
     assert.equal(guide.config.id, 'hermes');
     assert.match(guide.config.token, /^spa_[0-9a-f]+$/, '桥接 token 应与普通连接共用同一个 per-agent 口令');
     assert.equal(guide.config.skillsDir, '~/.hermes/skills');
-    assert.deepEqual(guide.config.connection, { adapter: 'hermes', configPath: '' });
+    assert.deepEqual(guide.config.connection, { adapter: '', configPath: '' }, '第一波不带自动改配置适配器（第二波选型再带）');
+    assert.equal(guide.wave, 'mcp');
+    assert.equal(guide.config.tsnetMobile.enabled, false, '第一波不带远程助手');
     assert.ok(guide.tutorial.length >= 4);
     assert.ok(guide.prompt.includes('bridge.mjs'));
     assert.ok(guide.prompt.includes('sp-bridge.zip'));
     assert.ok(guide.prompt.includes('HERMES_HOME'), 'Hermes 提示词应提醒按 HERMES_HOME 校正技能目录');
     assert.ok(guide.tutorial.some((s) => s.includes('HERMES_HOME')));
+    assert.ok(guide.tutorial.some((s) => s.includes('第二波')));
     assert.ok(guide.prompt.includes(guide.publicBundleUrl));
     const coreFiles = ['README.txt', 'bridge.mjs', 'config.json'];
     for (const name of coreFiles) assert.ok(guide.files.some((f) => f.path === name), `缺少 ${name}`);
@@ -123,7 +126,7 @@ test('桥接安装助手：按已接入端生成教程/提示词/打包 zip，to
   assert.ok(adm.headers['Content-Disposition'].includes('sp-bridge-hermes.zip'));
 });
 
-test('桥接包附带手机侧 tsnet 助手与配置，提示词说明无感连接', async () => {
+test('两波拆分：第一波只带 MCP，第二波助手包按平台/带不带配置可选，并支持公开下载助手', async () => {
   await loadTempConfig(dataDir);
   const setup = await import('../src/mcpSetup.js');
   const fakeBin = path.join(dataDir, 'fake-tsnet-mobile');
@@ -133,8 +136,19 @@ test('桥接包附带手机侧 tsnet 助手与配置，提示词说明无感连�
   process.env.SECRETARY_TSNET_MOBILE_BIN = fakeBin;
   process.env.SECRETARY_TSNET_REMOTE = '100.64.1.2';
   try {
-    const guide = await setup.buildGuide('hermes');
-    const tm = guide.config.tsnetMobile;
+    // 第一波：不带助手、不带配置适配器
+    const wave1 = await setup.buildGuide('hermes');
+    assert.equal(wave1.wave, 'mcp');
+    assert.equal(wave1.config.tsnetMobile.enabled, false);
+    assert.equal(wave1.config.connection.adapter, '');
+    assert.ok(!wave1.files.some((f) => f.path === 'tsnet-mobile'), '第一波不应带助手二进制');
+    const b1 = unzipEntries((await setup.buildBundle('hermes')).buffer);
+    assert.ok(!b1.has('tsnet-mobile'), '第一波 zip 不含 tsnet-mobile');
+
+    // 第二波（带自动改配置）：按平台选助手 + connection.adapter
+    const helper = await setup.buildHelperBundle('hermes', { platform: 'linux-arm64', writeConfig: true, adapter: 'hermes' });
+    const tm = helper.guide.config.tsnetMobile;
+    assert.equal(helper.guide.wave, 'helper');
     assert.equal(tm.enabled, true);
     assert.equal(tm.remoteHost, '100.64.1.2');
     assert.equal(tm.remotePort, 18787);
@@ -142,30 +156,54 @@ test('桥接包附带手机侧 tsnet 助手与配置，提示词说明无感连�
     assert.equal(tm.localPort, 18787);
     assert.equal(tm.binary, './tsnet-mobile');
     assert.equal(tm.hostname, 'sp-hermes');
-    assert.equal(guide.config.connection.adapter, 'hermes');
-    assert.ok(guide.files.some((f) => f.path === 'tsnet-mobile'), '应附带手机侧助手二进制');
-    assert.ok(guide.prompt.includes('tsnet-mobile'));
-    assert.ok(guide.prompt.includes('127.0.0.1:18787'));
-    assert.ok(guide.tutorial.some((s) => s.includes('tsnet') || s.includes('Tailscale')));
-    const bundle = await setup.buildBundle('hermes');
-    const entries = unzipEntries(bundle.buffer);
-    assert.ok(entries.has('tsnet-mobile'), 'zip 应包含手机助手文件');
-    assert.equal(entries.get('tsnet-mobile').toString('utf8'), 'fake-mobile-tsnet-binary', 'zip 内助手内容应可解压');
+    assert.equal(helper.guide.config.connection.adapter, 'hermes');
+    assert.equal(helper.guide.writeConfig, true);
+    assert.equal(helper.guide.platform, 'linux-arm64');
+    assert.ok(helper.guide.files.some((f) => f.path === 'tsnet-mobile'), '第二波应附带对应平台助手');
+    assert.match(helper.guide.prompt, /带自动改配置/);
+    assert.ok(helper.guide.prompt.includes('127.0.0.1:18787'));
+    assert.ok(helper.guide.tutorial.some((s) => s.includes('Tailscale')));
+    assert.ok(helper.guide.tutorial.some((s) => s.includes('自动改配置')));
+    const entries = unzipEntries(helper.buffer);
+    assert.equal(entries.get('tsnet-mobile').toString('utf8'), 'fake-mobile-tsnet-binary');
     assert.ok(entries.has('bridge.mjs') && entries.has('config.json') && entries.has('README.txt'));
+
+    // 第二波（仅隧道，不带自动改配置）
+    const tunnel = await setup.buildGuide('hermes', { wave: 'helper', platform: 'linux-arm64', writeConfig: false });
+    assert.equal(tunnel.config.tsnetMobile.enabled, true);
+    assert.equal(tunnel.config.connection.adapter, '');
+    assert.equal(tunnel.writeConfig, false);
+    assert.match(tunnel.bundleFilename, /-tunnel\.zip$/);
+    assert.ok(tunnel.tutorial.some((s) => s.includes('仅隧道')));
 
     // 同一台机上再加一个 agent：桥接端口与手机助手本地端口各自独立
     const store = await import('../src/store.js');
     await store.registerEnd('operit', 'Operit');
     const operitGuide = await setup.buildGuide('operit');
-    assert.notEqual(operitGuide.config.port, guide.config.port, '每个 agent 的桥接端口应独立');
+    assert.notEqual(operitGuide.config.port, wave1.config.port, '每个 agent 的桥接端口应独立');
     assert.notEqual(operitGuide.config.tsnetMobile.localPort, tm.localPort, '每个 agent 的手机助手本地端口应独立');
     assert.equal(operitGuide.config.tsnetMobile.hostname, 'sp-operit');
-    assert.ok(operitGuide.prompt.includes(`127.0.0.1:${operitGuide.config.tsnetMobile.localPort}/v1`));
 
+    // 电脑端 Tailscale 未就绪：第二波仍可生成但助手不启用
     delete process.env.SECRETARY_TSNET_REMOTE;
-    const noRemote = await setup.buildGuide('hermes');
-    assert.equal(noRemote.config.tsnetMobile.enabled, false);
-    assert.ok(noRemote.prompt.includes('Tailscale'));
+    const noRemote = await setup.buildHelperBundle('hermes', { platform: 'linux-arm64' });
+    assert.equal(noRemote.guide.config.tsnetMobile.enabled, false);
+    assert.ok(noRemote.guide.prompt.includes('Tailscale'));
+
+    // 公开助手二进制下载（token 校验）+ 管理端第二波包下载
+    const good = fakeRes();
+    await setup.handlePublicHelper({}, good, new URL(`http://x/v1/mcp-bridge/helper?end=hermes&token=${encodeURIComponent(wave1.config.token)}&platform=linux-arm64`));
+    assert.equal(good.status, 200);
+    assert.match(String(good.headers['Content-Type']), /application\/octet-stream/);
+    assert.equal(good.body.toString('utf8'), 'fake-mobile-tsnet-binary');
+    const bad = fakeRes();
+    await setup.handlePublicHelper({}, bad, new URL('http://x/v1/mcp-bridge/helper?end=hermes&token=wrong&platform=linux-arm64'));
+    assert.equal(bad.status, 403);
+    const adm = fakeRes();
+    await setup.handleAdminHelperBundle({}, adm, new URL('http://x/v1/admin/mcp-hands/helper-bundle?endId=hermes&platform=linux-arm64&writeConfig=1&adapter=hermes'));
+    assert.equal(adm.status, 200);
+    assert.match(String(adm.headers['Content-Disposition']), /sp-helper-hermes-linux-arm64-write\.zip/);
+    assert.ok(unzipEntries(adm.body).has('tsnet-mobile'));
   } finally {
     if (prevBin === undefined) delete process.env.SECRETARY_TSNET_MOBILE_BIN;
     else process.env.SECRETARY_TSNET_MOBILE_BIN = prevBin;

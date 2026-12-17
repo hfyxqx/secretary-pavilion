@@ -171,9 +171,11 @@
 | `fs_list` / `fs_read` / `fs_write` | 在配置的 `roots` 内列目录/读文件/原子写文件（越界拒绝） |
 | `exec` | 在桥接环境执行 shell 命令（可配置 `allowExec:false` 关闭，带超时与输出截断） |
 | `install_skill` | `{skill, files:[{path, dataBase64}]}` 校验路径后写进 `skillsDir/<skill>/`（Operit 默认 `/sdcard/Download/Operit/skills`，Hermes 默认 `~/.hermes/skills`） |
+| `probe_environment` | 只读探测宿主：`platform/arch/platformKey/node/shell/osRelease/android{isAndroid,termux,proot}`、`configAdapters[]`（存在/可写，不读内容）与 `recommendedAdapter` |
 | `apply_connection` | 把当前 agent 的模型接口写为该桥接本机通道（`http://127.0.0.1:<tsnetMobile.localPort>/v1` + 专属口令；按 `connection.adapter` 改配置，Hermes 改 `config.yaml` 的 model 段，旧文件先备份 `.sp-bak-*`；返回不含口令） |
+| `install_remote_helper` | `{url, remoteHost, remotePort?, localPort?, hostname?, adapter?}`：从代理下载对应平台 `tsnet-mobile`，落盘更新/持久化 `config.json`（`tsnetMobile.enabled=true`、`connection.adapter`），启动托管并返回二进制大小/状态 |
 
-`tsnetMobile` 配置：`{ enabled, binary, hostname, remoteHost, remotePort, localHost, localPort, stateDir, authKey }`（相对路径按 config.json 所在目录解析；默认关闭）。每个 agent 的桥接端口与 `tsnetMobile.localPort` 由 `agentTokens#ensureAgentPorts` 独立分配并写入该 agent 口令记录（首个 8765/18787，之后顺延），同一设备多 agent 不共用端口或助手。启用后桥接随自身启停托管手机侧 `tsnet-mobile` 子进程（`TSNET_MODE=client`，本机 `localHost:localPort` → 经 tailnet 拨号电脑端 `remoteHost:remotePort`；`TSNET_EXIT_ON_STDIN_EOF=1` 防止父进程被杀留下孤儿），崩溃按退避重启；本机端口已有助手监听时标记 `reused` 并复用，端口释放后自动接管。桥接安装包 `sp-bridge-*.zip` 在 `npm run build:tsnet-mobile` 生成手机侧二进制后自动附带 `tsnet-mobile`；`/v1/admin/mcp-hands` 返回的 `ends[].tsnetMobile` 透出该状态供管理端设备页显示与打开首次 `AUTH_URL`。管理接口 `GET /v1/admin/mcp-hands` 同时会刷新各已连接桥接的 `/health`。
+`tsnetMobile` 配置：`{ enabled, binary, hostname, remoteHost, remotePort, localHost, localPort, stateDir, authKey }`（相对路径按 config.json 所在目录解析；默认关闭）。**两波安装**：第一波 `/v1/mcp-bridge/bundle` / `sp-bridge-*.zip` 只含 `bridge.mjs + config.json + README.txt`（`tsnetMobile.enabled=false`、`connection.adapter=''`）；连上后 `GET /v1/admin/mcp-hands` 会刷新 `/health` 并调 `probe_environment` 存 `probe`，管理端设备行显示目标平台并可「推送远程助手」：`POST /v1/admin/mcp-hands/push-helper {endId, writeConfig}` 按探测的 `platformKey`/`recommendedAdapter` 选择变体，经 MCP `install_remote_helper` 让桥接从 `/v1/mcp-bridge/helper?end=&token=&platform=` 下载助手，更新并持久化 `config.json` 后启动；也可下载 `/v1/admin/mcp-hands/helper-bundle?endId=&platform=&writeConfig=&adapter=` 更新包覆盖安装。平台映射：linux-arm64、linux-x64、win32-x64、darwin-arm64、darwin-x64（`npm run build:tsnet-mobile:all` 或 `scripts/build-tsnet.js --target=<平台>` 构建）；带自动改配置版写入 `connection.adapter`（Hermes），仅隧道版留空。每个 agent 的桥接端口与 `tsnetMobile.localPort` 由 `agentTokens#ensureAgentPorts` 独立分配（首个 8765/18787，之后顺延），同设备多 agent 不共用助手/端口。启用后桥接托管手机侧 `tsnet-mobile` 子进程（`TSNET_MODE=client`，本机 `localHost:localPort` → 经 tailnet 拨号电脑端 `remoteHost:remotePort`；`TSNET_EXIT_ON_STDIN_EOF=1` 防孤儿），崩溃退避重启；本机端口已有同助手监听时 `reused` 复用、释放后接管。`/v1/admin/mcp-hands` 返回的 `ends[].tsnetMobile`、`ends[].probe` 供管理端显示与打开首次 `AUTH_URL`。`POST /v1/admin/mcp-hands/probe {endId}` 可手动重新探测。
 
 秘书阁把 MCP 手的工具以 `<手id>__<工具名>` 混入模型工具列表（与端执行器同前缀），工具调用经 MCP `tools/call` 直接派发并返回结果；SSE 仍向 `:evt tool_start/tool_result` 发同样的进度事件。管理接口：`GET /v1/admin/mcp-hands` 查看连接状态与工具，`POST /v1/admin/mcp-hands/refresh` 重连并补发 pending 传送。现有 `/v1/end/poll` 端执行器通道保留并存。
 
@@ -213,8 +215,12 @@
 | `POST /v1/admin/skills/deliver` | 把书架技能排给某个已接入端传送 `{skill, end}`（目标为已连接 MCP 手时直接经 `install_skill` 送达） |
 | `GET /v1/admin/mcp-hands` | MCP 手连接状态与工具清单 + 已接入端列表（供生成桥接安装引导） |
 | `POST /v1/admin/mcp-hands/refresh` | 重连全部 MCP 手并补发其遗留的 pending 技能传送 |
+| `POST /v1/admin/mcp-hands/probe` | 对已连接桥接执行只读 `probe_environment`，返回平台/架构/可写配置候选 |
 | `POST /v1/admin/mcp-hands/apply-connection` | 代理端触发已连接桥接的 `apply_connection`，自动把该 agent 模型接口切到本机通道 `{endId}` |
 | `GET /v1/admin/mcp-hands/dsh-share?endId=` | 生成 DSH Go 官方「分享配置」（`.dshgo` 文件 + `dshgo://share/profile?p=…` 深链；分享会剥离 API Key，返回 `apiKey` 供导入后补填） |
+| `POST /v1/admin/mcp-hands/push-helper` | 第二波：按探测结果推送远程助手 `{endId, writeConfig}`（带自动改配置/仅隧道），桥接自行下载并启动 |
+| `GET /v1/admin/mcp-hands/helper-bundle` | 第二波更新包 zip（`endId/platform/writeConfig/adapter`；覆盖安装用） |
+| `GET /v1/mcp-bridge/helper?end=&token=&platform=` | 公开助手二进制下载（免代理 authToken，校验桥接专属 token） |
 | `GET /v1/admin/mcp-hands/guide?endId=` | 桥接安装助手：返回教程步骤、建议连接地址、稳定令牌与给该 agent 软件的安装提示词 |
 | `GET /v1/admin/mcp-hands/bundle?endId=` | 下载该端的桥接打包 zip（bridge.mjs + config.json + README.txt） |
 | `POST /v1/admin/mcp-hands/activate` | 安装引导完成后自动写入该端的桥接连接配置 `{endId, url?}`（复用专属口令，保存到 `mcpHands` 并立即重连） |

@@ -131,3 +131,87 @@ test('apply_connection：未启用手机侧助手或未配置适配器时明确�
     else process.env.HERMES_HOME = prevHome;
   }
 });
+
+test('probe_environment：只读探测系统/可写 Hermes 配置，不泄露配置内容', async () => {
+  const { resolveConfig, callTool } = await import('../../bridge/bridge.mjs');
+  const home = tempDir('probe-home');
+  const cfgPath = path.join(home, 'config.yaml');
+  fs.writeFileSync(cfgPath, 'model:\n  api_key: "supersecret-never-return"\n', 'utf8');
+  const prevHome = process.env.HERMES_HOME;
+  process.env.HERMES_HOME = home;
+  try {
+    const cfg = resolveConfig({ id: 'hermes', token: 't', agent: 'hermes' }, { baseDir: dataDir });
+    const res = await callTool(cfg, 'probe_environment', {});
+    assert.equal(res.isError, false, JSON.stringify(res));
+    const text = res.content[0].text;
+    assert.ok(!text.includes('supersecret-never-return'), '探测不得读取/回显配置内容');
+    const p = JSON.parse(text);
+    assert.equal(p.platformKey, `${process.platform}-${process.arch}`);
+    assert.equal(p.agent, 'hermes');
+    const hermes = p.configAdapters.find((a) => a.id === 'hermes');
+    assert.ok(hermes && hermes.path === cfgPath);
+    assert.equal(hermes.exists, true);
+    assert.equal(hermes.writable, true);
+    assert.equal(p.recommendedAdapter, 'hermes');
+    assert.equal(typeof p.android?.isAndroid, 'boolean');
+
+    const nonAgent = resolveConfig({ id: 'operit', token: 't', agent: 'operit' }, { baseDir: dataDir });
+    const p2 = JSON.parse((await callTool(nonAgent, 'probe_environment', {})).content[0].text);
+    assert.equal(p2.recommendedAdapter, '', '非 Hermes 且无配置时不推荐配置适配器');
+  } finally {
+    if (prevHome === undefined) delete process.env.HERMES_HOME;
+    else process.env.HERMES_HOME = prevHome;
+  }
+});
+
+test('install_remote_helper：从代理下载助手、落盘、更新并持久化配置', async () => {
+  const http = await import('node:http');
+  const payload = Buffer.alloc(70 * 1024, 7);
+  const src = http.createServer((req, res) => {
+    res.writeHead(200, { 'Content-Type': 'application/octet-stream' });
+    res.end(payload);
+  });
+  await new Promise((r) => src.listen(0, '127.0.0.1', r));
+  const url = `http://127.0.0.1:${src.address().port}/helper`;
+  const base = tempDir('install-helper');
+  const configPath = path.join(base, 'config.json');
+  fs.writeFileSync(
+    configPath,
+    JSON.stringify({ id: 'phone', name: 'Phone', agent: 'hermes', host: '127.0.0.1', port: 8765, token: 'tok', tsnetMobile: { enabled: false }, connection: { adapter: '' } }),
+    'utf8',
+  );
+  const { createBridgeServer } = await import('../../bridge/bridge.mjs');
+  const { handleRpc, tsnetMobile, cfg } = createBridgeServer(
+    { id: 'phone', name: 'Phone', agent: 'hermes', host: '127.0.0.1', port: 8765, token: 'tok' },
+    { baseDir: base, configPath },
+  );
+  try {
+    const res = await handleRpc({
+      jsonrpc: '2.0',
+      id: 1,
+      method: 'tools/call',
+      params: {
+        name: 'install_remote_helper',
+        arguments: { url, remoteHost: '100.64.1.2', remotePort: 18787, localPort: 18900, hostname: 'sp-phone', adapter: 'hermes' },
+      },
+    });
+    assert.ok(!res.result.isError, JSON.stringify(res));
+    const out = JSON.parse(res.result.content[0].text);
+    assert.equal(out.ok, true);
+    assert.equal(out.binaryBytes, payload.length);
+    assert.equal(out.adapter, 'hermes');
+    assert.equal(out.localPort, 18900);
+    assert.equal(cfg.tsnetMobile.enabled, true);
+    assert.equal(cfg.connection.adapter, 'hermes');
+    assert.ok(fs.existsSync(cfg.tsnetMobile.binary), '助手二进制应落盘');
+    assert.equal(fs.statSync(cfg.tsnetMobile.binary).size, payload.length);
+    const saved = JSON.parse(fs.readFileSync(configPath, 'utf8'));
+    assert.equal(saved.tsnetMobile.enabled, true);
+    assert.equal(saved.tsnetMobile.remoteHost, '100.64.1.2');
+    assert.equal(saved.tsnetMobile.localPort, 18900);
+    assert.equal(saved.connection.adapter, 'hermes');
+  } finally {
+    tsnetMobile.stop();
+    await new Promise((r) => src.close(r));
+  }
+});

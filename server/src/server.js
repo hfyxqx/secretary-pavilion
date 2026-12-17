@@ -48,6 +48,11 @@ const server = http.createServer(async (req, res) => {
       await mcpSetup.handlePublicBundle(req, res, url);
       return;
     }
+    if (url.pathname === '/v1/mcp-bridge/helper' && req.method === 'GET') {
+      const mcpSetup = await import('./mcpSetup.js');
+      await mcpSetup.handlePublicHelper(req, res, url);
+      return;
+    }
     const authz = await authorizeRequest(req, cfg, url);
     if (!authz.ok) {
       const endHeader = String(req.headers['x-end-id'] || '').toLowerCase();

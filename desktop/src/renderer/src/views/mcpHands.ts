@@ -14,6 +14,20 @@ export interface TsnetMobileStatus {
   localPort?: number;
 }
 
+export interface EnvironmentProbe {
+  agent?: string;
+  platform?: string;
+  arch?: string;
+  platformKey?: string;
+  node?: string;
+  home?: string;
+  shell?: string;
+  osRelease?: string;
+  android?: { isAndroid?: boolean; termux?: boolean; proot?: boolean };
+  configAdapters?: Array<{ id?: string; label?: string; path?: string; exists?: boolean; writable?: boolean }>;
+  recommendedAdapter?: string;
+}
+
 export interface EndBrief {
   id: string;
   name?: string;
@@ -21,6 +35,7 @@ export interface EndBrief {
   mcpConfigured?: boolean;
   mcpStatus?: string;
   tsnetMobile?: TsnetMobileStatus | null;
+  probe?: EnvironmentProbe | null;
 }
 
 interface AgentConnection {

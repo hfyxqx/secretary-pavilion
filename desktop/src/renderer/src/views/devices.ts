@@ -19,7 +19,7 @@ import {
   toast,
 } from '../ui.js';
 import { subscribe, type ProxyState } from '../state.js';
-import { BRIDGE_TIP_TEXT, openBridgeGuide, renderMcpHandsCard, type EndBrief, type TsnetMobileStatus } from './mcpHands.js';
+import { BRIDGE_TIP_TEXT, openBridgeGuide, renderMcpHandsCard, type EndBrief, type EnvironmentProbe, type TsnetMobileStatus } from './mcpHands.js';
 
 /**
  * 设备与工具：设备在线状态、每台伸过来的工具、最近请求、桥接安装与接入新设备。
@@ -35,6 +35,7 @@ interface BridgeState {
   configured: boolean;
   status: string;
   tsnetMobile?: TsnetMobileStatus | null;
+  probe?: EnvironmentProbe | null;
 }
 
 interface ToolInfo {
@@ -81,6 +82,8 @@ function stateKey(s: ProxyState, bridgeMap: Map<string, BridgeState>): string {
       bridgeMap.get(id)?.status || '',
       bridgeMap.get(id)?.tsnetMobile?.state || '',
       bridgeMap.get(id)?.tsnetMobile?.authUrl || '',
+      bridgeMap.get(id)?.probe?.platformKey || '',
+      bridgeMap.get(id)?.probe?.recommendedAdapter || '',
     ]),
     toolsMapOf(s),
   ]);
@@ -166,6 +169,65 @@ interface DshShareResult {
   apiKey?: string;
   providerRoute?: string;
   error?: string;
+}
+
+interface PushHelperResult {
+  ok?: boolean;
+  error?: string;
+  result?: { ok?: boolean; platformKey?: string; adapter?: string; localPort?: number; binaryBytes?: number; error?: string };
+}
+
+async function openPushHelper(id: string, name: string, probe: EnvironmentProbe | null, onDone?: () => void): Promise<void> {
+  const platformKey = probe?.platformKey || '未探测到（先确保第一波桥接已连接并刷新）';
+  const adapter = String(probe?.recommendedAdapter || '');
+  const body = el('div');
+  body.appendChild(
+    note(
+      `目标平台：${platformKey}${probe?.osRelease ? ` · ${probe.osRelease}` : ''}${probe?.android?.isAndroid ? ` · Android${probe.android.termux ? '/Termux' : ''}${probe.android.proot ? ' proot' : ''}` : ''}`,
+    ),
+  );
+  const adaptersText = (probe?.configAdapters || [])
+    .map((a) => `${a.id || a.label || '?'}：${a.writable ? '可写' : '不可写'}（${a.path || ''}）`)
+    .join('；');
+  body.appendChild(
+    note(
+      `可自动改写的配置：${adapter || '未探测到'}${adaptersText ? ` · ${adaptersText}` : ''}`,
+      adapter ? 'muted' : 'warn',
+    ),
+  );
+  const writeLabel = el('label', { class: 'row', style: 'gap:6px;align-items:center;margin-top:8px;cursor:pointer' });
+  const writeBox = el('input', { type: 'radio', name: `sp-helper-write-${id}` });
+  writeBox.checked = Boolean(adapter);
+  writeBox.disabled = !adapter;
+  writeLabel.appendChild(writeBox);
+  writeLabel.appendChild(el('span', {}, '带自动改配置版（桥接可下发 apply_connection 改模型配置）'));
+  body.appendChild(writeLabel);
+  const tunnelLabel = el('label', { class: 'row', style: 'gap:6px;align-items:center;margin-top:4px;cursor:pointer' });
+  const tunnelBox = el('input', { type: 'radio', name: `sp-helper-write-${id}` });
+  tunnelBox.checked = !adapter;
+  tunnelLabel.appendChild(tunnelBox);
+  tunnelLabel.appendChild(el('span', {}, '仅隧道版（不碰 agent 配置，只提供 127.0.0.1 通道）'));
+  body.appendChild(tunnelLabel);
+  body.appendChild(
+    note('推送后桥接会自己下载对应平台助手并启动；首次需在设备行点「Tailscale 登录」完成一次授权。'),
+  );
+  const ok = await modal({
+    title: `推送第二波远程助手 · ${name}`,
+    body,
+    confirmLabel: '开始推送',
+    cancelLabel: '取消',
+  });
+  if (!ok) return;
+  const writeConfig = writeBox.checked && !writeBox.disabled;
+  const r = await api<PushHelperResult>('/v1/admin/mcp-hands/push-helper', 'POST', { endId: id, writeConfig });
+  if (r.ok && r.data?.ok && r.data.result?.ok !== false) {
+    toast(
+      `已推送远程助手（${r.data.result?.platformKey || platformKey}${r.data.result?.adapter ? ' · 自动改配置' : ' · 仅隧道'}）`,
+    );
+    onDone?.();
+  } else {
+    toast(r.data?.result?.error || r.data?.error || r.error || '推送助手失败', { error: true });
+  }
 }
 
 async function openDshShare(id: string, name: string): Promise<void> {
@@ -327,6 +389,12 @@ function build(s: ProxyState, bridgeMap: Map<string, BridgeState>, onBridgeChang
       actionCell.appendChild(dshBtn);
     }
     if (status === 'connected') {
+      const pushBtn = button('推送远程助手', 'ghost', () =>
+        void openPushHelper(id, String(info.name || id), b?.probe || null, onBridgeChanged),
+      );
+      pushBtn.style.fontSize = '11.5px';
+      pushBtn.style.padding = '2px 8px';
+      actionCell.appendChild(pushBtn);
       const applyBtn = button('下发连接配置', 'ghost', async () => {
         setLoading(applyBtn, '下发中…');
         const r = await api<{ ok?: boolean; error?: string; result?: { ok?: boolean; path?: string; adapter?: string; error?: string } }>(
@@ -425,6 +493,7 @@ export async function renderDevices(host: HTMLElement, opts?: { file?: string; s
         configured: Boolean(e.mcpConfigured),
         status: String(e.mcpStatus || ''),
         tsnetMobile: e.tsnetMobile || null,
+        probe: e.probe || null,
       });
     }
     bridgeMap = next;

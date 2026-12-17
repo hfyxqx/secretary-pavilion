@@ -274,6 +274,7 @@ export function getMcpHandsStatus() {
       serverInfo: h?.serverInfo || null,
       bridgeHealth: h?.bridgeHealth || null,
       tsnetMobile: h?.bridgeHealth?.tsnetMobile || null,
+      probe: h?.probe || null,
       lastError: h?.lastError || '',
       connectedAt: h?.connectedAt || null,
     };
@@ -285,6 +286,82 @@ export function getMcpHandsStatus() {
 }
 
 /** OpenAI tools 定义：MCP 手的工具同样用 <手id>__<原工具名> 暴露给模型；allowed 为 null 时全量。 */
+/** 让桥接只读探测宿主系统/架构/可写配置（结果存在手状态里，供管理端与第二波选型）。 */
+export async function probeEnvironmentViaMcp(endId) {
+  const id = safeId(endId);
+  const entry = await ensureConnected(id);
+  if (!entry) return { ok: false, error: `MCP 手未连接: ${id}` };
+  if (!entry.toolMap.has('probe_environment')) {
+    return { ok: false, error: `MCP 手 ${id} 的桥接不支持 probe_environment（请更新第一波桥接包）` };
+  }
+  const out = await callMcpTool(id, 'probe_environment', {}, { timeoutMs: 10000 });
+  if (out.ok) entry.probe = out.result;
+  return out;
+}
+
+export async function refreshHandProbes() {
+  await Promise.all(
+    configuredHands().map(async (spec) => {
+      const h = hands.get(spec.id);
+      if (!h || h.status !== 'connected' || !h.toolMap?.has('probe_environment')) return;
+      const out = await callMcpTool(spec.id, 'probe_environment', {}, { timeoutMs: 6000 });
+      if (out.ok) h.probe = out.result;
+    }),
+  );
+}
+
+/** 第二波：按探测结果选择平台/适配器，让已连接桥接自行下载并启用远程助手。 */
+export async function pushHelper(endId, { writeConfig = false } = {}) {
+  const id = safeId(endId);
+  const entry = await ensureConnected(id);
+  if (!entry) return { ok: false, error: `MCP 手未连接: ${id}` };
+  if (!entry.toolMap.has('install_remote_helper')) {
+    return { ok: false, error: `MCP 手 ${id} 的桥接不支持 install_remote_helper（请更新第一波桥接包）` };
+  }
+  let probe = entry.probe;
+  if (!probe) {
+    const pr = await probeEnvironmentViaMcp(id);
+    if (!pr.ok) return pr;
+    probe = pr.result;
+  }
+  const platformKey = String(probe.platformKey || `${probe.platform || process.platform}-${probe.arch || process.arch}`).trim();
+  const mcpSetup = await import('./mcpSetup.js');
+  const fs = await import('node:fs');
+  const bin = mcpSetup.helperBinaryPath(platformKey);
+  if (!bin || !fs.existsSync(bin)) {
+    return {
+      ok: false,
+      error: `没有 ${platformKey} 版远程助手二进制（当前可用: ${mcpSetup.availableHelperPlatforms().join(', ') || '无'}）`,
+    };
+  }
+  const adapter = writeConfig ? String(probe.recommendedAdapter || '').trim() : '';
+  if (writeConfig && !adapter) {
+    return { ok: false, error: '探测不到可自动改写的配置适配器，只能推送仅隧道版（writeConfig=false）' };
+  }
+  const remoteHost = await mcpSetup.tailnetRemoteHost();
+  if (!remoteHost) {
+    return { ok: false, error: '电脑端内置 Tailscale 未就绪，先在管理端「远程访问」启用后再推送远程助手' };
+  }
+  const cfg = getConfig();
+  const remotePort = Number(cfg.port) || 18787;
+  const agentTokens = await import('./agentTokens.js');
+  const rec = await agentTokens.ensureAgentToken({ id });
+  const { mobilePort } = await agentTokens.ensureAgentPorts(id);
+  const lan = mcpSetup.lanAddress();
+  const url = `http://${lan}:${remotePort}/v1/mcp-bridge/helper?end=${encodeURIComponent(id)}&token=${encodeURIComponent(rec.token)}&platform=${encodeURIComponent(platformKey)}`;
+  const call = await callMcpTool(
+    id,
+    'install_remote_helper',
+    { url, remoteHost, remotePort, localPort: mobilePort, hostname: `sp-${id}`.slice(0, 63), adapter },
+    { timeoutMs: 120000 },
+  );
+  if (!call.ok) return call;
+  return {
+    ...call,
+    result: { ...(call.result || {}), platformKey, adapter, writeConfig: Boolean(adapter), localPort: mobilePort },
+  };
+}
+
 export function mcpToolDefs({ allowed = null } = {}) {
   const defs = [];
   for (const spec of configuredHands()) {

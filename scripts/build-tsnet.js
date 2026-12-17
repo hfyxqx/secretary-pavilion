@@ -9,9 +9,22 @@ const toolsDir = path.join(root, 'tools');
 const goDir = path.join(toolsDir, 'go');
 const goExe = path.join(goDir, 'go', 'bin', 'go.exe');
 const helperDir = path.join(root, 'tsnet-helper');
-const mobile = process.argv.includes('--mobile');
-const outExe = mobile
-  ? path.join(toolsDir, 'tsnet-mobile', 'secretary-pavilion-tsnet-linux-arm64')
+const MOBILE_TARGETS = {
+  'linux-arm64': { goos: 'linux', goarch: 'arm64', out: 'secretary-pavilion-tsnet-linux-arm64' },
+  'linux-x64': { goos: 'linux', goarch: 'amd64', out: 'secretary-pavilion-tsnet-linux-amd64' },
+  'win32-x64': { goos: 'windows', goarch: 'amd64', out: 'secretary-pavilion-tsnet-windows-amd64.exe' },
+  'darwin-arm64': { goos: 'darwin', goarch: 'arm64', out: 'secretary-pavilion-tsnet-darwin-arm64' },
+  'darwin-x64': { goos: 'darwin', goarch: 'amd64', out: 'secretary-pavilion-tsnet-darwin-amd64' },
+};
+const targetArg = (process.argv.find((a) => a.startsWith('--target=')) || '').slice('--target='.length) ||
+  (process.argv.includes('--mobile') ? 'linux-arm64' : '');
+const mobileTarget = targetArg ? MOBILE_TARGETS[targetArg] : null;
+if (targetArg && !mobileTarget) {
+  console.error(`[build-tsnet] 未知目标平台: ${targetArg}（可选: ${Object.keys(MOBILE_TARGETS).join(', ')}）`);
+  process.exit(1);
+}
+const outExe = mobileTarget
+  ? path.join(toolsDir, 'tsnet-mobile', mobileTarget.out)
   : path.join(toolsDir, 'secretary-pavilion-tsnet.exe');
 
 const GO_VERSION = process.env.GO_VERSION || '1.27.4';
@@ -99,14 +112,14 @@ async function main() {
     return;
   }
   await ensureGo();
-  log(`拉取依赖并编译${mobile ? '手机侧 linux/arm64 静态助手' : ''}（首次较慢，请耐心等待）…`);
+  log(`拉取依赖并编译${mobileTarget ? `目标 ${targetArg} 静态助手` : ''}（首次较慢，请耐心等待）…`);
   fs.mkdirSync(path.dirname(outExe), { recursive: true });
   const env = {
     ...process.env,
     GOPROXY: process.env.GOPROXY || 'https://goproxy.cn,direct',
     CGO_ENABLED: '0',
     GOTOOLCHAIN: 'local',
-    ...(mobile ? { GOOS: 'linux', GOARCH: 'arm64' } : {}),
+    ...(mobileTarget ? { GOOS: mobileTarget.goos, GOARCH: mobileTarget.goarch } : {}),
   };
   const tidy = spawnSync(goExe, ['mod', 'tidy'], { cwd: helperDir, env, stdio: 'inherit' });
   if (tidy.status !== 0) throw new Error('go mod tidy 失败');

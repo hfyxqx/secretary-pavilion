@@ -6,7 +6,7 @@ import http from 'node:http';
 import path from 'node:path';
 import os from 'node:os';
 import { promises as fs } from 'node:fs';
-import { existsSync } from 'node:fs';
+import { accessSync, constants as fsConstants, existsSync, readFileSync } from 'node:fs';
 import { exec as execCb, spawn } from 'node:child_process';
 import { parseArgs } from 'node:util';
 import { fileURLToPath } from 'node:url';
@@ -208,6 +208,27 @@ export function toolDefs(cfg) {
       },
     },
     {
+      name: 'probe_environment',
+      description: '只读探测宿主系统/架构/是否 proot 与可改写的 agent 配置文件位置（只检查存在与可写性，不读内容）。',
+      inputSchema: { type: 'object', properties: {} },
+    },
+    {
+      name: 'install_remote_helper',
+      description: '从代理下载当前平台的手机/本机侧 tsnet 助手并启用（由代理端按环境探测结果选择版本；会更新 config.json 并启动托管）。',
+      inputSchema: {
+        type: 'object',
+        properties: {
+          url: { type: 'string', description: '代理提供的助手二进制下载地址（带桥接口令）' },
+          remoteHost: { type: 'string', description: '电脑端 tailnet 地址' },
+          remotePort: { type: 'number', description: '电脑端代理端口' },
+          localPort: { type: 'number', description: '本机监听端口' },
+          hostname: { type: 'string', description: '本助手 tailnet 主机名' },
+          adapter: { type: 'string', description: '自动改配置适配器（hermes 或空）' },
+        },
+        required: ['url', 'remoteHost'],
+      },
+    },
+    {
       name: 'apply_connection',
       description: '把当前 agent 的模型接口写为秘书阁本机通道（按桥接配置 connection.adapter，如 Hermes 的 config.yaml；旧配置先备份）。',
       inputSchema: {
@@ -317,6 +338,87 @@ export function applyHermesConfigText(text, fields) {
   if (!out.endsWith('\n')) out += '\n';
   if (crlf) out = out.replace(/\n/g, '\r\n');
   return out;
+}
+
+function canWritePath(file) {
+  try {
+    if (existsSync(file)) {
+      accessSync(file, fsConstants.W_OK);
+      return true;
+    }
+    let dir = path.dirname(file);
+    while (dir && !existsSync(dir)) {
+      const up = path.dirname(dir);
+      if (up === dir) break;
+      dir = up;
+    }
+    if (dir) {
+      accessSync(dir, fsConstants.W_OK);
+      return true;
+    }
+  } catch {
+    // not writable
+  }
+  return false;
+}
+
+/** 只读探测宿主环境与可改写的 agent 配置（只 stat/access，不读文件内容/密钥）。 */
+export function probeEnvironment(cfg) {
+  const platformKey = `${process.platform}-${process.arch}`;
+  let osRelease = '';
+  try {
+    if (existsSync('/etc/os-release')) {
+      const line = readFileSync('/etc/os-release', 'utf8')
+        .split(/\r?\n/)
+        .find((l) => l.startsWith('PRETTY_NAME='));
+      if (line) osRelease = line.replace(/^PRETTY_NAME=/, '').replace(/^"|"$/g, '');
+    }
+  } catch {
+    // ignore
+  }
+  const hermesEnv = String(process.env.HERMES_HOME || '').trim();
+  const hermesDir = hermesEnv ? path.resolve(expandHome(hermesEnv)) : path.join(os.homedir(), '.hermes');
+  const hermesConfig = cfg.connection?.configPath || path.join(hermesDir, 'config.yaml');
+  const hermesExists = existsSync(hermesConfig);
+  const hermesWritable = canWritePath(hermesConfig);
+  const adapters = [
+    {
+      id: 'hermes',
+      label: 'Hermes config.yaml',
+      path: hermesConfig,
+      exists: hermesExists,
+      writable: hermesWritable,
+    },
+  ];
+  const recommendedAdapter = cfg.agent === 'hermes' && hermesWritable ? 'hermes' : '';
+  const prefix = String(process.env.PREFIX || '');
+  const isTermux = /termux/i.test(prefix);
+  const proot = Boolean(
+    process.env.PROOT_TMP_DIR ||
+      process.env.PROOT_LOADER ||
+      process.env.PROOT_NO_SECCOMP ||
+      /proot/i.test(String(process.env.LD_PRELOAD || '')),
+  );
+  const isAndroid =
+    process.platform === 'linux' &&
+    (Boolean(process.env.ANDROID_ROOT || process.env.ANDROID_DATA) || existsSync('/system/bin'));
+  const shell =
+    process.platform === 'win32'
+      ? String(process.env.ComSpec || 'cmd.exe')
+      : String(process.env.SHELL || '/bin/sh');
+  return {
+    agent: cfg.agent || 'generic',
+    platform: process.platform,
+    arch: process.arch,
+    platformKey,
+    node: process.version,
+    home: os.homedir(),
+    shell,
+    osRelease,
+    android: { isAndroid, termux: isTermux, proot },
+    configAdapters: adapters,
+    recommendedAdapter,
+  };
 }
 
 async function applyConnectionForAgent(cfg, args = {}) {
@@ -439,6 +541,14 @@ export async function callTool(cfg, name, args = {}, runtime = {}) {
       }
       return toolOk({ ok: true, skill, dir: destRoot, files: written.length, bytes });
     }
+    if (name === 'probe_environment') {
+      return toolOk(probeEnvironment(cfg));
+    }
+    if (name === 'install_remote_helper') {
+      if (!runtime.installRemoteHelper) return toolError('当前启动方式不支持远程推送助手（install_remote_helper 不可用）');
+      return toolOk(await runtime.installRemoteHelper(args));
+    }
+
     if (name === 'apply_connection') {
       return await applyConnectionForAgent(cfg, args);
     }
@@ -522,7 +632,7 @@ export function createTsnetMobileSupervisor(cfg, deps = {}) {
   let backoff = restartDelayMs;
 
   function status() {
-    return { ...st, ready: st.state === 'ready' || st.state === 'reused' };
+    return { ...st, enabled: tm.enabled === true, ready: st.state === 'ready' || st.state === 'reused' };
   }
 
   function setError(message) {
@@ -696,6 +806,7 @@ export function createTsnetMobileSupervisor(cfg, deps = {}) {
   }
 
   function start() {
+    st.enabled = tm.enabled === true;
     if (!tm.enabled) {
       st.state = 'disabled';
       return;
@@ -703,6 +814,7 @@ export function createTsnetMobileSupervisor(cfg, deps = {}) {
     if (started) return;
     started = true;
     stopping = false;
+    st.state = 'starting';
     void ensure();
     probeTimer = setInterval(() => {
       void ensure();
@@ -744,6 +856,63 @@ export function createBridgeServer(overrides = {}, runtime = {}) {
   if (!cfg.token) throw new Error('桥接程序必须配置 token（--token 或配置文件 token）');
   const tsnetMobile = createTsnetMobileSupervisor(cfg, runtime);
 
+  async function installRemoteHelper(args = {}) {
+    const tm = cfg.tsnetMobile || DEFAULTS.tsnetMobile;
+    const url = String(args.url || '').trim();
+    if (!/^https?:\/\//i.test(url)) throw new Error('助手下载地址无效');
+    const remoteHost = String(args.remoteHost || '').trim();
+    if (!remoteHost) throw new Error('缺少 remoteHost');
+    const res = await fetch(url, { signal: AbortSignal.timeout(120000) });
+    if (!res.ok) throw new Error(`下载助手失败 HTTP ${res.status}`);
+    const buf = Buffer.from(await res.arrayBuffer());
+    if (buf.length < 64 * 1024) throw new Error('下载的助手文件过小，可能不是有效二进制');
+    const target = tm.binary;
+    await fs.mkdir(path.dirname(target), { recursive: true });
+    const tmp = `${target}.${process.pid}.${Date.now()}.tmp`;
+    await fs.writeFile(tmp, buf);
+    await fs.chmod(tmp, 0o755);
+    await fs.rename(tmp, target);
+    Object.assign(tm, {
+      enabled: true,
+      remoteHost,
+      remotePort: Math.max(1, Number(args.remotePort) || Number(tm.remotePort) || 18787),
+      localPort: Math.max(1, Number(args.localPort) || Number(tm.localPort) || 18787),
+      hostname: String(args.hostname || tm.hostname || '').trim(),
+    });
+    if (typeof args.adapter === 'string') cfg.connection.adapter = args.adapter.trim().toLowerCase();
+    if (runtime.configPath) {
+      try {
+        const raw = JSON.parse(await fs.readFile(runtime.configPath, 'utf8'));
+        raw.tsnetMobile = {
+          ...(raw.tsnetMobile && typeof raw.tsnetMobile === 'object' ? raw.tsnetMobile : {}),
+          enabled: true,
+          remoteHost: tm.remoteHost,
+          remotePort: tm.remotePort,
+          localPort: tm.localPort,
+          hostname: tm.hostname,
+        };
+        raw.connection = {
+          ...(raw.connection && typeof raw.connection === 'object' ? raw.connection : {}),
+          adapter: cfg.connection.adapter,
+        };
+        await atomicWriteFile(runtime.configPath, `${JSON.stringify(raw, null, 2)}
+`);
+      } catch {
+        // 配置落盘失败不影响本次运行；下次启动需重新推送
+      }
+    }
+    tsnetMobile.start();
+    return {
+      ok: true,
+      binaryBytes: buf.length,
+      binary: target,
+      platformKey: `${process.platform}-${process.arch}`,
+      adapter: cfg.connection.adapter,
+      localPort: tm.localPort,
+      state: tsnetMobile.status().state,
+    };
+  }
+
   async function handleRpc(msg) {
     if (!msg || typeof msg !== 'object' || msg.jsonrpc !== '2.0' || typeof msg.method !== 'string') {
       return rpcError(msg?.id, -32600, 'Invalid Request');
@@ -768,7 +937,10 @@ export function createBridgeServer(overrides = {}, runtime = {}) {
       const name = String(params?.name || '');
       const defs = toolDefs(cfg);
       if (!defs.some((d) => d.name === name)) return rpcResult(id, toolError(`未知工具: ${name}`));
-      const result = await callTool(cfg, name, params?.arguments && typeof params.arguments === 'object' ? params.arguments : {}, { getTsnetMobile: () => tsnetMobile.status() });
+      const result = await callTool(cfg, name, params?.arguments && typeof params.arguments === 'object' ? params.arguments : {}, {
+        getTsnetMobile: () => tsnetMobile.status(),
+        installRemoteHelper,
+      });
       return rpcResult(id, result);
     }
     return rpcError(id, -32601, `Method not found: ${method}`);
@@ -945,7 +1117,10 @@ async function main() {
     console.log(JSON.stringify(resolved, null, 2));
     return;
   }
-  const { server, cfg, port, handleRpc, tsnetMobile } = await startBridge(overrides, { baseDir });
+  const { server, cfg, port, handleRpc, tsnetMobile } = await startBridge(overrides, {
+    baseDir,
+    ...(cfgPath ? { configPath: path.resolve(cfgPath) } : {}),
+  });
   let shuttingDown = false;
   const shutdown = (code = 0) => {
     if (shuttingDown) return;
