@@ -47,7 +47,11 @@
     },
     "vector": { "backend": "auto", "autofetch": true },
     "tidy": {
-      "policy": "archive-30d",
+      "policy": "companion",
+      "closeIdleHours": 6,
+      "longLivedMinDays": 3,
+      "longIdleDays": 7,
+      "cronIdleHours": 2,
       "archiveAfterDays": 30,
       "allowDelete": false,
       "deleteBelowTokens": 60000,

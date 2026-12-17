@@ -61,10 +61,15 @@ export const DEFAULTS = {
     },
     vector: { backend: 'auto', autofetch: true },
     tidy: {
-      // archive-30d（默认）：普通会话闲置 30 天后只归档，不删除
+      // companion（默认）：伙伴型，普通会话聊完就收；跨天续聊的长期线程放宽；cron 当晚归档；永不删除
+      // archive-30d：项目型，普通会话闲置 N 天后只归档，不删除
       // legacy：按体量与闲置分档整理；allowDelete=false 时删除档改为归档
       // off：不自动处理会话
-      policy: 'archive-30d',
+      policy: 'companion',
+      closeIdleHours: 6,
+      longLivedMinDays: 3,
+      longIdleDays: 7,
+      cronIdleHours: 2,
       archiveAfterDays: 30,
       allowDelete: false,
       deleteBelowTokens: 60000,

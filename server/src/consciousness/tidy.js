@@ -1,5 +1,5 @@
 import { getConfig } from '../config.js';
-import { createLogger, estimateTokens } from '../util.js';
+import { createLogger, estimateTokens, todayStr } from '../util.js';
 import * as archive from './archive.js';
 import * as nodes from './sessionNodes.js';
 import * as sessionLifecycle from './sessionLifecycle.js';
@@ -15,18 +15,32 @@ function looksAutoSession(sessionId) {
   return AUTO_SESSION_RE.test(String(firstUser?.content || '').trim());
 }
 
+function activeDayCount(events) {
+  const days = new Set();
+  for (const e of events) {
+    if (e.createdAt) days.add(todayStr(new Date(e.createdAt)));
+  }
+  return days.size;
+}
+
 /**
- * 清单 6.2 会话整理：
- *  tokens < 60k 且闲置 > 2h → 删除（先归档 reason=deleted，可恢复）
- *  60k ≤ tokens < 100k 且闲置 > 6h → 归档
- *  tokens ≥ 100k 且闲置 > 24h → 归档
- * 永不处理：pinned、main 会话、protectedSessionKeys；cron/subagent 只归档不删。
+ * 会话整理（23:00 tidy）：
+ *  companion（默认）：普通一次性会话闲置 ≥ closeIdleHours → 归档；连续多天续聊的长期会话闲置 ≥ longIdleDays → 归档；
+ *    cron/subagent 闲置 ≥ cronIdleHours → 归档；永不自动删除。
+ *  archive-30d：所有普通会话闲置 ≥ archiveAfterDays 只归档不删除。
+ *  legacy：按 tokens×idle 分档，allowDelete=false 时删除档改为归档。
+ *  off：不自动处理。
+ * 永不处理：pinned、main 会话、protectedSessionKeys。
  */
 export async function tidy({ now = Date.now(), dryRun = false } = {}) {
   const cfg = getConfig().consciousness?.tidy || {};
-  const policy = ['archive-30d', 'legacy', 'off'].includes(String(cfg.policy)) ? String(cfg.policy) : 'archive-30d';
+  const policy = ['companion', 'archive-30d', 'legacy', 'off'].includes(String(cfg.policy)) ? String(cfg.policy) : 'companion';
   const archiveAfterDays = Math.max(1, Number(cfg.archiveAfterDays) || 30);
   const allowDelete = cfg.allowDelete === true;
+  const closeIdleHours = Math.max(0.25, Number(cfg.closeIdleHours) || 6);
+  const longLivedMinDays = Math.max(2, Number(cfg.longLivedMinDays) || 3);
+  const longIdleDays = Math.max(1, Number(cfg.longIdleDays) || 7);
+  const cronIdleHours = Math.max(0.25, Number(cfg.cronIdleHours) || 2);
   const delBelow = Number(cfg.deleteBelowTokens) || 60000;
   const delIdle = Number(cfg.deleteIdleHours) || 2;
   const midIdle = Number(cfg.archiveMidIdleHours) || 6;
@@ -68,8 +82,17 @@ export async function tidy({ now = Date.now(), dryRun = false } = {}) {
 
     let action = null;
     if (policy === 'archive-30d') {
-      // 默认：所有普通会话闲置超过 archiveAfterDays 天只归档，不删除
+      // 项目型：所有普通会话闲置超过 archiveAfterDays 天只归档，不删除
       if (idleH >= archiveAfterDays * 24) action = 'archive';
+    } else if (policy === 'companion') {
+      // 伙伴型：普通一次性会话聊完就收；连续多天续聊的长期线程放宽；永不删除
+      if (isCron) {
+        if (idleH >= cronIdleHours) action = 'archive';
+      } else if (activeDayCount(events) >= longLivedMinDays) {
+        if (idleH >= longIdleDays * 24) action = 'archive';
+      } else if (idleH >= closeIdleHours) {
+        action = 'archive';
+      }
     } else if (isCron) {
       if (idleH >= highIdle) action = 'archive';
     } else if (tokens < delBelow && idleH > delIdle) {

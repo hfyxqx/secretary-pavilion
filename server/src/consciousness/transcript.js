@@ -36,6 +36,7 @@ export async function appendTurn({ sessionId, sessionKey, endId, userMsg, assist
   const h = db.getDb();
   try {
     nodes.upsertNode({ sessionKey: key, currentSessionId: sessionId, endId, kind, at });
+    nodes.clearNodeArchived(key);
     const row = h.prepare('SELECT COALESCE(MAX(seq), 0) AS seq FROM transcript_events WHERE session_id = ?').get(sessionId);
     let seq = Number(row?.seq || 0);
     const insert = h.prepare(
@@ -63,6 +64,7 @@ export function appendEvent({ sessionId, sessionKey, endId, type = 'user', conte
   const key = nodes.sessionKeyFor({ sessionId, endId, kind, key: sessionKey });
   const h = db.getDb();
   nodes.upsertNode({ sessionKey: key, currentSessionId: sessionId, endId, kind, at });
+  nodes.clearNodeArchived(key);
   const row = h.prepare('SELECT COALESCE(MAX(seq), 0) AS seq FROM transcript_events WHERE session_id = ?').get(sessionId);
   const seq = Number(row?.seq || 0) + 1;
   h.prepare('INSERT INTO transcript_events (session_id, seq, event_json, created_at) VALUES (?, ?, ?, ?)').run(

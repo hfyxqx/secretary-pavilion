@@ -134,6 +134,87 @@ test('legacy 策略不允许删除时，删除档改为归档', async () => {
   assert.equal(transcript.eventsFor('smallNoDelete').length, 1);
 });
 
+test('伙伴型策略：普通会话聊完就收、长期线程放宽、cron 当晚归档、永不删除', async () => {
+  await setup();
+  const { getConfig } = await import('../src/config.js');
+  Object.assign(getConfig().consciousness.tidy, {
+    policy: 'companion',
+    closeIdleHours: 6,
+    longLivedMinDays: 3,
+    longIdleDays: 7,
+    cronIdleHours: 2,
+    allowDelete: true,
+  });
+  const transcript = await import('../src/consciousness/transcript.js');
+  const sessionNodes = await import('../src/consciousness/sessionNodes.js');
+  const tidy = await import('../src/consciousness/tidy.js');
+  const now = Date.now();
+  const H = 3600000;
+  const D = 24 * H;
+
+  transcript.appendEvent({ sessionId: 'oneHot', endId: 'desktop', content: '还在聊', at: now - 5 * H });
+  transcript.appendEvent({ sessionId: 'oneDone', endId: 'desktop', content: '聊完了', at: now - 7 * H });
+
+  transcript.appendEvent({ sessionId: 'longRecent', endId: 'desktop', content: '第1天', at: now - 5 * D });
+  transcript.appendEvent({ sessionId: 'longRecent', endId: 'desktop', content: '第2天', at: now - 4 * D });
+  transcript.appendEvent({ sessionId: 'longRecent', endId: 'desktop', content: '第3天', at: now - 3 * D });
+  transcript.appendEvent({ sessionId: 'longIdle', endId: 'desktop', content: '第1天', at: now - 10 * D });
+  transcript.appendEvent({ sessionId: 'longIdle', endId: 'desktop', content: '第2天', at: now - 9 * D });
+  transcript.appendEvent({ sessionId: 'longIdle', endId: 'desktop', content: '第3天', at: now - 8 * D });
+
+  transcript.appendEvent({ sessionId: 'cronDone', endId: 'cron', kind: 'cron', content: '定时', at: now - 3 * H });
+  transcript.appendEvent({ sessionId: 'cronHot', endId: 'cron', kind: 'cron', content: '定时', at: now - 1 * H });
+
+  transcript.appendEvent({ sessionId: 'pinnedOne', endId: 'desktop', content: '置顶', at: now - 10 * H });
+  sessionNodes.pinNode(sessionNodes.nodeBySessionId('pinnedOne').session_key, true);
+  transcript.appendEvent({ sessionId: 'mainOne', endId: 'main', content: '主会话', at: now - 10 * H });
+
+  const out = await tidy.tidy({ now });
+  assert.equal(out.policy, 'companion');
+  assert.deepEqual(out.deleted, [], '伙伴型永不自动删除');
+  const archivedIds = out.archived.map((x) => x.sessionId);
+  assert.ok(archivedIds.includes('oneDone'));
+  assert.ok(!archivedIds.includes('oneHot'));
+  assert.ok(archivedIds.includes('longIdle'));
+  assert.ok(!archivedIds.includes('longRecent'));
+  assert.ok(archivedIds.includes('cronDone'));
+  assert.ok(!archivedIds.includes('cronHot'));
+  assert.ok(out.protected.some((x) => x.sessionId === 'pinnedOne'));
+  assert.ok(out.protected.some((x) => x.sessionId === 'mainOne'));
+  assert.equal(transcript.eventsFor('oneDone').length, 1, '归档保留原文');
+});
+
+test('续聊自动解除归档：收到新消息回到活跃，再次闲置后重新归档', async () => {
+  await setup();
+  const { getConfig } = await import('../src/config.js');
+  Object.assign(getConfig().consciousness.tidy, {
+    policy: 'companion',
+    closeIdleHours: 6,
+    longLivedMinDays: 3,
+    longIdleDays: 7,
+    cronIdleHours: 2,
+    allowDelete: true,
+  });
+  const transcript = await import('../src/consciousness/transcript.js');
+  const sessionNodes = await import('../src/consciousness/sessionNodes.js');
+  const tidy = await import('../src/consciousness/tidy.js');
+  const now = Date.now();
+  const H = 3600000;
+
+  transcript.appendEvent({ sessionId: 'resume', endId: 'desktop', content: '聊完了', at: now - 8 * H });
+  const first = await tidy.tidy({ now });
+  assert.ok(first.archived.some((x) => x.sessionId === 'resume'));
+  assert.ok(sessionNodes.nodeBySessionId('resume').archived_at != null);
+
+  transcript.appendEvent({ sessionId: 'resume', endId: 'desktop', content: '又想起一件事', at: now });
+  assert.equal(sessionNodes.nodeBySessionId('resume').archived_at, null, '新消息应解除归档');
+  const second = await tidy.tidy({ now });
+  assert.ok(!second.archived.some((x) => x.sessionId === 'resume'), '刚续聊不应立刻归档');
+
+  const third = await tidy.tidy({ now: now + 7 * H });
+  assert.ok(third.archived.some((x) => x.sessionId === 'resume'), '再次闲置后应重新归档');
+});
+
 test('冷归档分片与多代恢复', async () => {
   await setup();
   const { getConfig } = await import('../src/config.js');

@@ -1,15 +1,19 @@
 import { el, esc } from './shared.js';
 
 export interface TidyPolicyState {
-  policy: 'archive-30d' | 'legacy' | 'off';
+  policy: 'companion' | 'archive-30d' | 'legacy' | 'off';
+  closeIdleHours: number;
+  longIdleDays: number;
   archiveAfterDays: number;
   allowDelete: boolean;
 }
 
 export function readTidyPolicy(tidy: any): TidyPolicyState {
-  const policy = ['archive-30d', 'legacy', 'off'].includes(String(tidy?.policy)) ? String(tidy.policy) : 'archive-30d';
+  const policy = ['companion', 'archive-30d', 'legacy', 'off'].includes(String(tidy?.policy)) ? String(tidy.policy) : 'companion';
   return {
     policy: policy as TidyPolicyState['policy'],
+    closeIdleHours: Math.max(0.25, Number(tidy?.closeIdleHours) || 6),
+    longIdleDays: Math.max(1, Number(tidy?.longIdleDays) || 7),
     archiveAfterDays: Math.max(1, Number(tidy?.archiveAfterDays) || 30),
     allowDelete: tidy?.allowDelete === true,
   };
@@ -17,13 +21,18 @@ export function readTidyPolicy(tidy: any): TidyPolicyState {
 
 const OPTIONS: Array<{ id: TidyPolicyState['policy']; title: string; desc: string }> = [
   {
+    id: 'companion',
+    title: '伙伴型（默认）',
+    desc: '聊完就收：普通一次性会话闲置几小时后在夜间整理时归档；连续多天续聊的长期会话放宽到几天；cron/subagent 当晚归档。永不自动删除，归档后仍可搜可恢复，续聊会自动回到活跃。',
+  },
+  {
     id: 'archive-30d',
-    title: '所有普通会话闲置后自动归档（默认）',
-    desc: '超过指定天数就把会话导出到知识库并标记归档，不删除原文；固定会话和主会话始终不动。',
+    title: '项目型：普通会话闲置后归档',
+    desc: '适合会挂起很久的项目型对话：闲置超过指定天数才导出到知识库并标记归档，不删除原文；固定会话和主会话始终不动。',
   },
   {
     id: 'legacy',
-    title: '按体量与闲置分档整理',
+    title: '旧分档策略：按体量与闲置整理',
     desc: '沿用旧规则：小会话、中等会话、大会话按各自阈值归档；只有明确允许时才会自动删除。',
   },
   {
@@ -65,6 +74,27 @@ export function renderTidyPolicyCard(tidy: any): { root: HTMLElement; get: () =>
     const body = el('div', { class: 'policy-option-body' });
     body.appendChild(el('div', { class: 'policy-option-title' }, esc(opt.title)));
     body.appendChild(el('div', { class: 'policy-option-desc' }, esc(opt.desc)));
+    if (opt.id === 'companion') {
+      const extra = el('div', { class: 'policy-extra' });
+      extra.dataset.policy = opt.id;
+      extra.appendChild(el('span', {}, '普通会话闲置满 '));
+      const closeHours = el('input', { type: 'number', min: '0.25', step: '0.25', style: 'width:72px;display:inline-block' });
+      closeHours.value = String(state.closeIdleHours);
+      closeHours.addEventListener('input', () => {
+        state.closeIdleHours = Math.max(0.25, Number(closeHours.value) || 6);
+      });
+      extra.appendChild(closeHours);
+      extra.appendChild(el('span', {}, ' 小时归档；连续多天的长期会话闲置满 '));
+      const longDays = el('input', { type: 'number', min: '1', step: '1', style: 'width:72px;display:inline-block' });
+      longDays.value = String(state.longIdleDays);
+      longDays.addEventListener('input', () => {
+        state.longIdleDays = Math.max(1, Number(longDays.value) || 7);
+      });
+      extra.appendChild(longDays);
+      extra.appendChild(el('span', {}, ' 天归档'));
+      extras.push(extra);
+      body.appendChild(extra);
+    }
     if (opt.id === 'archive-30d') {
       const extra = el('div', { class: 'policy-extra' });
       extra.dataset.policy = opt.id;
