@@ -117,8 +117,12 @@ export async function renderKb(host: HTMLElement, opts?: { file?: string; sessio
   void opts;
   const root = el('div');
   const openBtn = button('用独立 Obsidian 打开', 'ghost', async () => {
-    const res = await window.secretaryPavilion.openVault?.();
-    if (!res?.ok) toast(res?.error || '没能打开独立 Obsidian（请先运行 scripts\\setup-obsidian.ps1）', { error: true });
+    try {
+      const res = await window.secretaryPavilion.openVault?.();
+      if (!res?.ok) toast(res?.error || '没能打开独立 Obsidian（请先运行 scripts\\setup-obsidian.ps1）', { error: true });
+    } catch (e) {
+      toast(`打开独立 Obsidian 失败：${e instanceof Error ? e.message : String(e)}`, { error: true });
+    }
   });
   root.appendChild(pageHeader('知识库', '人类可读的那一层', [openBtn]));
 

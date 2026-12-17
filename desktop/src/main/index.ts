@@ -344,17 +344,26 @@ app.whenReady().then(() => {
     if (process.platform !== 'win32') return { ok: false, error: '独立 Obsidian 启动仅支持 Windows' };
     const root = repoRoot();
     const exe = path.join(root, 'tools', 'obsidian', 'Obsidian.exe');
-    const script = path.join(root, 'scripts', 'open-vault.bat');
+    const vault = path.join(root, 'data', 'wiki');
     if (!fs.existsSync(exe)) {
       return { ok: false, error: '还没有准备独立 Obsidian 副本，请先运行 scripts\\setup-obsidian.ps1' };
     }
-    if (!fs.existsSync(script)) return { ok: false, error: '找不到 scripts\\open-vault.bat' };
+    if (!fs.existsSync(vault)) return { ok: false, error: '知识库目录不存在（data\\wiki）' };
     try {
-      const child = spawn('cmd.exe', ['/c', script], {
-        cwd: root,
+      const profileRoot = path.join(root, 'data', 'obsidian', 'User');
+      const env = {
+        ...process.env,
+        USERPROFILE: profileRoot,
+        APPDATA: path.join(profileRoot, 'AppData', 'Roaming'),
+        LOCALAPPDATA: path.join(profileRoot, 'AppData', 'Local'),
+        TEMP: path.join(profileRoot, 'Temp'),
+        TMP: path.join(profileRoot, 'Temp'),
+      };
+      const child = spawn(exe, [vault], {
+        cwd: path.dirname(exe),
+        env,
         detached: true,
         stdio: 'ignore',
-        windowsHide: true,
       });
       child.unref();
       return { ok: true };
