@@ -51,6 +51,8 @@ interface AgentConnection {
   token?: string;
   mobilePort?: number;
   bridgePort?: number;
+  confirmedAt?: string | null;
+  connected?: boolean;
 }
 
 interface AgentConnPayload {
@@ -126,6 +128,7 @@ export async function renderAccessPage2(host: HTMLElement, opts?: { file?: strin
   let hands = new Map<string, HandEnd>();
   let freshToken = '';
   let lastKey = '';
+  const expandedAgents = new Set<string>();
 
   const redraw = async (): Promise<void> => {
     const r = await api<AccessStatus>('/v1/admin/access');
@@ -253,6 +256,23 @@ export async function renderAccessPage2(host: HTMLElement, opts?: { file?: strin
       head.appendChild(tags);
       item.appendChild(head);
 
+      const settled = Boolean(c.confirmedAt || c.connected || h?.mcpStatus === 'connected');
+      if (settled && !expandedAgents.has(c.id)) {
+        item.appendChild(
+          el('div', { class: 'muted', style: 'font-size:12px;margin-top:4px' }, '已接入，远程地址与口令默认收起。'),
+        );
+        const toggleRow = el('div', { class: 'row', style: 'margin-top:8px;flex-wrap:wrap' });
+        toggleRow.appendChild(
+          button('显示远程接入信息', 'ghost', () => {
+            expandedAgents.add(c.id);
+            paint(true);
+          }),
+        );
+        item.appendChild(toggleRow);
+        box.appendChild(item);
+        continue;
+      }
+
       if (remote) {
         item.appendChild(
           copyField(
@@ -302,6 +322,14 @@ export async function renderAccessPage2(host: HTMLElement, opts?: { file?: strin
       }
 
       const copyRow = el('div', { class: 'row', style: 'margin-top:8px;flex-wrap:wrap' });
+      if (settled) {
+        copyRow.appendChild(
+          button('收起远程接入信息', 'ghost', () => {
+            expandedAgents.delete(c.id);
+            paint(true);
+          }),
+        );
+      }
       copyRow.appendChild(
         button('复制这个 agent 的远程接入信息', 'ghost', async () => {
           const lines = [`Agent：${c.name || c.id}（${c.id}）`];
@@ -518,8 +546,15 @@ export async function renderAccessPage2(host: HTMLElement, opts?: { file?: strin
     const key = JSON.stringify([
       access ? structKey(access) : null,
       conns
-        ? (conns.connections || []).map((c) => [c.id, c.name || '', c.token || '', c.mobilePort || 0])
+        ? (conns.connections || []).map((c) => [
+            c.id,
+            c.name || '',
+            c.token || '',
+            c.mobilePort || 0,
+            Boolean(c.confirmedAt || c.connected),
+          ])
         : null,
+      [...expandedAgents].sort(),
       [...hands.entries()].map(([id, h]) => [
         id,
         h.mcpStatus || '',
