@@ -2,6 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import path from 'node:path';
 import fs from 'node:fs';
+import { inflateRawSync } from 'node:zlib';
 import { useTempData, loadTempConfig } from './helpers.mjs';
 
 const dataDir = useTempData();
@@ -22,6 +23,24 @@ function fakeRes() {
       return Buffer.concat(this.chunks);
     },
   };
+}
+
+
+function unzipEntries(buf) {
+  const out = new Map();
+  let off = 0;
+  while (off + 30 <= buf.length && buf.readUInt32LE(off) === 0x04034b50) {
+    const method = buf.readUInt16LE(off + 8);
+    const compSize = buf.readUInt32LE(off + 18);
+    const nameLen = buf.readUInt16LE(off + 26);
+    const extraLen = buf.readUInt16LE(off + 28);
+    const name = buf.subarray(off + 30, off + 30 + nameLen).toString('utf8');
+    const start = off + 30 + nameLen + extraLen;
+    const raw = buf.subarray(start, start + compSize);
+    out.set(name, method === 8 ? inflateRawSync(raw) : raw);
+    off = start + compSize;
+  }
+  return out;
 }
 
 test('桥接安装助手：按已接入端生成教程/提示词/打包 zip，token 稳定且公开下载需 token', async () => {
@@ -127,8 +146,10 @@ test('桥接包附带手机侧 tsnet 助手与配置，提示词说明无感连�
     assert.ok(guide.prompt.includes('127.0.0.1:18787'));
     assert.ok(guide.tutorial.some((s) => s.includes('tsnet') || s.includes('Tailscale')));
     const bundle = await setup.buildBundle('hermes');
-    assert.ok(bundle.buffer.includes(Buffer.from('tsnet-mobile')), 'zip 应包含手机助手文件名');
-    assert.ok(bundle.buffer.includes(Buffer.from('fake-mobile-tsnet-binary')), 'zip 应包含手机助手内容');
+    const entries = unzipEntries(bundle.buffer);
+    assert.ok(entries.has('tsnet-mobile'), 'zip 应包含手机助手文件');
+    assert.equal(entries.get('tsnet-mobile').toString('utf8'), 'fake-mobile-tsnet-binary', 'zip 内助手内容应可解压');
+    assert.ok(entries.has('bridge.mjs') && entries.has('config.json') && entries.has('README.txt'));
 
     // 同一台机上再加一个 agent：桥接端口与手机助手本地端口各自独立
     const store = await import('../src/store.js');
