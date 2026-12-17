@@ -300,33 +300,6 @@ export async function adminRoutes(req, res, url) {
     await mcpSetup.handleAdminBundle(req, res, url);
     return true;
   }
-  if (url.pathname === '/v1/admin/mcp-hands/dsh-share' && req.method === 'GET') {
-    try {
-      const endId = String(url.searchParams.get('endId') || '').trim().toLowerCase().replace(/[^a-z0-9_-]/g, '-');
-      if (!endId) {
-        sendError(res, 400, '缺少 endId', 'invalid_request_error');
-        return true;
-      }
-      const agentTokens = await import('../agentTokens.js');
-      const tokens = await agentTokens.listAgentTokens();
-      const rec = tokens.find((t) => t && t.id === endId);
-      if (!rec?.token) {
-        sendError(res, 404, `还没接入这个 agent: ${endId}`, 'not_found');
-        return true;
-      }
-      const { mobilePort } = await agentTokens.ensureAgentPorts(endId);
-      const baseUrl = String(url.searchParams.get('baseUrl') || '').trim() || `http://127.0.0.1:${mobilePort}/v1`;
-      const share = await import('../dshShare.js');
-      const built = share.buildDshProfileShare({
-        baseUrl,
-        model: String(url.searchParams.get('model') || '').trim() || 'secretary-pavilion',
-      });
-      sendJSON(res, 200, { ...built, endId, apiKey: rec.token, mobilePort });
-    } catch (e) {
-      sendError(res, 400, e instanceof Error ? e.message : String(e), 'invalid_request_error');
-    }
-    return true;
-  }
   if (url.pathname === '/v1/admin/mcp-hands/activate' && req.method === 'POST') {
     const body = await readJSON(req).catch(() => ({}));
     try {

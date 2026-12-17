@@ -159,18 +159,6 @@ function openLastRequest(id: string, name: string): void {
   })();
 }
 
-interface DshShareResult {
-  ok?: boolean;
-  endId?: string;
-  filename?: string;
-  file?: string;
-  link?: string;
-  baseUrl?: string;
-  apiKey?: string;
-  providerRoute?: string;
-  error?: string;
-}
-
 interface PushHelperResult {
   ok?: boolean;
   error?: string;
@@ -228,39 +216,6 @@ async function openPushHelper(id: string, name: string, probe: EnvironmentProbe 
   } else {
     toast(r.data?.result?.error || r.data?.error || r.error || '推送助手失败', { error: true });
   }
-}
-
-async function openDshShare(id: string, name: string): Promise<void> {
-  const r = await api<DshShareResult>(`/v1/admin/mcp-hands/dsh-share?endId=${encodeURIComponent(id)}`);
-  if (!r.ok || !r.data?.ok) {
-    toast(r.data?.error || r.error || '生成 DSH Go 配置分享失败', { error: true });
-    return;
-  }
-  const s = r.data;
-  const body = el('div');
-  body.appendChild(note('DSH Go 的分享配置会剥离密钥：导入渠道后还要把下面的 API Key 填进该渠道一次。'));
-  const ol = el('ol', { style: 'padding-left:18px;font-size:12.5px;line-height:1.8' });
-  ol.appendChild(el('li', {}, esc(`把 ${s.filename || '配置文件'} 发到手机并用 DSH Go 打开，或在 DSH Go 里转发分享链接。`)));
-  ol.appendChild(el('li', {}, esc(`确认导入渠道 ${s.providerRoute || 'custom-secretary-pavilion'}（模型接口 ${s.baseUrl || ''}）。`)));
-  ol.appendChild(el('li', {}, '到「设置 → 模型 → 自定义渠道」里把 API Key 填成下面的专属口令（只需补一次）。'));
-  body.appendChild(ol);
-  body.appendChild(copyField('分享链接', s.link || '', '发给 DSH Go 打开/分享给它导入。'));
-  body.appendChild(copyField('API Key（导入后补填）', s.apiKey || '', '该 agent 的专属口令。'));
-  const dlRow = el('div', { class: 'row', style: 'margin-top:10px' });
-  const dl = button(`下载 ${s.filename || '配置文件'}`, 'ghost', () => {
-    const blob = new Blob([s.file || ''], { type: 'application/vnd.dshgo+json' });
-    const href = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = href;
-    a.download = s.filename || 'sp-dsh.dshgo';
-    document.body.appendChild(a);
-    a.click();
-    a.remove();
-    setTimeout(() => URL.revokeObjectURL(href), 1000);
-  });
-  dlRow.appendChild(dl);
-  body.appendChild(dlRow);
-  await modal({ title: `DSH Go 配置分享 · ${name}`, body, confirmLabel: '关闭', cancelLabel: '取消' });
 }
 
 function build(s: ProxyState, bridgeMap: Map<string, BridgeState>, onBridgeChanged: () => void): HTMLElement {
@@ -337,12 +292,6 @@ function build(s: ProxyState, bridgeMap: Map<string, BridgeState>, onBridgeChang
     reqBtn.style.fontSize = '11.5px';
     reqBtn.style.padding = '2px 8px';
     actionCell.appendChild(reqBtn);
-    if (/dsh/i.test(`${id} ${info.name || ''}`)) {
-      const dshBtn = button('DSH 配置分享', 'ghost', () => void openDshShare(id, String(info.name || id)));
-      dshBtn.style.fontSize = '11.5px';
-      dshBtn.style.padding = '2px 8px';
-      actionCell.appendChild(dshBtn);
-    }
     if (status === 'connected') {
       const pushBtn = button('推送远程助手', 'ghost', () =>
         void openPushHelper(id, String(info.name || id), b?.probe || null, onBridgeChanged),

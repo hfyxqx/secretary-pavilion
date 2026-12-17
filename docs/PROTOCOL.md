@@ -217,7 +217,6 @@
 | `POST /v1/admin/mcp-hands/refresh` | 重连全部 MCP 手并补发其遗留的 pending 技能传送 |
 | `POST /v1/admin/mcp-hands/probe` | 对已连接桥接执行只读 `probe_environment`，返回平台/架构/可写配置候选 |
 | `POST /v1/admin/mcp-hands/apply-connection` | 代理端触发已连接桥接的 `apply_connection`，自动把该 agent 模型接口切到本机通道 `{endId}` |
-| `GET /v1/admin/mcp-hands/dsh-share?endId=` | 生成 DSH Go 官方「分享配置」（`.dshgo` 文件 + `dshgo://share/profile?p=…` 深链；分享会剥离 API Key，返回 `apiKey` 供导入后补填） |
 | `POST /v1/admin/mcp-hands/push-helper` | 第二波：按探测结果推送远程助手 `{endId, writeConfig}`（带自动改配置/仅隧道），桥接自行下载并启动 |
 | `GET /v1/admin/mcp-hands/helper-bundle` | 第二波更新包 zip（`endId/platform/writeConfig/adapter`；覆盖安装用） |
 | `GET /v1/mcp-bridge/helper?end=&token=&platform=` | 公开助手二进制下载（免代理 authToken，校验桥接专属 token） |

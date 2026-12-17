@@ -305,7 +305,7 @@ async function coreGuide(endIdRaw, opts = {}) {
     helperNotes.push(
       adapter
         ? `带自动改配置适配器（${adapter}）：桥接启动后代理可下发 apply_connection 自动改写模型配置。`
-        : '仅隧道版（不带自动改配置）：不碰 agent 配置文件，模型地址需手动/分享配置处理。',
+        : '仅隧道版（不带自动改配置）：不碰 agent 配置文件，模型地址需由 agent 自适配脚本或手动处理。',
     );
     tutorial = [
       '这是第二波远程连接助手更新包（不是第一次安装 MCP 桥接用的包）；请已有桥接后再推送。',
@@ -314,7 +314,7 @@ async function coreGuide(endIdRaw, opts = {}) {
       '桥接重启后回到管理端设备行查看「手机助手」状态；首次登录可点「Tailscale 登录」打开 AUTH_URL。',
       adapter
         ? '助手就绪后可在设备行点「下发连接配置」让代理改写该 agent 的模型配置。'
-        : '此版本不带自动改配置；需要切模型地址时按对应客户端的分享配置或手动填写。',
+        : '此版本不带自动改配置；需要切模型地址时交给 agent 的自适配脚本或手动填写。',
     ];
     prompt = [
       `你是运行在 ${name} 上的 agent。这是秘书阁「第二波远程连接助手」更新包（${platform} · ${writeConfig ? '带自动改配置' : '仅隧道'}）。`,
