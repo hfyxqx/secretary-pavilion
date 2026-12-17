@@ -227,6 +227,7 @@ export async function adminRoutes(req, res, url) {
 
   if (url.pathname === '/v1/admin/mcp-hands' && req.method === 'GET') {
     const mcp = await import('../mcpHands.js');
+    await mcp.refreshBridgeHealths().catch(() => {});
     const hands = mcp.getMcpHandsStatus();
     const now = Date.now();
     const statusById = new Map(hands.map((h) => [h.id, h]));
@@ -237,6 +238,7 @@ export async function adminRoutes(req, res, url) {
       online: now - (Number(e.lastSeen) || 0) < 90000,
       mcpConfigured: statusById.has(id),
       mcpStatus: statusById.get(id)?.status || '',
+      tsnetMobile: statusById.get(id)?.tsnetMobile || null,
     }));
     sendJSON(res, 200, { ok: true, hands, ends });
     return true;

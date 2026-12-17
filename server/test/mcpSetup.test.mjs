@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import path from 'node:path';
+import fs from 'node:fs';
 import { useTempData, loadTempConfig } from './helpers.mjs';
 
 const dataDir = useTempData();
@@ -53,7 +54,8 @@ test('桥接安装助手：按已接入端生成教程/提示词/打包 zip，to
     assert.ok(guide.prompt.includes('HERMES_HOME'), 'Hermes 提示词应提醒按 HERMES_HOME 校正技能目录');
     assert.ok(guide.tutorial.some((s) => s.includes('HERMES_HOME')));
     assert.ok(guide.prompt.includes(guide.publicBundleUrl));
-    assert.deepEqual(guide.files.map((f) => f.path).sort(), ['README.txt', 'bridge.mjs', 'config.json']);
+    const coreFiles = ['README.txt', 'bridge.mjs', 'config.json'];
+    for (const name of coreFiles) assert.ok(guide.files.some((f) => f.path === name), `缺少 ${name}`);
     assert.ok(guide.suggestedUrl.endsWith(':8765/mcp'));
 
     // token 稳定
@@ -99,4 +101,43 @@ test('桥接安装助手：按已接入端生成教程/提示词/打包 zip，to
   await setup.handleAdminBundle({}, adm, new URL('http://x/v1/admin/mcp-hands/bundle?endId=hermes'));
   assert.equal(adm.status, 200);
   assert.ok(adm.headers['Content-Disposition'].includes('sp-bridge-hermes.zip'));
+});
+
+test('桥接包附带手机侧 tsnet 助手与配置，提示词说明无感连接', async () => {
+  await loadTempConfig(dataDir);
+  const setup = await import('../src/mcpSetup.js');
+  const fakeBin = path.join(dataDir, 'fake-tsnet-mobile');
+  fs.writeFileSync(fakeBin, Buffer.from('fake-mobile-tsnet-binary'));
+  const prevBin = process.env.SECRETARY_TSNET_MOBILE_BIN;
+  const prevRemote = process.env.SECRETARY_TSNET_REMOTE;
+  process.env.SECRETARY_TSNET_MOBILE_BIN = fakeBin;
+  process.env.SECRETARY_TSNET_REMOTE = '100.64.1.2';
+  try {
+    const guide = await setup.buildGuide('hermes');
+    const tm = guide.config.tsnetMobile;
+    assert.equal(tm.enabled, true);
+    assert.equal(tm.remoteHost, '100.64.1.2');
+    assert.equal(tm.remotePort, 18787);
+    assert.equal(tm.localHost, '127.0.0.1');
+    assert.equal(tm.localPort, 18787);
+    assert.equal(tm.binary, './tsnet-mobile');
+    assert.equal(tm.hostname, 'sp-hermes');
+    assert.ok(guide.files.some((f) => f.path === 'tsnet-mobile'), '应附带手机侧助手二进制');
+    assert.ok(guide.prompt.includes('tsnet-mobile'));
+    assert.ok(guide.prompt.includes('127.0.0.1:18787'));
+    assert.ok(guide.tutorial.some((s) => s.includes('tsnet') || s.includes('Tailscale')));
+    const bundle = await setup.buildBundle('hermes');
+    assert.ok(bundle.buffer.includes(Buffer.from('tsnet-mobile')), 'zip 应包含手机助手文件名');
+    assert.ok(bundle.buffer.includes(Buffer.from('fake-mobile-tsnet-binary')), 'zip 应包含手机助手内容');
+
+    delete process.env.SECRETARY_TSNET_REMOTE;
+    const noRemote = await setup.buildGuide('hermes');
+    assert.equal(noRemote.config.tsnetMobile.enabled, false);
+    assert.ok(noRemote.prompt.includes('Tailscale'));
+  } finally {
+    if (prevBin === undefined) delete process.env.SECRETARY_TSNET_MOBILE_BIN;
+    else process.env.SECRETARY_TSNET_MOBILE_BIN = prevBin;
+    if (prevRemote === undefined) delete process.env.SECRETARY_TSNET_REMOTE;
+    else process.env.SECRETARY_TSNET_REMOTE = prevRemote;
+  }
 });

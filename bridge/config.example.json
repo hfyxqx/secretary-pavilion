@@ -9,5 +9,16 @@
   "roots": ["/sdcard/Download/Operit"],
   "allowExec": true,
   "execTimeoutMs": 60000,
-  "cwd": "/sdcard/Download/Operit"
+  "cwd": "/sdcard/Download/Operit",
+  "tsnetMobile": {
+    "enabled": false,
+    "binary": "./tsnet-mobile",
+    "hostname": "",
+    "remoteHost": "",
+    "remotePort": 18787,
+    "localHost": "127.0.0.1",
+    "localPort": 18787,
+    "stateDir": "./.tsnet-mobile",
+    "authKey": ""
+  }
 }

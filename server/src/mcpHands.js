@@ -136,6 +136,41 @@ async function rpc(entry, spec, method, params, { timeoutMs = 8000, notification
   }
 }
 
+async function fetchBridgeHealth(spec) {
+  try {
+    const u = new URL(spec.url);
+    u.pathname = '/health';
+    u.search = '';
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 1500);
+    let res;
+    try {
+      res = await fetch(u, {
+        headers: spec.token ? { Authorization: `Bearer ${spec.token}` } : {},
+        signal: controller.signal,
+      });
+    } finally {
+      clearTimeout(timer);
+    }
+    if (!res.ok) return null;
+    const data = await res.json();
+    return data && typeof data === 'object' ? data : null;
+  } catch {
+    return null;
+  }
+}
+
+export async function refreshBridgeHealths() {
+  await Promise.all(
+    configuredHands().map(async (spec) => {
+      const h = hands.get(spec.id);
+      if (!h || h.status !== 'connected') return;
+      const health = await fetchBridgeHealth(spec);
+      if (health) h.bridgeHealth = health;
+    }),
+  );
+}
+
 export async function connectHand(spec) {
   const id = safeId(spec.id);
   const cur = hands.get(id) || { spec };
@@ -161,6 +196,7 @@ export async function connectHand(spec) {
     cur.tools = tools;
     cur.toolMap = new Map(tools.map((t) => [t.name, t]));
     cur.serverInfo = init?.serverInfo || null;
+    cur.bridgeHealth = await fetchBridgeHealth(spec);
     cur.status = 'connected';
     cur.connectedAt = Date.now();
     cur.lastError = '';
@@ -236,6 +272,8 @@ export function getMcpHandsStatus() {
       toolCount: h?.tools?.length || 0,
       tools: (h?.tools || []).map((t) => t.name),
       serverInfo: h?.serverInfo || null,
+      bridgeHealth: h?.bridgeHealth || null,
+      tsnetMobile: h?.bridgeHealth?.tsnetMobile || null,
       lastError: h?.lastError || '',
       connectedAt: h?.connectedAt || null,
     };

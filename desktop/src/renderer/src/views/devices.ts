@@ -18,7 +18,7 @@ import {
   toast,
 } from '../ui.js';
 import { subscribe, type ProxyState } from '../state.js';
-import { BRIDGE_TIP_TEXT, openBridgeGuide, renderMcpHandsCard, type EndBrief } from './mcpHands.js';
+import { BRIDGE_TIP_TEXT, openBridgeGuide, renderMcpHandsCard, type EndBrief, type TsnetMobileStatus } from './mcpHands.js';
 
 /**
  * 设备与工具：设备在线状态、每台伸过来的工具、最近请求、桥接安装与接入新设备。
@@ -33,6 +33,7 @@ interface EndInfo {
 interface BridgeState {
   configured: boolean;
   status: string;
+  tsnetMobile?: TsnetMobileStatus | null;
 }
 
 interface ToolInfo {
@@ -77,6 +78,8 @@ function stateKey(s: ProxyState, bridgeMap: Map<string, BridgeState>): string {
       fmtTime(info.lastSeen),
       bridgeMap.get(id)?.configured || false,
       bridgeMap.get(id)?.status || '',
+      bridgeMap.get(id)?.tsnetMobile?.state || '',
+      bridgeMap.get(id)?.tsnetMobile?.authUrl || '',
     ]),
     toolsMapOf(s),
   ]);
@@ -238,6 +241,24 @@ function build(s: ProxyState, bridgeMap: Map<string, BridgeState>, onBridgeChang
     bridgeCell.appendChild(
       status === 'connected' ? pill('桥接已连接', 'ok') : b?.configured ? pill('桥接未连上', 'warn') : pill('未装桥接', 'off'),
     );
+    const tm = b?.tsnetMobile;
+    if (tm?.enabled) {
+      const tmPill = tm.ready
+        ? pill('手机助手已就绪', 'ok')
+        : tm.state === 'auth_required'
+          ? pill('手机助手待登录', 'warn')
+          : tm.state === 'error'
+            ? pill('手机助手出错', 'err')
+            : pill('手机助手启动中', 'off');
+      tmPill.title = tm.error || (tm.ready ? `本机 127.0.0.1:${tm.localPort ?? 18787} 已就绪` : tm.state || '');
+      bridgeCell.appendChild(tmPill);
+      if (tm.state === 'auth_required' && tm.authUrl) {
+        const loginBtn = button('Tailscale 登录', 'ghost', () => window.open(tm.authUrl, '_blank'));
+        loginBtn.style.fontSize = '11.5px';
+        loginBtn.style.padding = '2px 8px';
+        bridgeCell.appendChild(loginBtn);
+      }
+    }
     const btn = button(
       status === 'connected' ? '重新安装桥接…' : b?.configured ? '检查桥接…' : '安装桥接…',
       'ghost',
@@ -328,7 +349,11 @@ export async function renderDevices(host: HTMLElement, opts?: { file?: string; s
     }
     const next = new Map<string, BridgeState>();
     for (const e of r.data?.ends || []) {
-      next.set(e.id, { configured: Boolean(e.mcpConfigured), status: String(e.mcpStatus || '') });
+      next.set(e.id, {
+        configured: Boolean(e.mcpConfigured),
+        status: String(e.mcpStatus || ''),
+        tsnetMobile: e.tsnetMobile || null,
+      });
     }
     bridgeMap = next;
     lastKey = '';

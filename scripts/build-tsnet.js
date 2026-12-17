@@ -9,7 +9,10 @@ const toolsDir = path.join(root, 'tools');
 const goDir = path.join(toolsDir, 'go');
 const goExe = path.join(goDir, 'go', 'bin', 'go.exe');
 const helperDir = path.join(root, 'tsnet-helper');
-const outExe = path.join(toolsDir, 'secretary-pavilion-tsnet.exe');
+const mobile = process.argv.includes('--mobile');
+const outExe = mobile
+  ? path.join(toolsDir, 'tsnet-mobile', 'secretary-pavilion-tsnet-linux-arm64')
+  : path.join(toolsDir, 'secretary-pavilion-tsnet.exe');
 
 const GO_VERSION = process.env.GO_VERSION || '1.27.4';
 const GO_ZIP_URLS = [
@@ -56,7 +59,7 @@ async function download(url, dest) {
 async function ensureGo() {
   const versionFile = path.join(goDir, 'go', 'VERSION');
   if (fs.existsSync(goExe) && fs.existsSync(versionFile)) {
-    const installed = fs.readFileSync(versionFile, 'utf8').trim();
+    const installed = fs.readFileSync(versionFile, 'utf8').trim().split(/\r?\n/)[0].trim();
     if (installed === `go${GO_VERSION}`) return;
     log(`Go 版本不匹配（${installed}），重新准备 ${GO_VERSION}…`);
     fs.rmSync(goDir, { recursive: true, force: true });
@@ -96,12 +99,14 @@ async function main() {
     return;
   }
   await ensureGo();
-  log('拉取依赖并编译（首次较慢，请耐心等待）…');
+  log(`拉取依赖并编译${mobile ? '手机侧 linux/arm64 静态助手' : ''}（首次较慢，请耐心等待）…`);
+  fs.mkdirSync(path.dirname(outExe), { recursive: true });
   const env = {
     ...process.env,
     GOPROXY: process.env.GOPROXY || 'https://goproxy.cn,direct',
     CGO_ENABLED: '0',
     GOTOOLCHAIN: 'local',
+    ...(mobile ? { GOOS: 'linux', GOARCH: 'arm64' } : {}),
   };
   const tidy = spawnSync(goExe, ['mod', 'tidy'], { cwd: helperDir, env, stdio: 'inherit' });
   if (tidy.status !== 0) throw new Error('go mod tidy 失败');

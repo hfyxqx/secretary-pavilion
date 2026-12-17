@@ -163,14 +163,16 @@
 ]
 ```
 
-桥接程序在端侧运行（`node bridge/bridge.mjs --config bridge.json`），配置字段：`id/name/agent/host/port/token/skillsDir/roots/allowExec/execTimeoutMs/cwd`。`token` 与该 agent 普通连接的专属口令是同一个（一个 agent 一个口令，聊天与桥接共用）。鉴权用 `Authorization: Bearer <token>`；`GET /health` 返回身份与工具列表；`POST /mcp` 实现 `initialize`、`tools/list`、`tools/call`：
+桥接程序在端侧运行（`node bridge/bridge.mjs --config bridge.json`），配置字段：`id/name/agent/host/port/token/skillsDir/roots/allowExec/execTimeoutMs/cwd`，以及可选的 `tsnetMobile`（手机侧内置 tsnet 助手）。`token` 与该 agent 普通连接的专属口令是同一个（一个 agent 一个口令，聊天与桥接共用）。鉴权用 `Authorization: Bearer <token>`；`GET /health` 返回身份、工具列表与 `tsnetMobile` 状态（`disabled/starting/auth_required/ready/reused/error/stopped`，含 `authUrl/ip/dnsName/error`）；`POST /mcp` 实现 `initialize`、`tools/list`、`tools/call`：
 
 | 桥接工具 | 作用 |
 |---|---|
-| `hand_info` | 返回端 id/名称/平台/skillsDir/roots 等 |
+| `hand_info` | 返回端 id/名称/平台/skillsDir/roots 与 `tsnetMobile` 状态等 |
 | `fs_list` / `fs_read` / `fs_write` | 在配置的 `roots` 内列目录/读文件/原子写文件（越界拒绝） |
 | `exec` | 在桥接环境执行 shell 命令（可配置 `allowExec:false` 关闭，带超时与输出截断） |
 | `install_skill` | `{skill, files:[{path, dataBase64}]}` 校验路径后写进 `skillsDir/<skill>/`（Operit 默认 `/sdcard/Download/Operit/skills`，Hermes 默认 `~/.hermes/skills`） |
+
+`tsnetMobile` 配置：`{ enabled, binary, hostname, remoteHost, remotePort, localHost, localPort, stateDir, authKey }`（相对路径按 config.json 所在目录解析；默认关闭）。启用后桥接随自身启停托管手机侧 `tsnet-mobile` 子进程（`TSNET_MODE=client`，本机 `localHost:localPort` → 经 tailnet 拨号电脑端 `remoteHost:remotePort`；`TSNET_EXIT_ON_STDIN_EOF=1` 防止父进程被杀留下孤儿），崩溃按退避重启；本机端口已有助手监听时标记 `reused` 并复用，端口释放后自动接管。桥接安装包 `sp-bridge-*.zip` 在 `npm run build:tsnet-mobile` 生成手机侧二进制后自动附带 `tsnet-mobile`；`/v1/admin/mcp-hands` 返回的 `ends[].tsnetMobile` 透出该状态供管理端设备页显示与打开首次 `AUTH_URL`。管理接口 `GET /v1/admin/mcp-hands` 同时会刷新各已连接桥接的 `/health`。
 
 秘书阁把 MCP 手的工具以 `<手id>__<工具名>` 混入模型工具列表（与端执行器同前缀），工具调用经 MCP `tools/call` 直接派发并返回结果；SSE 仍向 `:evt tool_start/tool_result` 发同样的进度事件。管理接口：`GET /v1/admin/mcp-hands` 查看连接状态与工具，`POST /v1/admin/mcp-hands/refresh` 重连并补发 pending 传送。现有 `/v1/end/poll` 端执行器通道保留并存。
 

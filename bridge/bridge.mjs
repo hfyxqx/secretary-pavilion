@@ -6,10 +6,12 @@ import http from 'node:http';
 import path from 'node:path';
 import os from 'node:os';
 import { promises as fs } from 'node:fs';
-import { exec as execCb } from 'node:child_process';
+import { existsSync } from 'node:fs';
+import { exec as execCb, spawn } from 'node:child_process';
 import { parseArgs } from 'node:util';
 import { fileURLToPath } from 'node:url';
 import readline from 'node:readline';
+import net from 'node:net';
 
 const VERSION = '1.0.0';
 const MAX_BODY_BYTES = 64 * 1024 * 1024;
@@ -27,6 +29,18 @@ const DEFAULTS = {
   allowExec: true,
   execTimeoutMs: 60000,
   cwd: '',
+  // 手机侧内置 tsnet 助手（用户态加入 tailnet，不需要安装 Tailscale App）；默认关闭，由安装引导的压缩包配置启用
+  tsnetMobile: {
+    enabled: false,
+    binary: './tsnet-mobile',
+    hostname: '',
+    remoteHost: '',
+    remotePort: 18787,
+    localHost: '127.0.0.1',
+    localPort: 18787,
+    stateDir: './.tsnet-mobile',
+    authKey: '',
+  },
 };
 
 function expandHome(p) {
@@ -56,11 +70,30 @@ function defaultSkillsDir(agent) {
   return path.join(process.cwd(), 'skills');
 }
 
-export function resolveConfig(overrides = {}) {
+export function resolveConfig(overrides = {}, opts = {}) {
   const cfg = {
     ...DEFAULTS,
     ...Object.fromEntries(Object.entries(overrides).filter(([, v]) => v !== undefined && v !== null)),
   };
+  const explicitTsnet = overrides.tsnetMobile && typeof overrides.tsnetMobile === 'object' ? overrides.tsnetMobile : {};
+  const tm = { ...DEFAULTS.tsnetMobile, ...Object.fromEntries(Object.entries(explicitTsnet).filter(([, v]) => v !== undefined && v !== null)) };
+  const baseDir = path.resolve(opts.baseDir || process.cwd());
+  const relToBase = (p) => {
+    const raw = String(p || '').trim();
+    if (!raw) return '';
+    const expanded = expandHome(raw);
+    return path.isAbsolute(expanded) ? path.resolve(expanded) : path.resolve(baseDir, expanded);
+  };
+  tm.enabled = tm.enabled === true;
+  tm.binary = relToBase(tm.binary || 'tsnet-mobile');
+  tm.stateDir = relToBase(tm.stateDir || '.tsnet-mobile');
+  tm.hostname = String(tm.hostname || '').trim() || `sp-${String(cfg.id || 'hand').toLowerCase().replace(/[^a-z0-9-]/g, '-')}`.slice(0, 63);
+  tm.remoteHost = String(tm.remoteHost || '').trim();
+  tm.remotePort = Math.max(1, Number(tm.remotePort) || 18787);
+  tm.localHost = String(tm.localHost || '127.0.0.1').trim() || '127.0.0.1';
+  tm.localPort = Math.max(1, Number(tm.localPort) || 18787);
+  tm.authKey = String(tm.authKey || '').trim();
+  cfg.tsnetMobile = tm;
   if (!cfg.name) cfg.name = cfg.id;
   if (!cfg.skillsDir) cfg.skillsDir = defaultSkillsDir(cfg.agent);
   cfg.skillsDir = normPath(cfg.skillsDir);
@@ -213,7 +246,7 @@ async function atomicWriteFile(abs, data) {
   await fs.rename(tmp, abs);
 }
 
-export async function callTool(cfg, name, args = {}) {
+export async function callTool(cfg, name, args = {}, runtime = {}) {
   try {
     if (name === 'hand_info') {
       return toolOk({
@@ -227,6 +260,7 @@ export async function callTool(cfg, name, args = {}) {
         roots: cfg.roots,
         allowExec: cfg.allowExec,
         version: VERSION,
+        ...(runtime.getTsnetMobile ? { tsnetMobile: runtime.getTsnetMobile() } : {}),
       });
     }
     if (name === 'fs_list') {
@@ -321,9 +355,278 @@ export async function callTool(cfg, name, args = {}) {
   }
 }
 
-export function createBridgeServer(overrides = {}) {
-  const cfg = resolveConfig(overrides);
+function probeTcpPort(host, port, timeoutMs = 400) {
+  return new Promise((resolve) => {
+    const sock = net.connect({ host, port });
+    const done = (ok) => {
+      sock.destroy();
+      resolve(ok);
+    };
+    sock.setTimeout(timeoutMs);
+    sock.once('connect', () => done(true));
+    sock.once('timeout', () => done(false));
+    sock.once('error', () => done(false));
+  });
+}
+
+/** 手机侧 tsnet 用户态助手托管：随着桥接进程启动/退出，崩溃自动重启，本机端口已有助手时复用。 */
+export function createTsnetMobileSupervisor(cfg, deps = {}) {
+  const tm = cfg.tsnetMobile || DEFAULTS.tsnetMobile;
+  const logger = deps.logger || console;
+  const spawnImpl = deps.spawnImpl || spawn;
+  const probePort = deps.probePort || (() => probeTcpPort(tm.localHost || '127.0.0.1', Number(tm.localPort) || 18787));
+  const restartDelayMs = Math.max(5, Number(deps.restartDelayMs) || 2000);
+  const maxRestartDelayMs = Math.max(restartDelayMs, Number(deps.maxRestartDelayMs) || 30000);
+  const probeIntervalMs = Math.max(10, Number(deps.probeIntervalMs) || 5000);
+  const st = {
+    enabled: tm.enabled === true,
+    state: tm.enabled === true ? 'starting' : 'disabled',
+    pid: null,
+    reused: false,
+    ip: '',
+    dnsName: '',
+    authUrl: '',
+    error: '',
+    lastLine: '',
+    remoteHost: tm.remoteHost || '',
+    remotePort: Number(tm.remotePort) || 18787,
+    localHost: tm.localHost || '127.0.0.1',
+    localPort: Number(tm.localPort) || 18787,
+    restarts: 0,
+    startedAt: null,
+    readyAt: null,
+    lastPing: 0,
+  };
+  let child = null;
+  let started = false;
+  let stopping = false;
+  let ensuring = false;
+  let restartTimer = null;
+  let probeTimer = null;
+  let backoff = restartDelayMs;
+
+  function status() {
+    return { ...st, ready: st.state === 'ready' || st.state === 'reused' };
+  }
+
+  function setError(message) {
+    if (st.error !== message) logger.warn?.(`[sp-bridge] tsnet-mobile: ${message}`);
+    st.error = message;
+    st.state = 'error';
+    st.pid = null;
+    st.reused = false;
+  }
+
+  function handleLine(line) {
+    const text = String(line || '').trim();
+    if (!text) return;
+    if (text.startsWith('AUTH_URL:')) {
+      st.authUrl = text.slice('AUTH_URL:'.length).trim();
+      if (st.state !== 'ready') st.state = 'auth_required';
+      return;
+    }
+    if (text.startsWith('READY:')) {
+      try {
+        const info = JSON.parse(text.slice('READY:'.length));
+        st.ip = info.ip || '';
+        st.dnsName = info.dnsName || '';
+      } catch {
+        // ignore malformed payload; still treat as ready line
+      }
+      st.state = 'ready';
+      st.readyAt = Date.now();
+      st.error = '';
+      backoff = restartDelayMs;
+      return;
+    }
+    if (text.startsWith('ERROR:')) {
+      setError(text.slice('ERROR:'.length).trim() || '手机侧 tsnet 助手报错');
+      return;
+    }
+    if (text.startsWith('PING')) {
+      st.lastPing = Date.now();
+      return;
+    }
+    st.lastLine = text.slice(0, 500);
+  }
+
+  function scheduleRestart() {
+    if (stopping || !tm.enabled || restartTimer) return;
+    const delay = backoff;
+    backoff = Math.min(maxRestartDelayMs, Math.max(restartDelayMs, backoff * 2));
+    st.restarts += 1;
+    restartTimer = setTimeout(() => {
+      restartTimer = null;
+      void ensure();
+    }, delay);
+    if (restartTimer.unref) restartTimer.unref();
+  }
+
+  function startChild() {
+    if (stopping || child) return;
+    if (!tm.remoteHost) {
+      setError('缺少 remoteHost（先在电脑端启用内置 Tailscale，再重新生成桥接压缩包）');
+      return;
+    }
+    if (!tm.binary || !existsSync(tm.binary)) {
+      setError(`找不到手机侧 tsnet 助手: ${tm.binary}`);
+      return;
+    }
+    const env = {
+      ...process.env,
+      TSNET_MODE: 'client',
+      TSNET_HOSTNAME: tm.hostname,
+      TSNET_DIR: tm.stateDir,
+      TSNET_REMOTE_HOST: tm.remoteHost,
+      TSNET_REMOTE_PORT: String(tm.remotePort),
+      TSNET_LOCAL_HOST: tm.localHost,
+      TSNET_LOCAL_PORT: String(tm.localPort),
+      TSNET_EXIT_ON_STDIN_EOF: '1',
+    };
+    if (tm.authKey) env.TS_AUTHKEY = tm.authKey;
+    let c;
+    try {
+      c = spawnImpl(tm.binary, [], {
+        cwd: path.dirname(tm.binary),
+        env,
+        stdio: ['pipe', 'pipe', 'pipe'],
+      });
+    } catch (e) {
+      setError(`启动手机侧 tsnet 助手失败: ${e?.message || String(e)}`);
+      scheduleRestart();
+      return;
+    }
+    child = c;
+    st.pid = c.pid || null;
+    st.reused = false;
+    st.authUrl = '';
+    st.error = '';
+    st.state = 'starting';
+    st.startedAt = Date.now();
+    st.readyAt = null;
+    let buf = '';
+    c.stdout?.on('data', (chunk) => {
+      buf += String(chunk);
+      let idx;
+      while ((idx = buf.indexOf('\n')) >= 0) {
+        const line = buf.slice(0, idx).replace(/\r$/, '');
+        buf = buf.slice(idx + 1);
+        if (child === c) handleLine(line);
+      }
+    });
+    c.stderr?.on('data', (chunk) => {
+      const text = String(chunk).trim();
+      if (text) st.lastLine = text.slice(0, 500);
+    });
+    c.on?.('error', (e) => {
+      if (child !== c) return;
+      child = null;
+      st.pid = null;
+      setError(`手机侧 tsnet 助手错误: ${e?.message || String(e)}`);
+      scheduleRestart();
+    });
+    c.on?.('exit', (code, signal) => {
+      if (child !== c) return;
+      child = null;
+      st.pid = null;
+      if (stopping) {
+        st.state = 'stopped';
+        return;
+      }
+      if (!st.error) st.error = `手机侧 tsnet 助手退出（code=${code ?? '-'}${signal ? ` signal=${signal}` : ''}）`;
+      if (st.state !== 'error') st.state = 'exited';
+      st.reused = false;
+      scheduleRestart();
+    });
+  }
+
+  async function ensure() {
+    if (stopping || !tm.enabled || child || ensuring) return;
+    ensuring = true;
+    try {
+      if (!tm.remoteHost) {
+        setError('缺少 remoteHost（先在电脑端启用内置 Tailscale，再重新生成桥接压缩包）');
+        return;
+      }
+      if (!tm.binary || !existsSync(tm.binary)) {
+        setError(`找不到手机侧 tsnet 助手: ${tm.binary}`);
+        return;
+      }
+      let open = false;
+      try {
+        open = await probePort();
+      } catch {
+        open = false;
+      }
+      if (stopping || !tm.enabled || child) return;
+      if (open) {
+        if (st.state !== 'reused') {
+          st.state = 'reused';
+          st.reused = true;
+          st.error = '';
+          st.pid = null;
+          logger.info?.('[sp-bridge] 本机端口已有 tsnet 助手在监听，复用现有实例');
+        }
+        return;
+      }
+      if (st.reused) {
+        st.reused = false;
+        st.state = 'starting';
+      }
+      startChild();
+    } finally {
+      ensuring = false;
+    }
+  }
+
+  function start() {
+    if (!tm.enabled) {
+      st.state = 'disabled';
+      return;
+    }
+    if (started) return;
+    started = true;
+    stopping = false;
+    void ensure();
+    probeTimer = setInterval(() => {
+      void ensure();
+    }, probeIntervalMs);
+    if (probeTimer.unref) probeTimer.unref();
+  }
+
+  function stop() {
+    stopping = true;
+    started = false;
+    if (restartTimer) clearTimeout(restartTimer);
+    restartTimer = null;
+    if (probeTimer) clearInterval(probeTimer);
+    probeTimer = null;
+    const c = child;
+    child = null;
+    if (c) {
+      try {
+        c.stdin?.end?.();
+      } catch {
+        // ignore
+      }
+      try {
+        c.kill?.('SIGTERM');
+      } catch {
+        // ignore
+      }
+    }
+    st.pid = null;
+    st.reused = false;
+    st.state = 'stopped';
+  }
+
+  return { start, stop, status, ensure };
+}
+
+export function createBridgeServer(overrides = {}, runtime = {}) {
+  const cfg = resolveConfig(overrides, { baseDir: runtime.baseDir });
   if (!cfg.token) throw new Error('桥接程序必须配置 token（--token 或配置文件 token）');
+  const tsnetMobile = createTsnetMobileSupervisor(cfg, runtime);
 
   async function handleRpc(msg) {
     if (!msg || typeof msg !== 'object' || msg.jsonrpc !== '2.0' || typeof msg.method !== 'string') {
@@ -349,7 +652,7 @@ export function createBridgeServer(overrides = {}) {
       const name = String(params?.name || '');
       const defs = toolDefs(cfg);
       if (!defs.some((d) => d.name === name)) return rpcResult(id, toolError(`未知工具: ${name}`));
-      const result = await callTool(cfg, name, params?.arguments && typeof params.arguments === 'object' ? params.arguments : {});
+      const result = await callTool(cfg, name, params?.arguments && typeof params.arguments === 'object' ? params.arguments : {}, { getTsnetMobile: () => tsnetMobile.status() });
       return rpcResult(id, result);
     }
     return rpcError(id, -32601, `Method not found: ${method}`);
@@ -376,7 +679,7 @@ export function createBridgeServer(overrides = {}) {
       return;
     }
     if (url.pathname === '/health' && req.method === 'GET') {
-      sendJson(200, { ok: true, id: cfg.id, name: cfg.name, agent: cfg.agent, platform: process.platform, skillsDir: cfg.skillsDir, roots: cfg.roots, skillsDirWarning: cfg.skillsDirWarning || '', allowExec: cfg.allowExec, tools: toolDefs(cfg).map((d) => d.name), version: VERSION });
+      sendJson(200, { ok: true, id: cfg.id, name: cfg.name, agent: cfg.agent, platform: process.platform, skillsDir: cfg.skillsDir, roots: cfg.roots, skillsDirWarning: cfg.skillsDirWarning || '', allowExec: cfg.allowExec, tools: toolDefs(cfg).map((d) => d.name), version: VERSION, tsnetMobile: tsnetMobile.status() });
       return;
     }
     if (url.pathname.startsWith('/mcp') && req.method !== 'POST') {
@@ -435,21 +738,23 @@ export function createBridgeServer(overrides = {}) {
     }
   });
   server.bridgeConfig = cfg;
-  return { server, cfg, handleRpc };
+  return { server, cfg, handleRpc, tsnetMobile };
 }
 
-export async function startBridge(overrides = {}) {
-  const { server, cfg, handleRpc } = createBridgeServer(overrides);
+export async function startBridge(overrides = {}, runtime = {}) {
+  const { server, cfg, handleRpc, tsnetMobile } = createBridgeServer(overrides, runtime);
   await new Promise((resolve, reject) => {
     server.once('error', reject);
     server.listen(cfg.port, cfg.host, resolve);
   });
-  return { server, cfg, handleRpc, port: server.address()?.port };
+  tsnetMobile.start();
+  return { server, cfg, handleRpc, port: server.address()?.port, tsnetMobile };
 }
 
 /** 可选 stdio MCP 模式：让 Operit 的本地 MCP 插件配置能把本进程当插件托管常驻，同时继续监听 HTTP 给秘书阁连。 */
-export function attachStdio(handleRpc) {
+export function attachStdio(handleRpc, opts = {}) {
   const rl = readline.createInterface({ input: process.stdin });
+  if (opts.onClose) rl.on('close', () => opts.onClose());
   rl.on('line', async (line) => {
     const text = String(line || '').trim();
     if (!text) return;
@@ -467,6 +772,7 @@ export function attachStdio(handleRpc) {
       process.stdout.write(`${JSON.stringify(rpcError(msg?.id, -32603, e?.message || String(e)))}\n`);
     }
   });
+  return rl;
 }
 
 function parseCliConfig() {
@@ -516,14 +822,31 @@ async function main() {
     ...(cli.cwd ? { cwd: cli.cwd } : {}),
     ...(process.env.SP_BRIDGE_TOKEN ? { token: process.env.SP_BRIDGE_TOKEN } : {}),
   };
-  const resolved = resolveConfig(overrides);
+  const baseDir = cfgPath ? path.dirname(path.resolve(cfgPath)) : process.cwd();
+  const resolved = resolveConfig(overrides, { baseDir });
   if (resolved.skillsDirWarning) console.error(`[sp-bridge] 警告：${resolved.skillsDirWarning}`);
   if (cli['print-config']) {
     console.log(JSON.stringify(resolved, null, 2));
     return;
   }
-  const { cfg, port, handleRpc } = await startBridge(overrides);
-  if (cli.stdio) attachStdio(handleRpc);
+  const { server, cfg, port, handleRpc, tsnetMobile } = await startBridge(overrides, { baseDir });
+  let shuttingDown = false;
+  const shutdown = (code = 0) => {
+    if (shuttingDown) return;
+    shuttingDown = true;
+    tsnetMobile.stop();
+    try {
+      server.close(() => process.exit(code));
+    } catch {
+      process.exit(code);
+    }
+    const timer = setTimeout(() => process.exit(code), 800);
+    if (timer.unref) timer.unref();
+  };
+  process.once('SIGINT', () => shutdown(0));
+  process.once('SIGTERM', () => shutdown(0));
+  process.on('exit', () => tsnetMobile.stop());
+  if (cli.stdio) attachStdio(handleRpc, { onClose: () => shutdown(0) });
   const msg = `[sp-bridge] ${cfg.id} listening on http://${cfg.host}:${port}/mcp (agent=${cfg.agent}, skills=${cfg.skillsDir}, roots=${cfg.roots.join(',')})`;
   // stdio 模式下 stdout 只能输出 JSON-RPC 行，日志改走 stderr
   if (cli.stdio) console.error(msg);

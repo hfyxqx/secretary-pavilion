@@ -2,12 +2,25 @@ import { api, el, esc, getSettings } from '../shared.js';
 import { writeClipboard } from '../clipboard.js';
 import { button, card, modal, note, pill, setLoading, toast } from '../ui.js';
 
+export interface TsnetMobileStatus {
+  enabled?: boolean;
+  state?: string;
+  ready?: boolean;
+  reused?: boolean;
+  ip?: string;
+  dnsName?: string;
+  authUrl?: string;
+  error?: string;
+  localPort?: number;
+}
+
 export interface EndBrief {
   id: string;
   name?: string;
   online?: boolean;
   mcpConfigured?: boolean;
   mcpStatus?: string;
+  tsnetMobile?: TsnetMobileStatus | null;
 }
 
 interface AgentConnection {
