@@ -203,6 +203,48 @@ function stateTag(text: string, kind: 'ok' | 'off' | 'warn' | 'err'): HTMLElemen
   return el('span', { class: cls, style: kind === 'err' ? 'color:var(--err)' : kind === 'warn' ? 'color:var(--warn)' : '' }, text);
 }
 
+function mobileGuide(kind: 'tailscale' | 'cloudflare', tokenSet: boolean): HTMLElement {
+  const wrap = el('div', { style: 'margin-top:14px;padding-top:12px;border-top:1px solid var(--border)' });
+  wrap.appendChild(el('h4', { style: 'margin:0 0 6px;font-size:13px' }, '手机连接步骤'));
+  if (!tokenSet) {
+    wrap.appendChild(statusBox('waiting', '还没有访问口令：先在页面上方「访问口令」卡片生成一个，手机连接时要用。'));
+  }
+  const ol = el('ol', { style: 'padding-left:18px;font-size:12.5px;line-height:1.8;margin:0' });
+
+  if (kind === 'tailscale') {
+    ol.appendChild(
+      el(
+        'li',
+        {},
+        '手机准备：安装 Tailscale（或 NovaScale 这类内置 Tailscale 客户端），用和电脑端授权的同一个 Tailscale 账号登录。',
+      ),
+    );
+  } else {
+    ol.appendChild(el('li', {}, '手机准备：不用装额外 App，普通移动网络或 Wi-Fi 就能访问上面这个公网地址；地址每次启动会变，用完记得关闭隧道。'));
+  }
+
+  ol.appendChild(
+    el(
+      'li',
+      {},
+      '打开手机上的 agent 客户端，在模型 / API 设置里填上面的「模型接口地址（完整路径）」；如果它要求填 Base URL，就改填上面的「基础地址」，两条只填一条。',
+    ),
+  );
+  ol.appendChild(
+    el(
+      'li',
+      {},
+      tokenSet
+        ? '访问口令：在客户端的 API Key / 访问口令栏填电脑上设置的那个口令（Bearer）。如果忘了，可在上方「访问口令」卡片点「重设口令」。'
+        : '访问口令：先生成后复制保存，再填进客户端的 API Key / 访问口令栏（Bearer）。',
+    ),
+  );
+  const last = el('li', {}, '保持手机联网，在客户端里发一句「你好」；回到管理端「设备与工具」，看到这台设备在线或最近联系记录即表示接通。');
+  ol.appendChild(last);
+  wrap.appendChild(ol);
+  return wrap;
+}
+
 function tailscaleCard(st: AccessStatus, redraw: () => Promise<void>): HTMLElement {
   const ts = st.tailscale;
   const card = el('div', { class: 'card' });
@@ -220,8 +262,10 @@ function tailscaleCard(st: AccessStatus, redraw: () => Promise<void>): HTMLEleme
   );
 
   if (ts.state === 'ready' && ts.remoteUrl) {
-    card.appendChild(copyLine('远程接口地址', ts.chatEndpoint));
+    card.appendChild(copyLine('模型接口地址（完整路径）', ts.chatEndpoint));
+    card.appendChild(copyLine('基础地址（Base URL）', `${ts.remoteUrl}/v1`, '有的客户端会自己补 /chat/completions，就填这条；两条只填一条。'));
     card.appendChild(el('div', { class: 'muted', style: 'font-size:12px;margin-top:4px' }, `节点：${esc(ts.dnsName || ts.ip)}。把它填进手机客户端的模型接口，口令填 Bearer。`));
+    card.appendChild(mobileGuide('tailscale', st.tokenSet));
     const row = el('div', { class: 'row', style: 'margin-top:10px' });
     const off = ghostButton('停用');
     row.appendChild(off);
@@ -297,8 +341,10 @@ function cloudflareCard(st: AccessStatus, redraw: () => Promise<void>): HTMLElem
   );
 
   if (cf.state === 'running' && cf.url) {
-    card.appendChild(copyLine('公网接口地址', cf.chatEndpoint));
+    card.appendChild(copyLine('模型接口地址（完整路径）', cf.chatEndpoint));
+    card.appendChild(copyLine('基础地址（Base URL）', `${cf.url}/v1`, '有的客户端会自己补 /chat/completions，就填这条；两条只填一条。'));
     card.appendChild(el('div', { class: 'muted', style: 'font-size:12px;margin-top:4px' }, '这是公网地址，务必配合访问口令使用。'));
+    card.appendChild(mobileGuide('cloudflare', st.tokenSet));
     const row = el('div', { class: 'row', style: 'margin-top:10px' });
     const off = ghostButton('关闭隧道');
     row.appendChild(off);

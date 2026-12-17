@@ -96,6 +96,7 @@ API Key 建议走环境变量（`UPSTREAM_API_KEY`），也可在配置页直接
 - **内置 Tailscale（默认推荐）**：代理内置 tsnet 节点（首次自动下载便携 Go 并编译，约几分钟），登录一次 Tailscale 后，手机/平板用 Tailscale（或 NovaScale 这类内置客户端）同账号即可访问 `http://100.x.x.x:18787/v1/chat/completions`。电脑无需安装系统级 Tailscale 客户端。
 - **Cloudflare 临时地址**：一键开启 `https://xxx.trycloudflare.com` 公网隧道（自动下载 cloudflared），每次启动地址会变，用完请关闭；也支持命名隧道 Token。
 - 任一方式启用前会要求生成访问口令；客户端连接远程地址时须携带 `Authorization: Bearer <口令>`。
+- **手机端连接步骤**（管理端「远程访问」页在通道就绪后会列出，也支持一键复制地址）：① Tailscale 通道先在手机安装 Tailscale / NovaScale 并登录同一账号；Cloudflare 通道无需额外 App。② 打开手机上的 agent 客户端，在模型 / API 设置里填「模型接口地址（完整路径）」或「基础地址（Base URL）」，只填一条。③ 访问口令填电脑上设置的口令（Bearer），忘了可在本页「重设口令」。④ 发一句「你好」后回管理端「设备与工具」看到这台设备即接通。
 - 排障：个别网络会拦截 `*.trycloudflare.com` 的本机 DNS 解析，这不影响手机/其他网络访问；内置 Tailscale 无需公网 DNS。
 
 ## 核心机制
