@@ -1,10 +1,9 @@
 import { el } from './shared.js';
-import { getState, subscribe, endsSummary, accessBusy, type ProxyState } from './state.js';
+import { subscribe, endsSummary, accessBusy, type ProxyState } from './state.js';
 import type { PageKey } from './nav.js';
 
 export interface TopbarOptions {
   onNavigate: (k: PageKey) => void;
-  onRerunWizard: () => void;
 }
 
 interface Indicator {
@@ -90,8 +89,8 @@ function connectingIndicators(): Indicator[] {
 
 export function mountTopbar(host: HTMLElement, opts: TopbarOptions): () => void {
   // —— DOM 只建一次 ——
-  // 每次 emit 都 replaceChildren() 会把打开的「⋯」菜单关掉、把键盘焦点打回 <body>，
-  // 还会吞掉 mousedown/mouseup 跨重绘的点击；所以节点建一次，之后只做增量更新。
+  // 每次 emit 都 replaceChildren() 会把键盘焦点打回 <body>，也会吞掉跨重绘的点击；
+  // 所以节点建一次，之后只做增量更新。
   const indNodes: Array<{ btn: HTMLButtonElement; label: HTMLSpanElement }> = [];
   // 点击时读「当前」目标：始终与本轮 indicators() 的第 i 项保持一致。
   let targets: PageKey[] = [...INDICATOR_TARGETS];
@@ -109,72 +108,12 @@ export function mountTopbar(host: HTMLElement, opts: TopbarOptions): () => void 
     nodes.push(btn);
   }
 
-  nodes.push(el('div', { class: 'topbar-spacer' }));
-
-  const testBtn = el('button', { class: 'btn ghost', style: 'font-size:13px', type: 'button' }, '试一句');
-  testBtn.addEventListener('click', () => {
-    window.dispatchEvent(new CustomEvent('secretary-pavilion:open-testbench'));
-  });
-  nodes.push(testBtn);
-
-  const menu = el('div', { class: 'topbar-menu' });
-  const trigger = el('button', {
-    class: 'btn ghost',
-    style: 'font-size:13px',
-    type: 'button',
-    'aria-haspopup': 'menu',
-    'aria-expanded': 'false',
-  }, '⋯');
-  trigger.title = '更多（重新打开引导、设置）';
-  const list = el('div', { class: 'topbar-menu-list', role: 'menu' });
-  const rerun = el('button', { type: 'button' }, '重新打开引导');
-  // 开合状态放闭包变量：paint 不重建节点，也就不会把打开着的菜单关掉。
-  let menuOpen = false;
-  const applyMenu = (): void => {
-    list.style.display = menuOpen ? '' : 'none';
-    trigger.setAttribute('aria-expanded', menuOpen ? 'true' : 'false');
-  };
-  applyMenu();
-  rerun.addEventListener('click', () => {
-    menuOpen = false;
-    applyMenu();
-    opts.onRerunWizard();
-  });
-  const settingsItem = el('button', { type: 'button' }, '设置与关于（数据目录 / 协议文档 / 版本）');
-  settingsItem.addEventListener('click', () => {
-    menuOpen = false;
-    applyMenu();
-    opts.onNavigate('settings');
-  });
-  list.appendChild(rerun);
-  list.appendChild(settingsItem);
-  trigger.addEventListener('click', (e) => {
-    e.stopPropagation();
-    menuOpen = !menuOpen;
-    applyMenu();
-  });
-  document.addEventListener('mousedown', (e) => {
-    if (!menuOpen) return;
-    if (menu.contains(e.target as Node)) return;
-    menuOpen = false;
-    applyMenu();
-  });
-  document.addEventListener('keydown', (e) => {
-    if (!menuOpen || e.key !== 'Escape') return;
-    menuOpen = false;
-    applyMenu();
-    trigger.focus();
-  });
-  menu.appendChild(trigger);
-  menu.appendChild(list);
-  nodes.push(menu);
-
   host.replaceChildren(...nodes);
 
   const paint = (s: ProxyState): void => {
     const pending = s.health === null;
 
-    // 侧栏底部的连接状态与顶栏同源：原先的 updateConnState() 调用已随旧视图下线
+    // 侧栏底部的连接状态与顶栏同源
     const conn = document.getElementById('conn-state');
     if (conn) conn.textContent = pending ? '正在连接…' : s.online ? '代理运行中' : '未连接';
 

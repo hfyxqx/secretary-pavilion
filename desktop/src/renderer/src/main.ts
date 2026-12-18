@@ -2,7 +2,6 @@ import { api } from './shared.js';
 import { renderNav, pageByKey, isPageKey, type PageKey, type PageOpts } from './nav.js';
 import { renderProxyDown, renderNeedToken } from './errors.js';
 import { startPolling, stopPolling } from './state.js';
-import { modal, toast } from './ui.js';
 import { clearDirtyProbe, confirmDiscard, isDirty } from './dirty.js';
 import { mountTopbar } from './topbar.js';
 import { renderWizard } from './wizard/index.js';
@@ -137,35 +136,7 @@ async function boot(autoTokenTried = false, pending?: { page?: string; testbench
     const topbarHost = document.getElementById('topbar');
     if (topbarHost && !topbarHost.dataset.mounted) {
       topbarHost.dataset.mounted = '1';
-      mountTopbar(topbarHost, {
-        onNavigate: (k) => go(k),
-        onRerunWizard: async () => {
-          // 重置引导是一次服务端写入，三个入口（顶栏、关于、危险区）必须同一个安全级别：
-          // 先过危险确认（取消默认聚焦），用户不点「重新打开引导」就什么都不做。
-          const confirmed = await modal({
-            title: '重新打开引导？',
-            body: '会先把「引导已完成」的标记清掉，然后直接打开分步引导。不会删除任何数据。',
-            confirmLabel: '重新打开引导',
-            cancelLabel: '取消',
-            danger: true,
-          });
-          if (!confirmed) return;
-          // api() 出错时返回 { ok:false, error } 而不抛；桥缺失时又会直接 reject。
-          // 两条路径都要落到提示上，且不得再 boot()——否则界面会跳回引导却没人知道为什么。
-          try {
-            const r = await api('/v1/admin/setup', 'POST', { completed: false });
-            if (!r.ok) {
-              toast(r.error || '操作失败', { error: true });
-              return;
-            }
-          } catch (e) {
-            console.error('重新打开引导失败', e);
-            toast('操作失败', { error: true });
-            return;
-          }
-          void boot();
-        },
-      });
+      mountTopbar(topbarHost, { onNavigate: (k) => go(k) });
     }
     startPolling();
     if (pending?.page && isPageKey(pending.page)) go(pending.page);

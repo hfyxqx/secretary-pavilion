@@ -243,15 +243,19 @@ body::after {
 }
 
 .topbar {
-  height: 48px;
-  flex: 0 0 48px;
-  margin-top: 38px; /* 让出系统标题栏拖动区 */
+  height: 38px;
+  flex: 0 0 38px;
+  position: relative;
+  z-index: 2;
   display: flex;
   align-items: center;
-  gap: var(--space-3);
-  padding: 0 var(--space-5);
+  gap: var(--space-2);
+  padding: 0 146px 0 var(--space-4);
   border-bottom: 1px solid var(--line);
   background: var(--bg);
+  overflow: hidden;
+  user-select: none;
+  -webkit-app-region: drag;
 }
 
 .topbar-ind {
@@ -264,6 +268,7 @@ body::after {
   padding: 4px 8px;
   border-radius: var(--radius-sm);
   cursor: pointer;
+  -webkit-app-region: no-drag;
   transition: background var(--dur-fast) var(--ease), color var(--dur-fast) var(--ease);
 }
 
@@ -284,39 +289,6 @@ body::after {
 .topbar-ind.warn .led { background: var(--warn); }
 .topbar-ind.err .led { background: var(--err); }
 .topbar-ind.err { color: var(--err); }
-
-.topbar-spacer { flex: 1; }
-
-.topbar-menu {
-  position: relative;
-}
-
-.topbar-menu-list {
-  position: absolute;
-  right: 0;
-  top: 34px;
-  min-width: 180px;
-  background: var(--bg);
-  border: 1px solid var(--line);
-  border-radius: var(--radius);
-  box-shadow: var(--shadow-pop);
-  padding: var(--space-1);
-  z-index: 30;
-}
-
-.topbar-menu-list button {
-  display: block;
-  width: 100%;
-  text-align: left;
-  background: transparent;
-  padding: 8px var(--space-3);
-  font-size: var(--fs-13);
-  color: var(--text);
-  border-radius: var(--radius-sm);
-  cursor: pointer;
-}
-
-.topbar-menu-list button:hover { background: var(--surface-2); }
 
 .main {
   flex: 1;
@@ -2977,11 +2949,11 @@ button.btn.skill-card-send {
 }
 @media (max-width: 1120px) {
   .topbar {
-    gap: var(--space-2);
-    padding: 0 var(--space-4);
+    gap: 4px;
+    padding-left: var(--space-3);
   }
   .topbar-ind {
-    padding: 4px 6px;
+    padding: 3px 6px;
     font-size: var(--fs-12);
   }
   .topbar-ind-label {

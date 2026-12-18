@@ -23,9 +23,11 @@ const streamControllers = new Map<string, AbortController>();
 
 // 原生窗口装饰色（窗口底色 + 标题栏覆盖层/caption 按钮）：渲染端是主题的唯一真相，
 // 主进程只在创建时按系统明暗预置一份、之后等渲染端上报（见下方 `theme:native`）。
+// 标题栏覆盖层透明：顶栏状态信息直接画在标题栏这一行（与窗口按钮同级）；
+// 拖拽由 CSS 的 -webkit-app-region 顶栏/左侧顶部区域负责。
 const NATIVE_THEME = {
-  light: { background: '#f7f5f0', overlay: '#f7f5f0', symbolColor: '#4a463f' },
-  dark: { background: '#151a23', overlay: '#151a23', symbolColor: '#e6eaf2' },
+  light: { background: '#e7e2d8', overlay: '#00000000', symbolColor: '#4a463f' },
+  dark: { background: '#0f141b', overlay: '#00000000', symbolColor: '#e6eaf2' },
 } as const;
 
 // 当前创建的窗口（createWindow 里赋值 / closed 时清空），主题 IPC 按它应用。
