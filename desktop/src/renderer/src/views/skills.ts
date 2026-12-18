@@ -352,14 +352,6 @@ export async function renderSkills(host: HTMLElement, opts?: { file?: string; se
     searchInput.value = shelfQuery;
     searchInput.style.cssText = 'min-width:220px;flex:1;max-width:340px';
     filtersRow.appendChild(searchInput);
-    const categorySel = el('select') as HTMLSelectElement;
-    categorySel.style.minWidth = '140px';
-    categorySel.appendChild(el('option', { value: '' }, '全部分类'));
-    for (const c of categories) {
-      categorySel.appendChild(el('option', { value: c }, `${c}（${skills.filter((s) => (s.category || '其他') === c).length}）`));
-    }
-    categorySel.value = shelfCategory;
-    filtersRow.appendChild(categorySel);
     const sortSel = el('select') as HTMLSelectElement;
     const SORT_OPTIONS: Array<[string, string]> = [
       ['default', '排序：默认（名称）'],
@@ -381,10 +373,27 @@ export async function renderSkills(host: HTMLElement, opts?: { file?: string; se
     filtersRow.appendChild(clearBtn);
     shelfCard.appendChild(shelfHead);
     shelfCard.appendChild(filtersRow);
+    const categoryRow = el('div', { class: 'chip-row' });
+    const chipEls = new Map<string, HTMLButtonElement>();
+    const addChip = (value: string, label: string): void => {
+      const chip = el('button', { type: 'button', class: 'chip' }, esc(label)) as HTMLButtonElement;
+      chip.addEventListener('click', () => {
+        shelfCategory = value;
+        renderShelf();
+      });
+      chipEls.set(value, chip);
+      categoryRow.appendChild(chip);
+    };
+    addChip('', `全部分类（${skills.length}）`);
+    for (const c of categories) {
+      addChip(c, `${c}（${skills.filter((s) => (s.category || '其他') === c).length}）`);
+    }
+    shelfCard.appendChild(categoryRow);
     const shelfList = el('div');
     shelfCard.appendChild(shelfList);
 
     const renderShelf = (): void => {
+      for (const [value, chip] of chipEls) chip.classList.toggle('active', (shelfCategory || '') === value);
       const q = shelfQuery.trim().toLowerCase();
       const list = skills.filter((s) => {
         if (shelfCategory && (s.category || '其他') !== shelfCategory) return false;
@@ -472,10 +481,6 @@ export async function renderSkills(host: HTMLElement, opts?: { file?: string; se
       shelfQuery = searchInput.value;
       renderShelf();
     });
-    categorySel.addEventListener('change', () => {
-      shelfCategory = categorySel.value;
-      renderShelf();
-    });
     sortSel.addEventListener('change', () => {
       shelfSort = sortSel.value;
       renderShelf();
@@ -485,7 +490,6 @@ export async function renderSkills(host: HTMLElement, opts?: { file?: string; se
       shelfCategory = '';
       shelfSort = 'default';
       searchInput.value = '';
-      categorySel.value = '';
       sortSel.value = 'default';
       renderShelf();
     });
