@@ -29,7 +29,7 @@ export const DEFAULTS = {
   defaultUpstreamId: '',
   // MCP 手（无对话通道）：[{ id:'operit', name:'Operit', url:'http://手机:8765/mcp', token:'...', enabled:true }]
   mcpHands: [],
-  maxRounds: 8,
+  maxRounds: 12,
   toolTimeoutMs: 60000,
   pollWaitSec: 55,
   toolResultMaxChars: 8000,

@@ -204,7 +204,7 @@ async function currentHandBlock(endId, handCtx = null, clientToolNames = []) {
     '- 如果当前客户端提示词/已激活包提供本地工具（包括 `包名:工具名` 形式，如 `Automatic_ui_base:list_windows`）或 XML 调用约定，它们属于当前这只手的本地工具：用正文里的 XML `<tool name="…">` 让客户端执行，不要发成原生 tool_calls。',
   );
   lines.push(
-    '- tools.md 里可能按软件分了多节（如多个 agent 软件的历史说明）；只有上面写明的软件是当前这只手。回答“我在哪/我是谁/我有什么能力”时以本段和实际可用工具为准，不要把其他软件的名字或路径当成自己当前的环境。',
+    '- tools.md 里可能按软件分了多节（如多个 agent 软件的历史说明）；只有上面写明的软件是当前这只手。回答“我在哪/我是谁/我有什么能力”时以本段和实际可用工具为准，不要把其他软件的名字或路径当成自己当前的环境。要查 tools.md 的其他分节时，用 `proxy__core_read` 传 section（如 section="hermes"）只读那一节，不要整篇翻页。',
   );
   lines.push('- 本段是每轮实时生成的当前能力说明，优先于历史对话消息或记忆里“没有工具 / 工具还没注册”之类的旧说法；直接用上面列出的本地工具即可。');
   return lines.join('\n');

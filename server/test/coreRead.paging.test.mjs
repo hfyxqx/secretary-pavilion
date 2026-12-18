@@ -43,6 +43,12 @@ test('proxy__core_read：tools.md 支持 section 筛选与 offset/limit 分页�
   assert.equal(p1.offset, 0);
   assert.ok(p1.nextOffset > 0);
   assert.match(p1.hint, /offset=/);
+  assert.ok(p1.content.length >= 5000, `默认页应尽量大: ${p1.content.length}`);
+  // 首页附分节目录与指引，便于直接按 section 读单节
+  assert.ok(Array.isArray(p1.sections), 'tools.md 首页应附 sections 目录');
+  assert.ok(p1.sections.some((s) => s.key === 'end:operit'));
+  assert.ok(p1.sections.some((s) => s.key === 'end:hermes' && s.chars === 'Hermes 规则：临时文件放进任务目录 _work'.length));
+  assert.match(p1.tip, /section/);
   let text = p1.content;
   let next = p1.nextOffset;
   let loops = 0;
@@ -62,6 +68,7 @@ test('proxy__core_read：tools.md 支持 section 筛选与 offset/limit 分页�
   assert.equal(sec.section.key, 'end:operit');
   assert.match(sec.content, /Operit 的本地工具说明/);
   assert.ok(!sec.content.includes('Hermes 规则'));
+  assert.equal(sec.sections, undefined, '按分节读时不再附整篇分节目录');
 
   // 找不到分节 / 非 tools.md 传 section 都明确报错
   await assert.rejects(() => executeProxyTool('proxy__core_read', { file: 'tools.md', section: '不存在' }), /没有匹配/);

@@ -402,7 +402,7 @@ export async function handleChat(req, res, body) {
   let lastCleanContent = '';
   let pendingClientCalls = null;
   let pendingClientContent = '';
-  const maxRounds = cfg.maxRounds || 8;
+  const maxRounds = cfg.maxRounds || 12;
   const guard = createLoopGuard();
 
   try {

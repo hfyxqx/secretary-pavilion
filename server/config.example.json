@@ -13,7 +13,7 @@
   "upstreams": [],
   "defaultUpstreamId": "",
   "mcpHands": [],
-  "maxRounds": 8,
+  "maxRounds": 12,
   "toolTimeoutMs": 60000,
   "pollWaitSec": 55,
   "toolResultMaxChars": 8000,
