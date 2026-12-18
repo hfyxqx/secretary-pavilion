@@ -3,7 +3,10 @@
   --bg: #f7f5f0;
   --surface: #f1eee7;
   --surface-2: #e7e2d8;
-  --canvas: #e9e4da;
+  --canvas: #e7e2d8;
+  --field-bg: #ffffff;
+  --field-bg-focus: #ffffff;
+  --field-border: var(--line);
   --sidebar: #dad3c6;
   --sidebar-line: #cdc5b6;
   --line: #ddd7cb;
@@ -428,8 +431,8 @@ input,
 textarea,
 select {
   width: 100%;
-  border: 1px solid transparent;
-  background: var(--surface-2);
+  border: 1px solid var(--field-border);
+  background: var(--field-bg);
   color: var(--text);
   border-radius: 10px;
   padding: 9px 12px;
@@ -443,7 +446,7 @@ textarea:focus,
 select:focus {
   border-color: var(--accent);
   box-shadow: 0 0 0 var(--ring) var(--accent-soft);
-  background: var(--bg);
+  background: var(--field-bg-focus);
 }
 
 /* 单选/复选框不参与“表单控件撑满宽度”的全局规则 */
@@ -1930,6 +1933,7 @@ html[data-theme='dark'] {
   --shadow-rgb: 18, 28, 45;
   --bg: #151a23; --surface: #1b212c; --surface-2: #222936; --line: #2b3342; --line-strong: #3a4454;
   --canvas: #0f141b;
+  --field-bg: #222936; --field-bg-focus: #151a23; --field-border: transparent;
   --sidebar: #0a0e14; --sidebar-line: #1d2532;
   --text: #e6eaf2; --text-2: #b3bccd; --muted: #8b95a8;
   --ok: #3fbf86; --ok-soft: rgba(63,191,134,0.16);
