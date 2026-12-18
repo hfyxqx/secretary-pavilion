@@ -1,5 +1,7 @@
 import { getConfig } from '../config.js';
 import { createLogger } from '../util.js';
+import { defaultEmbedModel, isEmbedModelInstalled, isEmbedRuntimeInstalled, resolveEmbedModel } from './embedModels.js';
+import { embedLocalBatch } from './embedLocal.js';
 
 const log = createLogger('consciousness:embedding');
 
@@ -7,25 +9,47 @@ let warned = false;
 
 export function embeddingConfig() {
   const c = getConfig().consciousness?.embedding || {};
-  const provider = c.provider === 'openai' ? 'openai' : c.provider === 'none' ? 'none' : 'ollama';
+  const raw = String(c.provider || 'embedded').toLowerCase();
+  const provider = raw === 'openai' ? 'openai' : raw === 'none' ? 'none' : raw === 'ollama' ? 'ollama' : 'embedded';
+  if (provider === 'embedded') {
+    const def = resolveEmbedModel(c.model) || defaultEmbedModel();
+    return {
+      provider,
+      baseUrl: '',
+      model: def.id,
+      modelKey: def.key,
+      modelLabel: def.label,
+      dims: def.dims,
+      apiKey: '',
+      batch: Math.max(1, Number(c.batch) || 8),
+      idleUnloadSec: Math.max(0, Number.isFinite(Number(c.idleUnloadSec)) ? Number(c.idleUnloadSec) : 120),
+    };
+  }
   return {
     provider,
     baseUrl: String(c.baseUrl || (provider === 'openai' ? '' : 'http://127.0.0.1:11434')).replace(/\/+$/, ''),
-    model: String(c.model || 'bge-m3'),
+    model: String(c.model || (provider === 'openai' ? '' : 'bge-m3')),
     dims: Math.max(1, Number(c.dims) || 1024),
     apiKey: String(c.apiKey || ''),
     batch: Math.max(1, Number(c.batch) || 16),
+    modelKey: '',
   };
 }
 
 export function embeddingStatus() {
   const c = embeddingConfig();
+  const embeddedReady = c.provider === 'embedded' ? isEmbedRuntimeInstalled() && isEmbedModelInstalled(c.model) : false;
   return {
     provider: c.provider,
     baseUrl: c.baseUrl,
     model: c.model,
+    modelKey: c.modelKey || '',
+    modelLabel: c.modelLabel || '',
     dims: c.dims,
-    ready: c.provider !== 'none' && Boolean(c.baseUrl),
+    ready: c.provider === 'none' ? false : c.provider === 'embedded' ? embeddedReady : Boolean(c.baseUrl),
+    ...(c.provider === 'embedded'
+      ? { runtimeInstalled: isEmbedRuntimeInstalled(), installed: isEmbedModelInstalled(c.model) }
+      : {}),
   };
 }
 
@@ -36,6 +60,9 @@ function toF32(arr) {
 }
 
 async function callEmbed(cfg, texts) {
+  if (cfg.provider === 'embedded') {
+    return embedLocalBatch({ model: cfg.model, texts, idleUnloadSec: cfg.idleUnloadSec });
+  }
   const signal = AbortSignal.timeout(30000);
   if (cfg.provider === 'ollama') {
     const res = await fetch(`${cfg.baseUrl}/api/embed`, {
@@ -87,6 +114,8 @@ export async function embedBatch(texts) {
         break;
       } catch (e) {
         lastErr = e;
+        // 内置模型/运行时未安装属于确定性问题，不浪费重试
+        if (cfg.provider === 'embedded' && /未安装/.test(String(e.message || ''))) break;
         await new Promise((r) => setTimeout(r, 300 * (attempt + 1)));
       }
     }

@@ -39,12 +39,13 @@
     "consolidateDays": 3,
     "coreTokenBudget": 12000,
     "embedding": {
-      "provider": "ollama",
-      "baseUrl": "http://127.0.0.1:11434",
-      "model": "bge-m3",
-      "dims": 1024,
+      "provider": "embedded",
+      "baseUrl": "",
+      "model": "bge-small-zh-v1.5",
+      "dims": 512,
       "apiKey": "",
-      "batch": 16
+      "batch": 8,
+      "idleUnloadSec": 120
     },
     "vector": { "backend": "auto", "autofetch": true },
     "tidy": {

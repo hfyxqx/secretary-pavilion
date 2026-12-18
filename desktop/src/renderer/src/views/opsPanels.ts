@@ -43,7 +43,10 @@ export function renderIndexPanel(cons: any, schedule: any, onSaved: () => void):
       ['来源 / 分块', `${index.sources ?? 0} 个来源 · ${index.chunks ?? 0} 个分块`],
       ['最近构建', fmtWhen(index.lastRun?.at || index.lastBuiltAt || index.lastRun)],
       ['向量后端', String(index.backend || vec.backend || 'auto')],
-      ['嵌入', `${emb.provider || 'ollama'}${emb.model ? ` · ${emb.model}` : ''}${emb.dims ? ` · ${emb.dims} 维` : ''}`],
+      [
+        '嵌入',
+        `${String(emb.provider || 'embedded') === 'embedded' ? '内置小模型' : String(emb.provider || 'embedded')}${emb.model ? ` · ${emb.model}` : ''}${emb.dims ? ` · ${emb.dims} 维` : ''}`,
+      ],
     ]),
   );
   root.appendChild(note('全量重建会重新计算全部向量，耗时较长；日常内容变化用增量重建即可。'));
@@ -87,29 +90,54 @@ export function renderIndexPanel(cons: any, schedule: any, onSaved: () => void):
   return root;
 }
 
+interface EmbeddingModelInfo {
+  key: string;
+  id: string;
+  label: string;
+  hint?: string;
+  dims: number;
+  approxMB?: number;
+  installed?: boolean;
+}
+
+interface EmbeddingRuntimePayload {
+  ok?: boolean;
+  runtimeInstalled?: boolean;
+  models?: EmbeddingModelInfo[];
+  install?: { running?: boolean; model?: string; modelId?: string; ok?: boolean; error?: string; tail?: string[] } | null;
+  active?: { provider?: string; model?: string; dims?: number; ready?: boolean };
+}
+
 export function renderEmbeddingPanel(cons: any, onSaved: () => void): HTMLElement {
   const root = card('嵌入与向量配置');
   const emb = cons.embedding || {};
   const vec = cons.vector || {};
   const adv = advanced('编辑嵌入与向量配置');
   root.appendChild(adv.root);
+  let runtime: EmbeddingRuntimePayload = { models: [], runtimeInstalled: false };
 
   const providerSel = el('select');
   for (const [value, label] of [
-    ['ollama', 'Ollama'],
-    ['openai', 'OpenAI 兼容'],
+    ['embedded', '内置小模型（本地，默认；不用 Ollama）'],
+    ['openai', 'OpenAI 兼容（远程或本地服务）'],
     ['none', '关闭向量嵌入'],
   ]) {
     const opt = el('option', { value }, label);
-    if (value === (emb.provider || 'ollama')) opt.setAttribute('selected', 'selected');
+    if (value === (emb.provider || 'embedded')) opt.setAttribute('selected', 'selected');
     providerSel.appendChild(opt);
   }
-  const baseIn = el('input', { placeholder: 'http://127.0.0.1:11434' });
+
+  const modelSel = el('select');
+  const modelHint = el('div', { class: 'muted', style: 'font-size:12px;margin-top:4px;line-height:1.6' });
+  const installOut = el('div', { style: 'margin-top:6px' });
+  const installBtn = button('下载安装所选模型', 'ghost');
+
+  const baseIn = el('input', { placeholder: 'https://api.openai.com/v1' });
   baseIn.value = emb.baseUrl || '';
-  const modelIn = el('input', { placeholder: 'bge-m3' });
-  modelIn.value = emb.model || '';
+  const modelIn = el('input', { placeholder: 'text-embedding-3-small' });
+  modelIn.value = String(emb.provider || 'embedded') === 'openai' ? emb.model || '' : '';
   const dimsIn = el('input', { type: 'number', min: '1', step: '1' });
-  dimsIn.value = String(emb.dims || 1024);
+  dimsIn.value = String(emb.dims || 512);
   const keySet = Boolean(emb.apiKey);
   const keyIn = el('input', { type: 'password', placeholder: keySet ? '已保存（留空沿用）' : '可留空' });
   keyIn.setAttribute('autocomplete', 'off');
@@ -126,36 +154,176 @@ export function renderEmbeddingPanel(cons: any, onSaved: () => void): HTMLElemen
   autofetchWrap.appendChild(autofetch);
   autofetchWrap.appendChild(el('span', {}, '缺失时自动下载 vec0 扩展（Windows）'));
 
-  for (const [label, node] of [
-    ['嵌入提供方', providerSel],
-    ['服务地址', baseIn],
-    ['模型', modelIn],
-    ['维度', dimsIn],
-    ['密钥（留空沿用已保存的）', keyIn],
-    ['向量后端', backendSel],
-  ] as Array<[string, HTMLElement]>) {
-    adv.body.appendChild(el('label', {}, label));
+  const fieldRows = new Map<string, [HTMLElement, HTMLElement]>();
+  const addField = (key: string, label: string, node: HTMLElement): void => {
+    const lab = el('label', {}, label);
+    fieldRows.set(key, [lab, node]);
+    adv.body.appendChild(lab);
     adv.body.appendChild(node);
-  }
+  };
+  addField('provider', '嵌入提供方', providerSel);
+  addField('modelSel', '内置模型', modelSel);
+  const installBox = el('div');
+  installBox.appendChild(modelHint);
+  installBox.appendChild(installBtn);
+  installBox.appendChild(installOut);
+  addField('install', '模型安装', installBox);
+  addField('baseUrl', '服务地址', baseIn);
+  addField('model', '模型', modelIn);
+  addField('dims', '维度', dimsIn);
+  addField('key', '密钥（留空沿用已保存的）', keyIn);
+  addField('backend', '向量后端', backendSel);
   adv.body.appendChild(autofetchWrap);
 
   const out = el('div', { style: 'margin-top:8px' });
   const saveBtn = button('保存嵌入与向量配置', 'primary');
   saveBtn.style.marginTop = '10px';
-  saveBtn.addEventListener('click', async () => {
-    const dims = Number(dimsIn.value);
-    if (!Number.isFinite(dims) || dims < 1) {
-      out.replaceChildren(statusBox('err', '维度必须是正整数'));
+
+  const currentModels = (): EmbeddingModelInfo[] =>
+    Array.isArray(runtime.models) && runtime.models.length
+      ? runtime.models
+      : [
+          { key: 'zh', id: 'bge-small-zh-v1.5', label: '中文小模型（默认）', dims: 512, installed: false },
+          { key: 'en', id: 'bge-small-en-v1.5', label: '英文小模型（选装）', dims: 384, installed: false },
+        ];
+
+  const selectedModel = (): EmbeddingModelInfo => {
+    const models = currentModels();
+    return models.find((m) => m.id === modelSel.value || m.key === modelSel.value) || models[0];
+  };
+
+  const paintModelHint = (): void => {
+    const m = selectedModel();
+    const runtimeOk = runtime.runtimeInstalled !== false;
+    modelHint.textContent = `${m.hint || ''}${m.hint ? ' · ' : ''}内置 ONNX 小模型，按需加载、空闲自动卸载，不依赖 Ollama 或 GPU。${runtimeOk ? '' : '（运行时未安装，需先下载安装）'}`;
+    installBtn.style.display = m.installed ? 'none' : '';
+    if (!m.installed) installBtn.textContent = runtimeOk ? `下载安装${m.label}` : '安装运行时并下载模型';
+    const job = runtime.install;
+    if (job?.running) {
+      installOut.replaceChildren(statusBox('waiting', `正在下载 ${job.modelId || job.model || ''}…`));
+    } else if (job && job.ok === false && job.error) {
+      installOut.replaceChildren(statusBox('err', `上次安装失败：${job.error}`));
+    } else {
+      installOut.replaceChildren();
+    }
+  };
+
+  const paintModels = (): void => {
+    const models = currentModels();
+    const prev = modelSel.value || (String(emb.provider || 'embedded') === 'embedded' ? String(emb.model || '') : '');
+    modelSel.replaceChildren();
+    for (const m of models) {
+      const opt = el(
+        'option',
+        { value: m.id },
+        `${m.label} · ${m.id} · ${m.dims}维 · 约${m.approxMB ?? '?'}MB${m.installed ? ' · 已安装' : ' · 未安装'}`,
+      );
+      if (m.id === prev || m.key === prev) opt.setAttribute('selected', 'selected');
+      modelSel.appendChild(opt);
+    }
+    paintModelHint();
+  };
+
+  const setShow = (key: string, show: boolean): void => {
+    const pair = fieldRows.get(key);
+    if (!pair) return;
+    pair[0].style.display = show ? '' : 'none';
+    pair[1].style.display = show ? '' : 'none';
+  };
+
+  const applyProviderVisibility = (): void => {
+    const p = providerSel.value;
+    setShow('modelSel', p === 'embedded');
+    setShow('install', p === 'embedded');
+    setShow('baseUrl', p === 'openai');
+    setShow('model', p === 'openai');
+    setShow('dims', p === 'openai');
+    setShow('key', p === 'openai');
+  };
+  providerSel.addEventListener('change', applyProviderVisibility);
+  modelSel.addEventListener('change', paintModelHint);
+
+  const refreshRuntime = async (): Promise<void> => {
+    const r = await api<EmbeddingRuntimePayload>('/v1/admin/embedding/status');
+    if (!r.ok || !r.data) return;
+    runtime = r.data;
+    paintModels();
+  };
+
+  const pollInstall = async (): Promise<void> => {
+    for (let i = 0; i < 120; i += 1) {
+      if (!root.isConnected) return;
+      await new Promise((resolve) => setTimeout(resolve, 1500));
+      const r = await api<EmbeddingRuntimePayload>('/v1/admin/embedding/status');
+      if (!r.ok || !r.data) continue;
+      runtime = r.data;
+      paintModels();
+      if (!runtime.install?.running) {
+        if (runtime.install?.ok) {
+          toast(`模型已安装：${runtime.install.modelId || runtime.install.model || ''}`);
+          onSaved();
+        } else if (runtime.install?.error) {
+          toast(`模型安装失败：${runtime.install.error}`, { error: true });
+        }
+        return;
+      }
+    }
+  };
+
+  installBtn.addEventListener('click', async () => {
+    const m = selectedModel();
+    setLoading(installBtn, '准备下载…');
+    const r = await api<EmbeddingRuntimePayload & { install?: EmbeddingRuntimePayload['install'] }>(
+      '/v1/admin/embedding/install',
+      'POST',
+      { model: m.key },
+    );
+    setLoading(installBtn, null);
+    if (!r.ok) {
+      toast(r.error || '启动模型下载失败', { error: true });
       return;
     }
-    const embedding: Record<string, unknown> = {
-      provider: providerSel.value,
-      baseUrl: baseIn.value.trim(),
-      model: modelIn.value.trim() || 'bge-m3',
-      dims: Math.round(dims),
-    };
-    const key = keyIn.value.trim();
-    if (key) embedding.apiKey = key;
+    if (r.data?.install) {
+      runtime = { ...runtime, install: r.data.install };
+      paintModelHint();
+      void pollInstall();
+    }
+  });
+
+  paintModels();
+  applyProviderVisibility();
+  void refreshRuntime();
+
+  saveBtn.addEventListener('click', async () => {
+    const provider = providerSel.value;
+    let embedding: Record<string, unknown>;
+    if (provider === 'embedded') {
+      const m = selectedModel();
+      embedding = {
+        provider: 'embedded',
+        model: m.id,
+        dims: m.dims,
+        batch: Number(emb.batch) || 8,
+        idleUnloadSec: Number.isFinite(Number(emb.idleUnloadSec)) ? Number(emb.idleUnloadSec) : 120,
+      };
+    } else if (provider === 'openai') {
+      const dims = Number(dimsIn.value);
+      if (!Number.isFinite(dims) || dims < 1) {
+        out.replaceChildren(statusBox('err', '维度必须是正整数'));
+        return;
+      }
+      embedding = {
+        provider,
+        baseUrl: baseIn.value.trim(),
+        model: modelIn.value.trim(),
+        dims: Math.round(dims),
+        batch: Number(emb.batch) || 16,
+      };
+      const key = keyIn.value.trim();
+      if (key) embedding.apiKey = key;
+    } else {
+      embedding = { provider: 'none' };
+    }
     setLoading(saveBtn, '保存中…');
     out.replaceChildren();
     const r = await api('/v1/admin/config', 'PUT', {
@@ -169,7 +337,9 @@ export function renderEmbeddingPanel(cons: any, onSaved: () => void): HTMLElemen
       out.replaceChildren(statusBox('err', r.error || '保存失败'));
       return;
     }
-    out.replaceChildren(statusBox('ok', '已保存。修改嵌入模型或维度后，请在「检索索引」里全量重建。'));
+    out.replaceChildren(
+      statusBox('ok', '已保存。若切换了嵌入模型或维度，后台会自动全量重建索引；内置小模型按需加载，空闲后自动释放内存。'),
+    );
     toast('嵌入与向量配置已保存');
     keyIn.value = '';
     onSaved();

@@ -16,12 +16,12 @@ export const CHUNKING_VERSION = 2;
 export const FTS_TOKENIZER = 'trigram';
 
 function scope() {
-  const cfg = getConfig().consciousness?.embedding || {};
+  const emb = embedding.embeddingConfig();
   return {
     sources: ['sessions', `kb:${sources.KB_INDEX_LAYERS.join(',')}`],
-    provider: cfg.provider === 'openai' ? 'openai' : cfg.provider === 'none' ? 'none' : 'ollama',
-    model: String(cfg.model || 'bge-m3'),
-    dims: Number(cfg.dims) || 1024,
+    provider: emb.provider,
+    model: emb.model,
+    dims: emb.dims,
     chunkTokens: CHUNK_TOKENS,
     chunkOverlap: CHUNK_OVERLAP,
     chunkingVersion: CHUNKING_VERSION,
@@ -31,6 +31,14 @@ function scope() {
 
 export function scopeHash() {
   return sha256(JSON.stringify(scope()));
+}
+
+/** 启动时对齐索引：嵌入配置/模型变了而索引还是旧 scope，就后台全量重建一次。 */
+export async function ensureIndexScope() {
+  if (!db.isReady()) return { skipped: 'db-unavailable' };
+  const hash = scopeHash();
+  if (db.metaGet('scopeHash') === hash) return { skipped: 'in-sync' };
+  return rebuildIndex({ reason: 'scope-change' });
 }
 
 export function readMeta() {

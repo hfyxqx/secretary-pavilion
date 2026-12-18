@@ -144,6 +144,27 @@ async function main() {
     log.warn('MCP 技能传送补发失败:', e.message);
   }
   startConsolidateSchedule();
+  void import('./consciousness/embedding.js')
+    .then(async (emb) => {
+      if (emb.embeddingConfig().provider !== 'embedded') return;
+      if (emb.embeddingStatus().ready) return;
+      const local = await import('./consciousness/embedLocal.js');
+      if (local.getEmbedInstallJob()?.running) return;
+      const c = emb.embeddingConfig();
+      log.info(`内置嵌入未就绪，后台准备模型 ${c.model}…`);
+      local.startEmbedInstall(c.modelKey || 'zh');
+    })
+    .catch((e) => log.warn('内置嵌入自动准备失败:', e.message));
+  void import('./consciousness/indexRebuild.js')
+    .then((m) => m.ensureIndexScope())
+    .then((r) => {
+      if (r && !r.skipped) {
+        log.info(
+          `启动索引对齐完成：reason=${r.reason || 'scope-change'} full=${r.full} changed=${r.changed ?? 0} chunks=${r.chunks ?? 0} vectors=${r.vectors}${r.embedError ? ` embedError=${r.embedError}` : ''}`,
+        );
+      }
+    })
+    .catch((e) => log.warn('启动索引对齐失败:', e.message));
 
   // 如果已有截取稿或核心文档内容但没有统一稿，启动时触发一次整理
   prompt.scheduleUnify();

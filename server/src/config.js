@@ -1,6 +1,7 @@
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { atomicWrite, readFileIfExists } from './util.js';
+import { defaultEmbedModel, resolveEmbedModel } from './consciousness/embedModels.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
@@ -56,12 +57,13 @@ export const DEFAULTS = {
     consolidateDays: 3,
     coreTokenBudget: 12000,
     embedding: {
-      provider: 'ollama',
-      baseUrl: 'http://127.0.0.1:11434',
-      model: 'bge-m3',
-      dims: 1024,
+      provider: 'embedded',
+      baseUrl: '',
+      model: 'bge-small-zh-v1.5',
+      dims: 512,
       apiKey: '',
-      batch: 16,
+      batch: 8,
+      idleUnloadSec: 120,
     },
     vector: { backend: 'auto', autofetch: true },
     tidy: {
@@ -232,6 +234,38 @@ function normalizeConsciousness() {
   if (!c.mem0) {
     c.mem0 = { baseUrl: '', apiKey: '' };
     changed = true;
+  }
+  const emb = (c.embedding ||= {});
+  const rawProv = String(emb.provider || '').toLowerCase();
+  if (!['embedded', 'openai', 'none'].includes(rawProv)) {
+    // Ollama 标准 bge 弃用：默认迁移到内置中文小模型
+    emb.provider = 'embedded';
+    emb.model = 'bge-small-zh-v1.5';
+    emb.dims = 512;
+    emb.baseUrl = '';
+    emb.apiKey = '';
+    emb.batch = 8;
+    changed = true;
+    console.warn('[config] embedding.provider=ollama 已弃用，已迁移为内置小模型 bge-small-zh-v1.5（512 维）');
+  }
+  if (emb.provider === 'embedded') {
+    const def = resolveEmbedModel(emb.model) || defaultEmbedModel();
+    if (emb.model !== def.id) {
+      emb.model = def.id;
+      changed = true;
+    }
+    if (Number(emb.dims) !== def.dims) {
+      emb.dims = def.dims;
+      changed = true;
+    }
+    if (!Number.isFinite(Number(emb.batch)) || Number(emb.batch) < 1) {
+      emb.batch = 8;
+      changed = true;
+    }
+    if (!Number.isFinite(Number(emb.idleUnloadSec)) || Number(emb.idleUnloadSec) < 0) {
+      emb.idleUnloadSec = 120;
+      changed = true;
+    }
   }
   return changed;
 }

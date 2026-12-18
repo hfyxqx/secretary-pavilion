@@ -19,6 +19,8 @@ export async function loadTempConfig(dataDir) {
   cfg.consciousness.root = path.join(dataDir, 'consciousness');
   cfg.consciousness.vault = path.join(dataDir, 'wiki');
   cfg.consciousness.db = path.join(dataDir, 'state', 'consciousness.sqlite');
+  // 测试默认不拉起内置小模型 worker；需要嵌入的用例自行设置 provider
+  if (cfg.consciousness.embedding) cfg.consciousness.embedding.provider = 'none';
   return cfg;
 }
 

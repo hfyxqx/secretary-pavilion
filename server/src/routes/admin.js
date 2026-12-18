@@ -17,9 +17,17 @@ import * as prompt from '../prompt.js';
 import { getSetup, updateSetup } from '../setup.js';
 import { getAuthFails, getRegistry, getSession, listSessions } from '../store.js';
 import { listEndTools } from '../tools.js';
-import { estimateTokens, lanAddress, readJSON, sendError, sendJSON, sha256 } from '../util.js';
+import { createLogger, estimateTokens, lanAddress, readJSON, sendError, sendJSON, sha256 } from '../util.js';
 import { createClientSSE } from '../sse.js';
 import * as sessionLifecycle from '../consciousness/sessionLifecycle.js';
+
+const log = createLogger('admin');
+
+async function effectiveEmbeddingSnapshot() {
+  const { embeddingConfig } = await import('../consciousness/embedding.js');
+  const c = embeddingConfig();
+  return JSON.stringify({ provider: c.provider, model: c.model, dims: c.dims, baseUrl: c.baseUrl });
+}
 
 const ALLOWED_CONFIG_KEYS = [
   'host',
@@ -136,10 +144,23 @@ export async function adminRoutes(req, res, url) {
   if (url.pathname === '/v1/admin/config' && req.method === 'PUT') {
     const body = await readJSON(req).catch(() => ({}));
     const patch = filteredPatch(body);
+    const embBefore = await effectiveEmbeddingSnapshot().catch(() => '');
     const cfg = await updateConfig(patch);
     if (Object.prototype.hasOwnProperty.call(patch, 'mcpHands')) {
       const mcp = await import('../mcpHands.js');
       await mcp.refreshMcpHs().catch(() => {});
+    }
+    const embAfter = await effectiveEmbeddingSnapshot().catch(() => '');
+    if (
+      patch.consciousness &&
+      Object.prototype.hasOwnProperty.call(patch.consciousness, 'embedding') &&
+      embAfter !== embBefore &&
+      cfg.consciousness?.embedding?.provider !== 'none'
+    ) {
+      void import('../consciousness/indexRebuild.js')
+        .then((idx) => idx.rebuildIndex({ force: true, reason: 'embedding-change' }))
+        .then((r) => log.info(`嵌入配置变更，后台重建索引完成 changed=${r.changed ?? 0} vectors=${r.vectors}${r.embedError ? ` embedError=${r.embedError}` : ''}`))
+        .catch((e) => log.warn('嵌入配置变更后重建索引失败:', e.message));
     }
     sendJSON(res, 200, { ok: true, config: maskConfig(cfg) });
     return true;
@@ -625,6 +646,23 @@ export async function adminRoutes(req, res, url) {
     const force = Boolean(body.full || body.force) || url.searchParams.get('force') === '1';
     const result = await indexEngine.rebuildIndex({ force, reason: force ? 'manual-full' : 'manual' });
     sendJSON(res, 200, { ok: true, result });
+    return true;
+  }
+  if (url.pathname === '/v1/admin/embedding/status' && req.method === 'GET') {
+    const embedLocal = await import('../consciousness/embedLocal.js');
+    const embedding = await import('../consciousness/embedding.js');
+    sendJSON(res, 200, { ok: true, ...embedLocal.embeddingRuntimeStatus(), active: embedding.embeddingStatus() });
+    return true;
+  }
+  if (url.pathname === '/v1/admin/embedding/install' && req.method === 'POST') {
+    const body = await readJSON(req).catch(() => ({}));
+    try {
+      const embedLocal = await import('../consciousness/embedLocal.js');
+      const install = embedLocal.startEmbedInstall(String(body.model || 'zh'));
+      sendJSON(res, 200, { ok: true, install });
+    } catch (e) {
+      sendError(res, 400, e.message, 'invalid_request_error');
+    }
     return true;
   }
   if (url.pathname === '/v1/admin/consciousness/status' && req.method === 'GET') {

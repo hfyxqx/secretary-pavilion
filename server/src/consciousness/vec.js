@@ -77,8 +77,14 @@ export function vectorDims() {
  * 非 vec0 后端为 no-op。
  */
 export function resetVecTable(dimsIn) {
-  if (backend !== 'vec0') return { backend, rebuilt: false };
-  dims = Math.max(1, Number(dimsIn) || dims || 1024);
+  const nextDims = Math.max(1, Number(dimsIn) || dims || 1024);
+  if (backend !== 'vec0') {
+    dims = nextDims;
+    cache = null;
+    cacheKey = '';
+    return { backend, rebuilt: false, dims };
+  }
+  dims = nextDims;
   const h = db.getDb();
   if (!h) return { backend: 'blob', rebuilt: false };
   try {
@@ -147,7 +153,7 @@ export function blobSearch(f32, k = 8) {
       'SELECT COUNT(*) AS c, COALESCE(MAX(updated_at), 0) AS m, COALESCE(MAX(chunk_rowid), 0) AS r FROM memory_index_chunks WHERE embedding IS NOT NULL AND LENGTH(embedding) > 0',
     )
     .get();
-  const key = `${stat.c}:${stat.m}:${stat.r}`;
+  const key = `${dims}:${stat.c}:${stat.m}:${stat.r}`;
   if (!cache || cacheKey !== key) {
     const rows = h
       .prepare('SELECT chunk_rowid, embedding FROM memory_index_chunks WHERE embedding IS NOT NULL AND LENGTH(embedding) > 0')
