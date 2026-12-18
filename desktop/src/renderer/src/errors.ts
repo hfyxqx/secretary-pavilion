@@ -1,4 +1,4 @@
-import { el, esc, getSettings, saveSettings } from './shared.js';
+import { clipText, el, esc, getSettings, saveSettings } from './shared.js';
 import { button } from './ui.js';
 
 export type ErrorKind = 'offline' | 'auth' | 'client' | 'server' | 'network';
@@ -9,11 +9,6 @@ const MAX_RAW = 120;
 const NEXT_NETWORK = '确认代理地址填对了、并且它正在运行，然后重试。';
 const NEXT_SERVER = '稍等一会儿再重试。';
 const NEXT_CLIENT = '检查一下设置再试。';
-
-/** 截断过长的原始信息，截断时补「…」。 */
-function clampRaw(raw: string): string {
-  return raw.length > MAX_RAW ? `${raw.slice(0, MAX_RAW)}…` : raw;
-}
 
 /** 把「已发生的事 + 下一步」拼成一句完整的大白话，句末缺标点时补一个。 */
 function sentence(body: string, next: string): string {
@@ -27,15 +22,15 @@ function sentence(body: string, next: string): string {
 export function describeError(r: { ok: boolean; status: number; error?: string }): { kind: ErrorKind; text: string } {
   const raw = (r.error || '').trim();
   if (r.status === 0) {
-    return { kind: 'network', text: raw ? sentence(clampRaw(raw), NEXT_NETWORK) : '连不上代理。确认它正在运行后重试。' };
+    return { kind: 'network', text: raw ? sentence(clipText(raw, MAX_RAW), NEXT_NETWORK) : '连不上代理。确认它正在运行后重试。' };
   }
   if (r.status === 401 || r.status === 403) {
     return { kind: 'auth', text: '访问口令不对。去「设置」页改正口令（或到「远程访问」页生成一口令），保存后重连。' };
   }
   if (r.status >= 500) {
-    return { kind: 'server', text: sentence(raw ? `代理那边出错了：${clampRaw(raw)}` : `代理那边出错了（${r.status}）。`, NEXT_SERVER) };
+    return { kind: 'server', text: sentence(raw ? `代理那边出错了：${clipText(raw, MAX_RAW)}` : `代理那边出错了（${r.status}）。`, NEXT_SERVER) };
   }
-  return { kind: 'client', text: sentence(raw ? `请求没成功：${clampRaw(raw)}` : `请求没成功（${r.status}）。`, NEXT_CLIENT) };
+  return { kind: 'client', text: sentence(raw ? `请求没成功：${clipText(raw, MAX_RAW)}` : `请求没成功（${r.status}）。`, NEXT_CLIENT) };
 }
 
 export function errorState(r: { ok: boolean; status: number; error?: string }, retry?: () => void): HTMLElement {

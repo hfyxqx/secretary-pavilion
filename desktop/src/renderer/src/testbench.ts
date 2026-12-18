@@ -18,7 +18,13 @@ export function openTestbench(): void {
     }
     activeClose = null;
   }
-  const d = drawer('试一句');
+  let cleanupClosed: (() => void) | null = null;
+  const d = drawer('试一句', {
+    onClose: () => {
+      activeClose = null;
+      cleanupClosed?.();
+    },
+  });
   activeClose = d.close;
   const body = d.body;
 
@@ -38,6 +44,17 @@ export function openTestbench(): void {
   let lastError = '';
   let lastRawFirstLine = '';
   let assistantNode: HTMLElement | null = null;
+
+  cleanupClosed = () => {
+    if (activeStreamId) {
+      const id = activeStreamId;
+      activeStreamId = '';
+      void window.secretaryPavilion.stopStream(id);
+    }
+    stopStreamSub?.();
+    stopStreamSub = null;
+    running = false;
+  };
 
   body.appendChild(
     note('这里的对话会真的被记住（会写入代理会话与记忆）；验证完可以删掉这条会话。'),

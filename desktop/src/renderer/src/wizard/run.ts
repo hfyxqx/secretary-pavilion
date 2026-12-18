@@ -1,5 +1,6 @@
 import { api, el, esc } from '../shared.js';
 import { writeClipboard } from '../clipboard.js';
+import { button as uiButton, statusBox as uiStatusBox } from '../ui.js';
 
 export async function copyText(text: string): Promise<boolean> {
   return writeClipboard(text);
@@ -27,7 +28,7 @@ export function copyLine(label: string, value: string, note?: string): HTMLEleme
 }
 
 export function statusBox(kind: 'ok' | 'err' | 'waiting', text: string): HTMLElement {
-  return el('div', { class: `status-box ${kind}` }, esc(text));
+  return uiStatusBox(kind, text);
 }
 
 let activePoll: number | null = null;
@@ -85,11 +86,11 @@ export function stepActions(...nodes: HTMLElement[]): HTMLElement {
 }
 
 export function bigButton(label: string): HTMLButtonElement {
-  return el('button', { class: 'btn' }, esc(label));
+  return uiButton(label, 'primary');
 }
 
 export function ghostButton(label: string): HTMLButtonElement {
-  return el('button', { class: 'btn ghost' }, esc(label));
+  return uiButton(label, 'ghost');
 }
 
 export interface WizardClientConfig {

@@ -162,8 +162,8 @@ function normalizeNewlines(text: string): string {
   return String(text ?? '').replace(/\r\n?/g, '\n');
 }
 
-/** 就地反馈的还原计时器：连点只重置这一个（与 ui.ts#copyField 一致）。 */
-let copyRestore: number | null = null;
+/** 就地反馈的还原计时器：每个按钮各自计时，连点只重置自己（与 ui.ts#copyField 一致）。 */
+const copyRestoreTimers = new WeakMap<HTMLButtonElement, number>();
 
 /**
  * 复制到剪贴板：走统一的 clipboard 模块（file:// 下有 execCommand 兜底）。
@@ -179,12 +179,14 @@ function copyText(value: string, btn: HTMLButtonElement): void {
     // 就地反馈：按钮自己变成「已复制 ✓」，连点只重置那一个计时器。
     btn.textContent = '已复制 ✓';
     btn.dataset.copied = '1';
-    if (copyRestore) window.clearTimeout(copyRestore);
-    copyRestore = window.setTimeout(() => {
-      copyRestore = null;
+    const prevTimer = copyRestoreTimers.get(btn);
+    if (prevTimer !== undefined) window.clearTimeout(prevTimer);
+    const timer = window.setTimeout(() => {
+      copyRestoreTimers.delete(btn);
       btn.textContent = '复制这段';
       delete btn.dataset.copied;
     }, 1200);
+    copyRestoreTimers.set(btn, timer);
   });
 }
 

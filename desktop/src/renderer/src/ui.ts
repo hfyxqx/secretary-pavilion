@@ -24,17 +24,6 @@ export function card(title?: string): HTMLElement {
   return root;
 }
 
-export function section(title: string, collapsed = false): { root: HTMLElement; body: HTMLElement } {
-  const root = el('div', { class: `sect${collapsed ? ' collapsed' : ''}` });
-  // 标题是真 button：键盘可达、有焦点环；type="button" 防止它落在 <form> 里时误触发提交
-  const head = el('button', { class: 'sect-head', type: 'button' }, esc(title));
-  const body = el('div', { class: 'sect-body' });
-  head.addEventListener('click', () => root.classList.toggle('collapsed'));
-  root.appendChild(head);
-  root.appendChild(body);
-  return { root, body };
-}
-
 export function tile(
   label: string,
   value: string,
@@ -383,7 +372,7 @@ function watchOpener(opener: Element | null, onDetached: () => void): () => void
   };
 }
 
-export function drawer(title: string): { root: HTMLElement; body: HTMLElement; close(): void } {
+export function drawer(title: string, opts?: { onClose?: () => void }): { root: HTMLElement; body: HTMLElement; close(): void } {
   // 必须在加节点之前捕获：这一刻的 activeElement 才是打开它的那个按钮
   const opener = document.activeElement;
   const mask = el('div', { class: 'drawer-mask' });
@@ -406,6 +395,11 @@ export function drawer(title: string): { root: HTMLElement; body: HTMLElement; c
     root.remove();
     document.removeEventListener('keydown', onKey);
     restoreFocus(opener);
+    try {
+      opts?.onClose?.();
+    } catch {
+      // 关闭钩子出错不影响抽屉收尾
+    }
   };
   const onKey = (e: KeyboardEvent): void => {
     if (e.key === 'Escape') {

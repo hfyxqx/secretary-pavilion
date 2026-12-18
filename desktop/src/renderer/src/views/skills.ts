@@ -1,4 +1,4 @@
-import { api, el, esc, fmtTime } from '../shared.js';
+import { api, el, esc, fmtBytes, fmtTime } from '../shared.js';
 import { errorState } from '../errors.js';
 import {
   button,
@@ -70,13 +70,6 @@ const STATUS_META: Record<DeliveryStatus, { label: string; tone: Tone }> = {
   done: { label: '已送达', tone: 'ok' },
   failed: { label: '失败', tone: 'err' },
 };
-
-function fmtBytes(bytes?: number): string {
-  const n = Number(bytes) || 0;
-  if (n >= 1024 * 1024) return `${(n / 1024 / 1024).toFixed(n >= 10 * 1024 * 1024 ? 0 : 1)} MB`;
-  if (n >= 1024) return `${Math.round(n / 1024)} KB`;
-  return `${n} B`;
-}
 
 function fmtWhen(iso?: string | null): string {
   if (!iso) return '—';

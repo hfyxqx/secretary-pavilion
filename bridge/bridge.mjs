@@ -20,6 +20,37 @@ const VERSION = '1.0.0';
 const MAX_BODY_BYTES = 64 * 1024 * 1024;
 const MAX_EXEC_OUTPUT = 64 * 1024;
 
+/** 读取请求体并按真实字节数限流，避免多字节字符绕过按 UTF-16 长度计算的上限。 */
+function readBody(req, maxBytes) {
+  return new Promise((resolve, reject) => {
+    const chunks = [];
+    let size = 0;
+    let done = false;
+    req.on('data', (chunk) => {
+      if (done) return;
+      size += chunk.length;
+      if (size > maxBytes) {
+        done = true;
+        const err = new Error('payload too large');
+        err.code = 'TOO_LARGE';
+        reject(err);
+        return;
+      }
+      chunks.push(chunk);
+    });
+    req.on('end', () => {
+      if (done) return;
+      done = true;
+      resolve(Buffer.concat(chunks).toString('utf8'));
+    });
+    req.on('error', (err) => {
+      if (done) return;
+      done = true;
+      reject(err);
+    });
+  });
+}
+
 const DEFAULTS = {
   id: 'hand',
   name: '',
@@ -152,7 +183,12 @@ function nodeError(e) {
   return { code: e?.code || 'EIO', message: e?.message || String(e) };
 }
 
+const toolDefsCache = new WeakMap();
+
 export function toolDefs(cfg) {
+  const key = `${cfg?.remoteOnly === true}|${Boolean(cfg?.allowExec)}`;
+  const cached = cfg && typeof cfg === 'object' ? toolDefsCache.get(cfg) : null;
+  if (cached && cached.key === key) return cached.defs;
   if (cfg && cfg.remoteOnly === true) return [];
   const defs = [
     {
@@ -263,6 +299,7 @@ export function toolDefs(cfg) {
       },
     });
   }
+  if (cfg && typeof cfg === 'object') toolDefsCache.set(cfg, { key, defs });
   return defs;
 }
 
@@ -550,12 +587,13 @@ export async function callTool(cfg, name, args = {}, runtime = {}) {
     if (name === 'fs_list') {
       const abs = await resolveInRoots(cfg, args.path);
       const entries = await fs.readdir(abs, { withFileTypes: true });
-      const items = [];
-      for (const ent of entries) {
-        const full = path.join(abs, ent.name);
-        const st = await fs.stat(full).catch(() => null);
-        items.push({ name: ent.name, type: ent.isDirectory() ? 'dir' : 'file', size: st?.isFile() ? st.size : undefined });
-      }
+      const items = await Promise.all(
+        entries.map(async (ent) => {
+          if (ent.isDirectory()) return { name: ent.name, type: 'dir', size: undefined };
+          const st = await fs.stat(path.join(abs, ent.name)).catch(() => null);
+          return { name: ent.name, type: 'file', size: st?.isFile() ? st.size : undefined };
+        }),
+      );
       items.sort((a, b) => Number(b.type === 'dir') - Number(a.type === 'dir') || a.name.localeCompare(b.name));
       return toolOk({ path: abs, entries: items });
     }
@@ -1137,17 +1175,15 @@ export function createBridgeServer(overrides = {}, runtime = {}) {
       return;
     }
     if (url.pathname === '/bridge-component/update' && req.method === 'POST') {
-      let raw = '';
-      let tooBig = false;
-      for await (const chunk of req) {
-        raw += chunk;
-        if (raw.length > 4 * 1024 * 1024) {
-          tooBig = true;
-          break;
+      let raw;
+      try {
+        raw = await readBody(req, 4 * 1024 * 1024);
+      } catch (e) {
+        if (e?.code === 'TOO_LARGE') {
+          sendJson(413, { error: 'payload too large' });
+        } else {
+          sendJson(400, { error: 'invalid body' });
         }
-      }
-      if (tooBig) {
-        sendJson(413, { error: 'payload too large' });
         return;
       }
       let body = {};
@@ -1364,17 +1400,15 @@ export function createBridgeServer(overrides = {}, runtime = {}) {
       sendJson(404, { error: 'not found' });
       return;
     }
-    let raw = '';
-    let tooBig = false;
-    for await (const chunk of req) {
-      raw += chunk;
-      if (raw.length > MAX_BODY_BYTES) {
-        tooBig = true;
-        break;
+    let raw;
+    try {
+      raw = await readBody(req, MAX_BODY_BYTES);
+    } catch (e) {
+      if (e?.code === 'TOO_LARGE') {
+        sendJson(413, { error: 'payload too large' });
+      } else {
+        sendJson(400, { error: 'invalid body' });
       }
-    }
-    if (tooBig) {
-      sendJson(413, { error: 'payload too large' });
       return;
     }
     let parsed;

@@ -1,3 +1,5 @@
+import { clipText } from './shared.js';
+
 /** 夜间回路的 7 项任务元信息与结果摘要（概览页与夜间回路页共用）。 */
 
 export interface TaskMeta {
@@ -45,10 +47,6 @@ const SKIP_TEXT: Record<string, string> = {
 
 function arrLen(v: unknown): number {
   return Array.isArray(v) ? v.length : 0;
-}
-
-function clipText(text: string, max: number): string {
-  return text.length > max ? `${text.slice(0, max)}…` : text;
 }
 
 /** 结果 → 一句人话；没有结构化结果时返回空串。 */

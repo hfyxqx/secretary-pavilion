@@ -283,28 +283,42 @@ export async function listSessions() {
   } catch {
     return [];
   }
+  const loaded = await Promise.all(
+    files
+      .filter((f) => f.endsWith('.json'))
+      .map(async (f) => {
+        const id = f.replace(/\.json$/, '');
+        const cached = sessionCache.get(id);
+        if (cached) {
+          cacheSession(id, cached);
+          return cached;
+        }
+        const text = await readFileIfExists(path.join(SESSIONS_DIR, f));
+        if (!text) return null;
+        try {
+          const session = JSON.parse(text);
+          cacheSession(id, session);
+          return session;
+        } catch {
+          return null;
+        }
+      }),
+  );
   const out = [];
-  for (const f of files) {
-    if (!f.endsWith('.json')) continue;
-    const text = await readFileIfExists(path.join(SESSIONS_DIR, f));
-    if (!text) continue;
-    try {
-      const s = JSON.parse(text);
-      // 辅助会话（起标题/命令审批等客户端内部调用）不列入正常会话列表；文件保留
-      if (s.auxiliary === true) continue;
-      const firstUser = (s.messages || []).find((m) => m.role === 'user');
-      if (typeof firstUser?.content === 'string' && /^The following command was flagged\b/i.test(firstUser.content.trim())) continue;
-      out.push({
-        id: s.id,
-        createdAt: s.createdAt,
-        updatedAt: s.updatedAt,
-        messageCount: (s.messages || []).length,
-        ends: Object.keys(s.ends || {}),
-        lastUser: [...(s.messages || [])].reverse().find((m) => m.role === 'user')?.content?.slice(0, 80) || '',
-      });
-    } catch {
-      // skip broken files
-    }
+  for (const s of loaded) {
+    if (!s) continue;
+    // 辅助会话（起标题/命令审批等客户端内部调用）不列入正常会话列表；文件保留
+    if (s.auxiliary === true) continue;
+    const firstUser = (s.messages || []).find((m) => m.role === 'user');
+    if (typeof firstUser?.content === 'string' && /^The following command was flagged\b/i.test(firstUser.content.trim())) continue;
+    out.push({
+      id: s.id,
+      createdAt: s.createdAt,
+      updatedAt: s.updatedAt,
+      messageCount: (s.messages || []).length,
+      ends: Object.keys(s.ends || {}),
+      lastUser: [...(s.messages || [])].reverse().find((m) => m.role === 'user')?.content?.slice(0, 80) || '',
+    });
   }
   out.sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0));
   return out;

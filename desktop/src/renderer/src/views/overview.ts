@@ -27,10 +27,6 @@ function taskLabel(key: string): string {
   return taskMeta(key).label;
 }
 
-function clip(text: string, max: number): string {
-  return text.length > max ? `${text.slice(0, max)}…` : text;
-}
-
 /** 已连续运行：不到一小时用分钟，超过一小时用小时 */
 function uptimeText(seconds: number): string {
   const minutes = Math.floor(Math.max(0, Number(seconds) || 0) / 60);

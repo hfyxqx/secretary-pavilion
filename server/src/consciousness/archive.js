@@ -1,16 +1,11 @@
-import { createHash } from 'node:crypto';
 import zlib from 'node:zlib';
 import { getConfig } from '../config.js';
-import { createLogger } from '../util.js';
+import { createLogger, sha256 } from '../util.js';
 import * as db from './db.js';
 import * as nodes from './sessionNodes.js';
 import * as transcript from './transcript.js';
 
 const log = createLogger('consciousness:archive');
-
-function sha256(buf) {
-  return createHash('sha256').update(buf).digest('hex');
-}
 
 function encode(buf) {
   if (typeof zlib.zstdCompressSync === 'function') return { encoding: 'zstd', blob: zlib.zstdCompressSync(buf) };

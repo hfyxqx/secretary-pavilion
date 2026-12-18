@@ -778,7 +778,6 @@ export async function adminRoutes(req, res, url) {
     for (const [id, e] of Object.entries(registry.ends || {})) {
       ends[id] = { name: e.name, online: now - (e.lastSeen || 0) < 90000, lastSeen: e.lastSeen };
     }
-    const captures = await prompt.latestCaptures();
     const keeps = await prompt.latestKeeps();
     const info = await prompt.promptInfo();
     sendJSON(res, 200, {
@@ -787,9 +786,9 @@ export async function adminRoutes(req, res, url) {
       clients: registry.clients || {},
       authFails: getAuthFails(),
       captureEnds: Object.fromEntries(
-        Object.entries(captures).map(([end, rec]) => [
+        Object.entries(info.captures || {}).map(([end, rec]) => [
           end,
-          { hash: rec.hash, capturedAt: rec.capturedAt, length: rec.content.length },
+          { hash: rec.hash, capturedAt: rec.capturedAt, length: String(rec.content || '').length },
         ]),
       ),
       keepEnds: Object.keys(keeps),

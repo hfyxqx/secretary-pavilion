@@ -11,6 +11,7 @@ export async function skillsRoutes(req, res, url) {
     const skills = await scanShelf();
     const now = Date.now();
     const registry = getRegistry();
+    const mcpStatus = new Map(mcpHands.getMcpHandsStatus().map((h) => [h.id, h]));
     const ends = Object.entries(registry.ends || {})
       .map(([id, e]) => ({
         id,
@@ -20,7 +21,7 @@ export async function skillsRoutes(req, res, url) {
         // MCP 桥接已连接的端：技能传送直接走 install_skill，不再依赖端协议领取
         mcpConnected: mcpHands.isMcpHand(id),
         mcpConfigured: mcpHands.isMcpConfigured(id),
-        mcpStatus: (mcpHands.getMcpHandsStatus().find((h) => h.id === id) || {}).status || '',
+        mcpStatus: (mcpStatus.get(id) || {}).status || '',
         // 只聊天接入、从未走过端协议的端可能不支持 /v1/end/skills 领取
         endProtocol: Boolean(e.endProtocolAt) || e.nameSource === 'registered' || Array.isArray(registry.tools?.[id]),
       }))

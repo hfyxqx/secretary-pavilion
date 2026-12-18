@@ -250,23 +250,30 @@ export function renderEmbeddingPanel(cons: any, onSaved: () => void): HTMLElemen
     paintModels();
   };
 
+  let installPolling = false;
   const pollInstall = async (): Promise<void> => {
-    for (let i = 0; i < 120; i += 1) {
-      if (!root.isConnected) return;
-      await new Promise((resolve) => setTimeout(resolve, 1500));
-      const r = await api<EmbeddingRuntimePayload>('/v1/admin/embedding/status');
-      if (!r.ok || !r.data) continue;
-      runtime = r.data;
-      paintModels();
-      if (!runtime.install?.running) {
-        if (runtime.install?.ok) {
-          toast(`模型已安装：${runtime.install.modelId || runtime.install.model || ''}`);
-          onSaved();
-        } else if (runtime.install?.error) {
-          toast(`模型安装失败：${runtime.install.error}`, { error: true });
+    if (installPolling) return;
+    installPolling = true;
+    try {
+      for (let i = 0; i < 120; i += 1) {
+        if (!root.isConnected) return;
+        await new Promise((resolve) => setTimeout(resolve, 1500));
+        const r = await api<EmbeddingRuntimePayload>('/v1/admin/embedding/status');
+        if (!r.ok || !r.data) continue;
+        runtime = r.data;
+        paintModels();
+        if (!runtime.install?.running) {
+          if (runtime.install?.ok) {
+            toast(`模型已安装：${runtime.install.modelId || runtime.install.model || ''}`);
+            onSaved();
+          } else if (runtime.install?.error) {
+            toast(`模型安装失败：${runtime.install.error}`, { error: true });
+          }
+          return;
         }
-        return;
       }
+    } finally {
+      installPolling = false;
     }
   };
 

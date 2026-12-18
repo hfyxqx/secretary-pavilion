@@ -1,7 +1,7 @@
 import path from 'node:path';
 import { promises as fs } from 'node:fs';
 import crypto from 'node:crypto';
-import { createLogger, readFileIfExists, sha256 } from '../util.js';
+import { atomicWrite, createLogger, readFileIfExists, sha256 } from '../util.js';
 import * as store from './store.js';
 import * as vault from './vault.js';
 
@@ -53,12 +53,8 @@ export async function loadRegistry() {
 }
 
 async function writeRegistrySnapshot(map) {
-  const file = registryFile();
-  await fs.mkdir(path.dirname(file), { recursive: true });
   const lines = [...map.values()].map((o) => JSON.stringify(o)).join('\n') + (map.size ? '\n' : '');
-  const tmp = `${file}.${process.pid}.tmp`;
-  await fs.writeFile(tmp, lines, 'utf8');
-  await fs.rename(tmp, file);
+  await atomicWrite(registryFile(), lines);
 }
 
 async function scanVaultObjects() {

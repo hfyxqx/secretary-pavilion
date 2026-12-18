@@ -1,4 +1,4 @@
-import { api, el, esc, fmtTime } from '../shared.js';
+import { api, clipOneLine, el, esc, fmtTime } from '../shared.js';
 import {
   advanced,
   badge,
@@ -83,11 +83,6 @@ const PREVIEW_CHARS = 200;
 
 /* ---------- 小工具 ---------- */
 
-function clip(text: unknown, max: number): string {
-  const t = String(text ?? '').replace(/\s+/g, ' ').trim();
-  return t.length > max ? `${t.slice(0, max)}…` : t;
-}
-
 function prettyJson(raw: unknown): string {
   const t = String(raw ?? '').trim();
   if (!t) return '';
@@ -141,7 +136,7 @@ function toolBlock(call: ToolCall, time: string): { root: HTMLElement; setResult
     root: box,
     setResult(raw: string): void {
       const text = String(raw ?? '');
-      if (body) body.textContent = clip(text, PREVIEW_CHARS) || '（结果为空）';
+      if (body) body.textContent = clipOneLine(text, PREVIEW_CHARS) || '（结果为空）';
       resultPre.textContent = `结果：\n${prettyJson(text) || '（空）'}`;
     },
   };
@@ -356,7 +351,7 @@ export async function renderSessions(host: HTMLElement, opts?: { sessionId?: str
             style:
               'font-size:13px;line-height:1.45;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden',
           },
-          esc(clip(s.lastUser || s.id, 160)),
+          esc(clipOneLine(s.lastUser || s.id, 160)),
         ),
       );
       item.appendChild(
@@ -400,7 +395,7 @@ export async function renderSessions(host: HTMLElement, opts?: { sessionId?: str
     const sessionKey = data.meta?.sessionKey ?? item?.sessionKey ?? null;
     const messages = Array.isArray(session.messages) ? session.messages : [];
     const firstUser = messages.find((m) => m.role === 'user')?.content || '';
-    const title = clip(firstUser || item?.lastUser || id, 120);
+    const title = clipOneLine(firstUser || item?.lastUser || id, 120);
     const endIds = Object.keys(session.ends || {});
     const ends = endIds.length ? endIds : item?.ends || [];
 

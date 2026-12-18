@@ -515,8 +515,21 @@ export async function renderSettings(host: HTMLElement): Promise<void> {
   root.appendChild(pageHeader('设置', '管理端怎么连代理、外观、危险操作'));
 
   const statusHost = el('div');
+  let lastConnKey = '';
   // 顶栏每 15 秒刷新一次状态；这里只跟着重画这一行，自己不轮询。
-  offState = subscribe(() => statusHost.replaceChildren(connStatus()));
+  const paintConn = (): void => {
+    if (!statusHost.isConnected) {
+      offState?.();
+      offState = null;
+      lastConnKey = '';
+      return;
+    }
+    const st = getState();
+    const key = `${st.health === null}|${st.online}|${st.authFailed}|${getSettings().baseUrl || ''}`;
+    if (key === lastConnKey) return;
+    lastConnKey = key;
+    statusHost.replaceChildren(connStatus());
+  };
 
   root.appendChild(connCard(statusHost));
   root.appendChild(appearanceCard());
@@ -526,5 +539,8 @@ export async function renderSettings(host: HTMLElement): Promise<void> {
   root.appendChild(dangerSection());
 
   host.replaceChildren(root);
+  offState = subscribe(paintConn);
+  lastConnKey = '';
+  paintConn();
   await loadPaths(data.body);
 }

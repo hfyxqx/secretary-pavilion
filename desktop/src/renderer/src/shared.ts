@@ -1,5 +1,3 @@
-import { showToast } from './toast.js';
-
 export interface ProxySettings {
   baseUrl: string;
   token: string;
@@ -106,16 +104,27 @@ export function responseError(res: { data?: unknown; error?: string; status?: nu
   return `请求没成功（HTTP ${res.status ?? 0}）`;
 }
 
-/** @deprecated 新代码用 ui.ts#toast(message, opts)。 */
-export function toast(message: string, isError = false): void {
-  showToast(message, { error: isError });
-}
-
 export function el<K extends keyof HTMLElementTagNameMap>(tag: K, attrs: Record<string, string> = {}, html?: string): HTMLElementTagNameMap[K] {
   const node = document.createElement(tag);
   for (const [k, v] of Object.entries(attrs)) node.setAttribute(k, v);
   if (html !== undefined) node.innerHTML = html;
   return node;
+}
+
+export function clipText(text: string, max: number): string {
+  return text.length > max ? `${text.slice(0, max)}…` : text;
+}
+
+export function clipOneLine(text: unknown, max: number): string {
+  const t = String(text ?? '').replace(/\s+/g, ' ').trim();
+  return t.length > max ? `${t.slice(0, max)}…` : t;
+}
+
+export function fmtBytes(bytes?: number): string {
+  const n = Number(bytes) || 0;
+  if (n >= 1024 * 1024) return `${(n / 1024 / 1024).toFixed(n >= 10 * 1024 * 1024 ? 0 : 1)} MB`;
+  if (n >= 1024) return `${Math.round(n / 1024)} KB`;
+  return `${n} B`;
 }
 
 export function fmtTime(ts?: number): string {
@@ -131,13 +140,6 @@ export function esc(text: unknown): string {
     .replace(/</g, '&lt;')
     .replace(/>/g, '&gt;')
     .replace(/"/g, '&quot;');
-}
-
-export function page(title: string, sub: string): HTMLElement {
-  const wrap = el('div');
-  wrap.appendChild(el('h2', {}, title));
-  wrap.appendChild(el('p', { class: 'page-sub' }, sub));
-  return wrap;
 }
 
 export const CORE_FILES = ['SOUL.md', 'AGENTS.md', 'USER.md', 'MEMORY.md', 'DREAMS.md', 'tools.md'];

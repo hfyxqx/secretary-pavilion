@@ -1,4 +1,4 @@
-import { api, el, esc } from '../shared.js';
+import { api, el, esc, fmtBytes } from '../shared.js';
 import { collapseContext, lineDiff, renderDiff } from '../diff.js';
 import { bigButton, copyText, ghostButton, markStep, statusBox, stepActions, type WizardCtx } from './run.js';
 
@@ -94,13 +94,6 @@ const EDITOR_DOCS: Array<{ file: string; label: string }> = [
   { file: 'MEMORY.md', label: '长期记忆' },
   { file: 'tools.md', label: '软件提示词' },
 ];
-
-function fmtBytes(n?: number): string {
-  const v = Number(n) || 0;
-  if (v >= 1024 * 1024) return `${(v / 1024 / 1024).toFixed(1)} MB`;
-  if (v >= 1024) return `${Math.round(v / 1024)} KB`;
-  return `${v} B`;
-}
 
 function renderPreviewBlock(pv: PreviewItem, openByDefault: boolean): HTMLElement {
   const details = el('details', { class: 'imp-diff' }) as HTMLDetailsElement;

@@ -184,7 +184,8 @@ func serveForwards(ctx context.Context, s *tsnet.Server, file string) {
 					}
 				}
 				for k, f := range active {
-					if _, ok := desired[k]; !ok {
+					target, ok := desired[k]
+					if !ok || f.target != target {
 						_ = f.ln.Close()
 						delete(active, k)
 					}

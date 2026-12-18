@@ -139,7 +139,8 @@ async function currentHandBlock(endId, handCtx = null, clientToolNames = []) {
     .filter(Boolean)
     .slice(0, 40);
   const promptTools = extractPromptTools(promptText);
-  const mcpTools = (mcpHands.getMcpHandsStatus().find((h) => h.id === id) || {}).tools || [];
+  const hands = mcpHands.getMcpHandsStatus();
+  const mcpTools = (hands.find((h) => h.id === id) || {}).tools || [];
   const nativeTools = Array.from(
     new Set((Array.isArray(clientToolNames) ? clientToolNames : []).map((n) => String(n || '').trim()).filter(Boolean)),
   ).slice(0, 40);
@@ -184,8 +185,7 @@ async function currentHandBlock(endId, handCtx = null, clientToolNames = []) {
   lines.push(
     '- 代理上还可能挂着别的手（工具名带别的端 id 前缀，如 `hermes__…`、`operit__…`）：它们不属于当前这只手。只有用户本轮明确点名要操作那台设备时才可使用；普通对话不要调用别的手的工具，更不要拿别的手的 exec/echo 来试错或顶替失败的工具。',
   );
-  const others = mcpHands
-    .getMcpHandsStatus()
+  const others = hands
     .filter((h) => h && h.id !== id)
     .map((h) => {
       const local = mcpHands.isLocalConfiguredHand(h.id);

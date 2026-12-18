@@ -231,14 +231,13 @@ export async function openOriginal(hit) {
         .slice(0, 1);
       return { kind: 'session', sessionId: sid, deleted: true, archive: list[0] || null };
     }
-    const events = transcript
-      .eventsFor(sid)
-      .filter((e) => e.seq >= Number(hit.startLine) && e.seq <= Number(hit.endLine));
+    const allEvents = transcript.eventsFor(sid);
+    const events = allEvents.filter((e) => e.seq >= Number(hit.startLine) && e.seq <= Number(hit.endLine));
     return {
       kind: 'session',
       sessionId: sid,
       archived: Boolean(node?.archived_at),
-      events: events.length ? events : transcript.eventsFor(sid).slice(0, 50),
+      events: events.length ? events : allEvents.slice(0, 50),
     };
   }
   if (hit?.source === 'kb' && hit.rel) {
