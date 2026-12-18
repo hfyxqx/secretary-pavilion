@@ -61,9 +61,117 @@ export const PROXY_TOOL_DEFS = [
       },
     },
   },
+  {
+    type: 'function',
+    function: {
+      name: 'proxy__transfer_file',
+      description:
+        '在两只手之间传送文件（任意大小、二进制安全，代理内部按块搬运，不经过模型上下文）。把源手 fromEnd 上的文件按字节原样写到目标手 toEnd 的路径；自动建目标父目录并校验 sha256。传文件优先用它，不要自己写脚本/curl/分块。',
+      parameters: {
+        type: 'object',
+        properties: {
+          fromEnd: { type: 'string', description: '源手 id，例如 hermes（电脑本机）' },
+          fromPath: { type: 'string', description: '源手设备上的文件绝对路径' },
+          toEnd: { type: 'string', description: '目标手 id，例如 dsh-go（手机）' },
+          toPath: { type: 'string', description: '目标手设备上的目标绝对路径（含文件名）' },
+        },
+        required: ['fromEnd', 'fromPath', 'toEnd', 'toPath'],
+      },
+    },
+  },
 ];
 
-export async function executeProxyTool(name, args) {
+function shellQuoteArg(value, platform) {
+  const s = String(value ?? '');
+  if (!s) throw new Error('路径不能为空');
+  if (/[\r\n\0]/.test(s)) throw new Error('路径包含不允许的字符（换行/空字符）');
+  if (platform === 'win32') {
+    if (/["%]/.test(s)) throw new Error('Windows 路径不能包含双引号或 %');
+    return `"${s}"`;
+  }
+  return `'${s.replace(/'/g, `'\\''`)}'`;
+}
+
+function nodeEval(script, args, platform) {
+  const quoted = args.map((a) => shellQuoteArg(a, platform)).join(' ');
+  return `node -e "${script}"${quoted ? ` ${quoted}` : ''}`;
+}
+
+function handPlatform(handId) {
+  // 延迟 import 避免循环依赖
+  return import('./mcpHands.js').then((mcp) => {
+    const h = (mcp.getMcpHandsStatus() || []).find((x) => String(x.id || '').toLowerCase() === handId);
+    const p = String(h?.bridgeHealth?.platform || '').toLowerCase();
+    if (p) return p;
+    return process.platform;
+  });
+}
+
+async function handExec(handId, command, timeoutMs = 60000) {
+  const mcp = await import('./mcpHands.js');
+  const res = await mcp.callMcpTool(handId, 'exec', { command, timeoutMs });
+  if (!res.ok) throw new Error(res.error || 'exec 失败');
+  const r = res.result || {};
+  if (r.code !== 0) {
+    const detail = String(r.stderr || r.error || r.stdout || '').trim().slice(0, 300);
+    throw new Error(`在 ${handId} 上执行失败（code=${r.code}）${detail ? `：${detail}` : ''}`);
+  }
+  return String(r.stdout || '');
+}
+
+async function transferFile(args, ctx = {}) {
+  const fromEnd = String(args?.fromEnd || '').trim().toLowerCase();
+  const toEnd = String(args?.toEnd || '').trim().toLowerCase();
+  const fromPath = String(args?.fromPath || '').trim();
+  const toPath = String(args?.toPath || '').trim();
+  if (!fromEnd || !toEnd || !fromPath || !toPath) return { ok: false, error: '缺少 fromEnd/fromPath/toEnd/toPath' };
+  const allowed = ctx?.allowedHands instanceof Set ? ctx.allowedHands : new Set(Array.isArray(ctx?.allowedHands) ? ctx.allowedHands : []);
+  if (allowed.size && (!allowed.has(fromEnd) || !allowed.has(toEnd))) {
+    return { ok: false, error: `本轮未授权跨手传文件：需要用户点名涉及的手（${fromEnd} / ${toEnd}）` };
+  }
+  const fromPlat = await handPlatform(fromEnd);
+  const toPlat = await handPlatform(toEnd);
+  // 源输出受桥接 exec 64KB 截断限制；目标 Windows 命令行上限约 8KB，需更小块
+  const chunkRaw = toPlat === 'win32' ? 3000 : 45000;
+  const statScript = "const fs=require('fs');process.stdout.write(String(fs.statSync(process.argv[1]).size))";
+  const readScript =
+    "const fs=require('fs');const fd=fs.openSync(process.argv[1],'r');const len=+process.argv[3];const b=Buffer.alloc(len);const n=fs.readSync(fd,b,0,len,+process.argv[2]);fs.closeSync(fd);process.stdout.write(b.subarray(0,n).toString('base64'))";
+  const initScript =
+    "const fs=require('fs');const p=require('path');fs.mkdirSync(p.dirname(process.argv[1]),{recursive:true});fs.writeFileSync(process.argv[1],Buffer.alloc(0))";
+  const appendScript =
+    "const fs=require('fs');const fd=fs.openSync(process.argv[1],'a');fs.writeSync(fd,Buffer.from(process.argv[2],'base64'));fs.closeSync(fd)";
+  const hashScript =
+    "const fs=require('fs');const c=require('crypto');process.stdout.write(c.createHash('sha256').update(fs.readFileSync(process.argv[1])).digest('hex'))";
+  try {
+    const sizeText = (await handExec(fromEnd, nodeEval(statScript, [fromPath], fromPlat), 30000)).trim();
+    const total = Number(sizeText);
+    if (!Number.isFinite(total) || total < 0) return { ok: false, error: `读取源文件大小失败: ${sizeText.slice(0, 120)}` };
+    await handExec(toEnd, nodeEval(initScript, [toPath], toPlat), 30000);
+    let offset = 0;
+    let chunks = 0;
+    while (offset < total) {
+      const len = Math.min(chunkRaw, total - offset);
+      const b64 = (await handExec(fromEnd, nodeEval(readScript, [fromPath, String(offset), String(len)], fromPlat), 60000)).replace(/\s+/g, '');
+      if (!b64) return { ok: false, error: `源文件在偏移 ${offset} 读取为空` };
+      await handExec(toEnd, nodeEval(appendScript, [toPath, b64], toPlat), 60000);
+      offset += len;
+      chunks += 1;
+    }
+    const [fromHash, toHash] = await Promise.all([
+      handExec(fromEnd, nodeEval(hashScript, [fromPath], fromPlat), 60000),
+      handExec(toEnd, nodeEval(hashScript, [toPath], toPlat), 60000),
+    ]);
+    const sha = fromHash.trim();
+    if (sha !== toHash.trim()) {
+      return { ok: false, error: `传完后 sha256 不一致（源 ${sha.slice(0, 12)}… / 目标 ${toHash.trim().slice(0, 12)}…），文件可能不完整` };
+    }
+    return { ok: true, fromEnd, fromPath, toEnd, toPath, bytes: total, chunks, sha256: sha };
+  } catch (e) {
+    return { ok: false, error: e.message || String(e) };
+  }
+}
+
+export async function executeProxyTool(name, args, ctx = {}) {
   const identity = await import('./identity.js');
   const memory = await import('./memory/engine.js');
   const notes = await import('./memory/notes.js');
@@ -84,6 +192,8 @@ export async function executeProxyTool(name, args) {
       const ok = await notes.appendNote(args?.text, { source: 'agent' });
       return { ok };
     }
+    case 'proxy__transfer_file':
+      return await transferFile(args, ctx);
     default:
       return { ok: false, error: `未知代理工具: ${name}` };
   }

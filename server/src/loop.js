@@ -673,7 +673,7 @@ export async function handleChat(req, res, body) {
         if (sse) sse.commentEvent({ type: 'tool_start', callId: call.id, end: 'proxy', tool: call.function.name });
         let result;
         try {
-          result = await executeProxyTool(call.function.name, args);
+          result = await executeProxyTool(call.function.name, args, { endId, allowedHands: allowedHandSet });
         } catch (e) {
           result = { ok: false, error: e.message };
         }
