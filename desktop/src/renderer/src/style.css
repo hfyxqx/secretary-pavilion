@@ -1987,13 +1987,14 @@ html[data-theme='dark'] {
 @keyframes pageEmanate {
   0% {
     opacity: 0;
-    clip-path: ellipse(30% 44% at var(--nav-origin-x) var(--nav-origin-y));
-    transform: perspective(1400px) rotateY(-6deg) scaleY(0.94) translateX(-12px);
+    /* 只有左侧上下两个边角先收成弧形，像从侧栏点击处撑开的大括号 */
+    clip-path: inset(0 round 64px 0 0 64px / 72px 0 0 72px);
+    transform: perspective(1400px) rotateY(-4deg) scaleY(0.955) translateX(-8px);
   }
   55% { opacity: 0.88; }
   100% {
     opacity: 1;
-    clip-path: ellipse(190% 190% at var(--nav-origin-x) var(--nav-origin-y));
+    clip-path: inset(0 round 0 0 0 0 / 0 0 0 0);
     transform: none;
   }
 }
