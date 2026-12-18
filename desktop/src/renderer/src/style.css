@@ -1,21 +1,22 @@
 :root {
-  --bg: #ffffff;
-  --surface: #f7f8fb;
-  --surface-2: #eff2f7;
-  --canvas: #f2f4f9;
-  --line: #e3e7ef;
-  --line-strong: #cfd6e3;
-  --text: #1b2333;
-  --text-2: #5b6478;
-  --muted: #7c869b;
+  /* 浅色：暖调纸感底，避免大面积纯白刺眼 */
+  --bg: #f7f5f0;
+  --surface: #f1eee7;
+  --surface-2: #e7e2d8;
+  --canvas: #e9e4da;
+  --line: #ddd7cb;
+  --line-strong: #c2bbac;
+  --text: #26231e;
+  --text-2: #56514a;
+  --muted: #6b665c;
   --accent: #3f7cff;
-  --accent-soft: #eaf1ff;
-  --ok: #17a56b;
-  --ok-soft: #e7f7ef;
-  --warn: #d98a1c;
-  --warn-soft: #fdf3e3;
-  --err: #dc4c5b;
-  --err-soft: #fdecee;
+  --accent-soft: #e8edf8;
+  --ok: #14875a;
+  --ok-soft: #e1f0e6;
+  --warn: #b97612;
+  --warn-soft: #f7ecd8;
+  --err: #c8424f;
+  --err-soft: #f7e5e4;
   --focus: #3f7cff;
   --radius-sm: 8px;
   --radius: 12px;
@@ -35,7 +36,7 @@
   --fs-20: 20px;
   --fs-24: 24px;
   /* —— 质感：三层阴影（1 静置 / 2 浮起 / 3 浮层） —— */
-  --shadow-rgb: 18, 28, 45;
+  --shadow-rgb: 52, 43, 30;
   --shadow-1: 0 1px 2px rgba(var(--shadow-rgb), 0.08), 0 6px 16px rgba(var(--shadow-rgb), 0.05);
   --shadow-2: 0 8px 24px rgba(var(--shadow-rgb), 0.12), 0 2px 4px rgba(var(--shadow-rgb), 0.08);
   --shadow-3: 0 12px 32px rgba(var(--shadow-rgb), 0.18), 0 2px 6px rgba(var(--shadow-rgb), 0.08);
@@ -49,7 +50,7 @@
   --press: rgba(var(--shadow-rgb), 0.08);
   --accent-ink: #2f66e0;
   --accent-rgb: 63, 124, 255;
-  --ink: #1b2333;
+  --ink: #26231e;
   --on-ink: #ffffff;
 
   /* —— 动效：只有三档，且只在状态变化时发生 —— */

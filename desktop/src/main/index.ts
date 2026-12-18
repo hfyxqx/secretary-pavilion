@@ -24,7 +24,7 @@ const streamControllers = new Map<string, AbortController>();
 // 原生窗口装饰色（窗口底色 + 标题栏覆盖层/caption 按钮）：渲染端是主题的唯一真相，
 // 主进程只在创建时按系统明暗预置一份、之后等渲染端上报（见下方 `theme:native`）。
 const NATIVE_THEME = {
-  light: { background: '#ffffff', overlay: '#ffffff', symbolColor: '#4a5568' },
+  light: { background: '#f7f5f0', overlay: '#f7f5f0', symbolColor: '#4a463f' },
   dark: { background: '#151a23', overlay: '#151a23', symbolColor: '#e6eaf2' },
 } as const;
 
