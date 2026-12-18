@@ -84,7 +84,7 @@ function navigate(key: PageKey, opts?: PageOpts): void {
   if (old && old.classList.contains('page-enter') && !reduce) {
     // 旧页先轻轻退场（140ms），再挂新页；不把空白画布直接露出来
     old.classList.add('page-leaving');
-    old.classList.toggle('leave-down', dir === 'flow-up');
+    old.classList.toggle('leave-back', dir === 'flow-up');
     window.setTimeout(mount, 140);
   } else {
     mount();

@@ -1985,23 +1985,23 @@ html[data-theme='dark'] {
 
 /* ---------- 页面进入动效与配图位 ---------- */
 @keyframes pageFlowDown {
-  0% { opacity: 0; transform: translateY(26px) scale(0.995); }
+  0% { opacity: 0; transform: translateX(-30px) scale(0.995); }
   100% { opacity: 1; transform: none; }
 }
 
 @keyframes pageFlowUp {
-  0% { opacity: 0; transform: translateY(-20px) scale(0.995); }
+  0% { opacity: 0; transform: translateX(30px) scale(0.995); }
   100% { opacity: 1; transform: none; }
 }
 
-@keyframes pageLeaveUp {
+@keyframes pageLeaveForward {
   0% { opacity: 1; transform: none; }
-  100% { opacity: 0; transform: translateY(-10px) scale(0.997); }
+  100% { opacity: 0; transform: translateX(14px) scale(0.997); }
 }
 
-@keyframes pageLeaveDown {
+@keyframes pageLeaveBack {
   0% { opacity: 1; transform: none; }
-  100% { opacity: 0; transform: translateY(10px) scale(0.997); }
+  100% { opacity: 0; transform: translateX(-14px) scale(0.997); }
 }
 
 @keyframes flowBar {
@@ -2017,8 +2017,8 @@ html[data-theme='dark'] {
 }
 .page-enter.flow-down { animation: pageFlowDown 640ms cubic-bezier(0.22, 0.68, 0.32, 1) both; }
 .page-enter.flow-up { animation: pageFlowUp 640ms cubic-bezier(0.22, 0.68, 0.32, 1) both; }
-.page-enter.page-leaving { pointer-events: none; animation: pageLeaveUp 140ms ease-in both; }
-.page-enter.page-leaving.leave-down { animation-name: pageLeaveDown; }
+.page-enter.page-leaving { pointer-events: none; animation: pageLeaveForward 140ms ease-in both; }
+.page-enter.page-leaving.leave-back { animation-name: pageLeaveBack; }
 .page-enter.page-leaving::before { animation: none; opacity: 0; }
 
 /* 换页时在内容顶端扫过一条淡墨色光线，然后消失 */
