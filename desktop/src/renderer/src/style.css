@@ -2008,7 +2008,7 @@ html[data-theme='dark'] {
   position: relative;
 }
 .page-enter.is-entering {
-  animation: pageEmanate 880ms cubic-bezier(0.22, 0.61, 0.36, 1) both;
+  animation: pageEmanate 980ms cubic-bezier(0.22, 0.61, 0.36, 1) both;
 }
 .page-enter.page-leaving {
   pointer-events: none;

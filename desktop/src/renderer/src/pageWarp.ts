@@ -7,7 +7,7 @@ const SVG_NS = 'http://www.w3.org/2000/svg';
 const XLINK_NS = 'http://www.w3.org/1999/xlink';
 const FILTER_ID = 'sp-page-warp';
 const MAP_RES = 96;
-const MAX_SCALE = 72;
+const MAX_SCALE = 140;
 
 let svgHost: SVGSVGElement | null = null;
 let feMap: SVGFEImageElement | null = null;
@@ -78,10 +78,10 @@ function buildMapUrl(centerY: number): string {
     const v = (py + 0.5) / size;
     for (let px = 0; px < size; px += 1) {
       const u = (px + 0.5) / size;
-      // 左侧最强，到内容宽度约一半时衰减为 0，中右侧完全不变形
-      const fx = u < 0.54 ? Math.pow(1 - u / 0.54, 1.55) : 0;
-      const dx = clamp(fx * 0.55, -1, 1);
-      const dy = clamp((v - centerY) * 2.1 * fx, -1, 1);
+      // 左侧最强，到内容宽度约 55% 时衰减为 0，中右侧完全不变形
+      const fx = u < 0.55 ? Math.pow(1 - u / 0.55, 1.5) : 0;
+      const dx = clamp(fx * 0.2, -1, 1);
+      const dy = clamp((v - centerY) * 2.6 * fx, -1, 1);
       const o = (py * size + px) * 4;
       data[o] = Math.round(128 + 127 * dx);
       data[o + 1] = Math.round(128 + 127 * dy);
@@ -105,7 +105,7 @@ function cancelWarp(): void {
 }
 
 /** 在 wrap 上播放一次左侧局部弯曲（约 0.9s 缓动拉直）。 */
-export function playPageWarp(wrap: HTMLElement, centerRatio: number, durationMs = 900): void {
+export function playPageWarp(wrap: HTMLElement, centerRatio: number, durationMs = 1050): void {
   cancelWarp();
   if (!ensureFilter() || !feMap || !feDisp) return;
   const centerY = clamp(centerRatio, 0.12, 0.88);
@@ -120,7 +120,8 @@ export function playPageWarp(wrap: HTMLElement, centerRatio: number, durationMs 
   const step = (now: number): void => {
     if (activeWrap !== wrap) return;
     const t = Math.min(1, (now - start) / durationMs);
-    const eased = 1 - Math.pow(1 - t, 3);
+    // smoothstep：前段保持弯曲态，后段再慢慢拉直
+    const eased = t * t * (3 - 2 * t);
     feDisp!.setAttribute('scale', (MAX_SCALE * (1 - eased)).toFixed(2));
     if (t < 1) {
       rafId = window.requestAnimationFrame(step);
