@@ -78,6 +78,10 @@ func main() {
 			log.Printf("%s", msg)
 		},
 	}
+	// Android proot/容器里默认的 netns 网卡拨号器会卡住控制面连接；client 模式改用普通拨号器。
+	if mode == "client" {
+		s.SystemDial = (&net.Dialer{Timeout: 10 * time.Second}).DialContext
+	}
 	defer s.Close()
 
 	ctx, cancel := context.WithCancel(context.Background())

@@ -43,7 +43,7 @@ export async function tailnetRemoteHost() {
   const fromEnv = String(process.env.SECRETARY_TSNET_REMOTE || '').trim();
   if (fromEnv) return fromEnv;
   try {
-    const access = await import('../access.js');
+    const access = await import('./access.js');
     const st = await access.accessStatus();
     return String(st?.tailscale?.ip || st?.tailscale?.dnsName || '').trim();
   } catch {
