@@ -94,7 +94,10 @@ function allowedHandsFromUser(endId, userText) {
     if (id === 'desktop') aliases.push('openclaw');
     addCandidate(id, aliases);
   }
-  for (const h of mcp.getMcpHandsStatus()) addCandidate(h.id, [h.name || '']);
+  for (const h of mcp.getMcpHandsStatus()) {
+    const localAliases = mcp.isLocalConfiguredHand(h.id) ? ['电脑', '电脑端', '本机', 'pc'] : [];
+    addCandidate(h.id, [h.name || '', ...localAliases]);
+  }
   const out = [];
   for (const [id, names] of candidates) {
     for (const name of names) {

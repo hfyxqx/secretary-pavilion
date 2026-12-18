@@ -184,6 +184,19 @@ async function currentHandBlock(endId, handCtx = null, clientToolNames = []) {
   lines.push(
     '- 代理上还可能挂着别的手（工具名带别的端 id 前缀，如 `hermes__…`、`operit__…`）：它们不属于当前这只手。只有用户本轮明确点名要操作那台设备时才可使用；普通对话不要调用别的手的工具，更不要拿别的手的 exec/echo 来试错或顶替失败的工具。',
   );
+  const others = mcpHands
+    .getMcpHandsStatus()
+    .filter((h) => h && h.id !== id)
+    .map((h) => {
+      const local = mcpHands.isLocalConfiguredHand(h.id);
+      const namePart = h.name && h.name !== h.id ? `（${h.name}）` : '';
+      return `${h.id}${namePart}${local ? '·在电脑本机，用户说“电脑/电脑端/本机”即指它' : ''}`;
+    });
+  if (others.length) {
+    lines.push(
+      `- 当前还挂着的其他手：${others.join('、')}。用户本轮明确点名某只手（或说“电脑/本机”指向电脑本机那只手）时，它的工具会直接出现在本次 tools 里（如 \`hermes__fs_list\`、\`hermes__exec\`）；出现后直接用工具调用，不要自己 curl/猜 IP/连网去碰那台设备。`,
+    );
+  }
   lines.push(
     '- 如果当前客户端提示词/已激活包提供本地工具（包括 `包名:工具名` 形式，如 `Automatic_ui_base:list_windows`）或 XML 调用约定，它们属于当前这只手的本地工具：用正文里的 XML `<tool name="…">` 让客户端执行，不要发成原生 tool_calls。',
   );

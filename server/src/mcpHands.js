@@ -467,6 +467,20 @@ export function isMcpConfigured(id) {
   return Boolean(specById(id));
 }
 
+/** 该手配置的桥接地址是否在本机（电脑本机跑着的 agent 软件）。 */
+export function isLocalConfiguredHand(id) {
+  const target = safeId(id);
+  const list = Array.isArray(getConfig().mcpHands) ? getConfig().mcpHands : [];
+  const raw = list.find((x) => x && safeId(x.id) === target);
+  if (!raw) return false;
+  try {
+    const u = new URL(String(raw.url || raw.remoteUrl || ''));
+    return ['127.0.0.1', 'localhost', '::1', '[::1]'].includes(u.hostname);
+  } catch {
+    return false;
+  }
+}
+
 export function hasMcpTool(handId, toolName) {
   const h = hands.get(safeId(handId));
   return h?.status === 'connected' && h.toolMap.has(toolName);
