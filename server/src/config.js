@@ -9,7 +9,9 @@ export const REPO_ROOT = path.resolve(SERVER_ROOT, '..');
 export const DATA_DIR = process.env.INTELLIGENT_PROXY_DATA
   ? path.resolve(process.env.INTELLIGENT_PROXY_DATA)
   : path.join(REPO_ROOT, 'data');
-export const CONFIG_FILE = path.join(SERVER_ROOT, 'config.json');
+export const CONFIG_FILE = process.env.SECRETARY_CONFIG_FILE
+  ? path.resolve(process.env.SECRETARY_CONFIG_FILE)
+  : path.join(SERVER_ROOT, 'config.json');
 
 export const DEFAULTS = {
   host: '0.0.0.0',

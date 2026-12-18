@@ -6,6 +6,8 @@ import { mkdtempSync } from 'node:fs';
 export function useTempData() {
   const dir = mkdtempSync(path.join(os.tmpdir(), 'secretary-pavilion-test-'));
   process.env.INTELLIGENT_PROXY_DATA = dir;
+  // 测试的 updateConfig 只能写临时配置，绝不能覆盖真实 server/config.json
+  process.env.SECRETARY_CONFIG_FILE = path.join(dir, 'config.json');
   process.env.SECRETARY_VEC_AUTOFETCH = '0'; // 测试期间不触发向量扩展的网络下载
   return dir;
 }
