@@ -1987,15 +1987,15 @@ html[data-theme='dark'] {
 @keyframes pageEmanate {
   0% {
     opacity: 0;
-    /* 只有左侧上下两个边角先收成弧形，像从侧栏点击处撑开的大括号 */
-    clip-path: inset(0 round 64px 0 0 64px / 72px 0 0 72px);
-    transform: perspective(1400px) rotateY(-4deg) scaleY(0.955) translateX(-8px);
+    /* 文字/内容从点击的侧栏项位置带一点透视弯曲展开，再慢慢拉直 */
+    transform: perspective(900px) rotateY(-9deg) rotateX(2.5deg) scaleY(0.945) translateX(-8px);
+    filter: blur(1.5px);
   }
-  55% { opacity: 0.88; }
+  55% { opacity: 0.9; }
   100% {
     opacity: 1;
-    clip-path: inset(0 round 0 0 0 0 / 0 0 0 0);
-    transform: none;
+    transform: perspective(900px) rotateY(0deg) rotateX(0deg) scaleY(1) translateX(0);
+    filter: blur(0);
   }
 }
 
