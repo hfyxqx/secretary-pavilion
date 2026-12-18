@@ -77,8 +77,9 @@ function navigate(key: PageKey, opts?: PageOpts, navOrigin?: NavOrigin): void {
     // 每页包一层 .page-enter：换页动画挂在这层上，页面自己拿到的 host 也是它。
     // 引导、代理未启动、口令不对和开机加载屏仍直接用 #main，不套这一层。
     const wrap = document.createElement('div');
-    wrap.className = 'page-enter';
+    wrap.className = 'page-enter is-entering';
     host.replaceChildren(wrap);
+    window.setTimeout(() => wrap.classList.remove('is-entering'), 1150);
 
     // 展开原点 = 点击的侧栏项（程序跳转时取当前侧栏高亮项），相对页面左上角
     let origin = navOrigin;
@@ -104,7 +105,7 @@ function navigate(key: PageKey, opts?: PageOpts, navOrigin?: NavOrigin): void {
   if (old && old.classList.contains('page-enter') && !reduce) {
     // 旧页先轻轻退场（140ms），再挂新页；不把空白画布直接露出来
     old.classList.add('page-leaving');
-    window.setTimeout(mount, 140);
+    window.setTimeout(mount, 160);
   } else {
     mount();
   }

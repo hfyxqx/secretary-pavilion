@@ -146,7 +146,7 @@ export function renderNav(host: HTMLElement, current: PageKey, onSelect: (k: Pag
     void glider.offsetHeight;
     glider.classList.add('gliding');
     requestAnimationFrame(() => place(targetTop, targetH));
-    window.setTimeout(() => glider.classList.remove('gliding'), 560);
+    window.setTimeout(() => glider.classList.remove('gliding'), 900);
   } else {
     place(targetTop, targetH);
   }

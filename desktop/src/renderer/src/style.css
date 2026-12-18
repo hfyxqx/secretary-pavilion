@@ -204,7 +204,7 @@ body::after {
   pointer-events: none;
 }
 .nav-glider.gliding {
-  transition: top 340ms cubic-bezier(0.3, 1.28, 0.55, 1), height 240ms cubic-bezier(0.3, 1, 0.6, 1);
+  transition: top 600ms cubic-bezier(0.25, 1.08, 0.4, 1), height 420ms cubic-bezier(0.25, 1, 0.5, 1);
 }
 
 .nav-group-label {
@@ -245,11 +245,11 @@ body::after {
 }
 
 #nav button.nav-arrived .ico {
-  animation: navIconPop 420ms var(--ease) both;
+  animation: navIconPop 640ms var(--ease) both;
 }
 
 #nav button.nav-arrived .nav-label {
-  animation: navLabelIn 300ms var(--ease) both;
+  animation: navLabelIn 440ms var(--ease) both;
 }
 
 @keyframes navIconPop {
@@ -1985,9 +1985,17 @@ html[data-theme='dark'] {
 
 /* ---------- 页面进入动效与配图位 ---------- */
 @keyframes pageEmanate {
-  0% { opacity: 0; transform: scale(0.955) translateX(-10px); }
-  55% { opacity: 0.86; }
-  100% { opacity: 1; transform: none; }
+  0% {
+    opacity: 0;
+    clip-path: ellipse(30% 44% at var(--nav-origin-x) var(--nav-origin-y));
+    transform: perspective(1400px) rotateY(-6deg) scaleY(0.94) translateX(-12px);
+  }
+  55% { opacity: 0.88; }
+  100% {
+    opacity: 1;
+    clip-path: ellipse(190% 190% at var(--nav-origin-x) var(--nav-origin-y));
+    transform: none;
+  }
 }
 
 @keyframes pageLeave {
@@ -2007,11 +2015,13 @@ html[data-theme='dark'] {
   max-width: 1080px;
   position: relative;
   transform-origin: var(--nav-origin-x) var(--nav-origin-y);
-  animation: pageEmanate 680ms cubic-bezier(0.22, 0.68, 0.32, 1) both;
+}
+.page-enter.is-entering {
+  animation: pageEmanate 980ms cubic-bezier(0.22, 0.61, 0.36, 1) both;
 }
 .page-enter.page-leaving {
   pointer-events: none;
-  animation: pageLeave 140ms ease-in both;
+  animation: pageLeave 160ms ease-in both;
 }
 
 /* 新页从点击的侧栏项位置微微展开；该处同时晕开一团淡墨青柔光再消散 */
@@ -2029,7 +2039,7 @@ html[data-theme='dark'] {
   );
   opacity: 0;
   z-index: 6;
-  animation: originFlare 900ms cubic-bezier(0.22, 0.68, 0.32, 1) both;
+  animation: originFlare 1050ms cubic-bezier(0.22, 0.61, 0.36, 1) both;
 }
 .page-enter.page-leaving::before {
   animation: none;
