@@ -31,7 +31,15 @@ function configuredHands() {
     const id = safeId(raw.id);
     if (!id || seen.has(id)) continue;
     const urls = [];
-    for (const cand of [raw.remoteUrl, raw.url]) {
+    let remoteUrl = '';
+    if (String(raw.remoteUrl || '').trim()) {
+      try {
+        remoteUrl = handUrl(raw.remoteUrl);
+      } catch {
+        // ignore malformed url
+      }
+    }
+    for (const cand of [remoteUrl, raw.url]) {
       if (!String(cand || '').trim()) continue;
       try {
         const u = handUrl(cand);
@@ -47,6 +55,7 @@ function configuredHands() {
       name: String(raw.name || id),
       url: urls[0],
       urls,
+      remoteUrl,
       token: String(raw.token || ''),
       timeoutMs: Math.max(1000, Number(raw.timeoutMs) || 0),
     });
@@ -180,6 +189,9 @@ export async function refreshBridgeHealths() {
       if (!h || h.status !== 'connected') return;
       const health = await fetchBridgeHealth(spec, h.activeUrl || spec.url);
       if (health) h.bridgeHealth = health;
+      if (spec.remoteUrl && h.activeUrl !== spec.remoteUrl && health?.tsnetMobile?.ready === true) {
+        await connectHand(spec);
+      }
     }),
   );
 }
@@ -193,33 +205,49 @@ export async function connectHand(spec) {
   hands.set(id, cur);
   const urls = Array.isArray(spec.urls) && spec.urls.length ? spec.urls : [spec.url];
   let lastErr = '';
-  for (const url of urls) {
+
+  const attempt = async (url) => {
+    const view = { ...cur, activeUrl: url, sessionId: '' };
+    const init = await rpc(view, spec, 'initialize', {
+      protocolVersion: '2025-03-26',
+      capabilities: {},
+      clientInfo: { name: 'secretary-pavilion', version: '1.0.0' },
+    }, { timeoutMs: Math.min(4000, rpcTimeout(spec)) });
+    await rpc(view, spec, 'notifications/initialized', undefined, { notification: true, timeoutMs: 4000 }).catch(() => {});
+    const listed = await rpc(view, spec, 'tools/list', {}, { timeoutMs: 8000 });
+    const tools = (Array.isArray(listed?.tools) ? listed.tools : [])
+      .filter((t) => t && typeof t.name === 'string' && t.name.trim())
+      .map((t) => ({
+        name: String(t.name).trim(),
+        description: String(t.description || ''),
+        inputSchema: t.inputSchema && typeof t.inputSchema === 'object' ? t.inputSchema : { type: 'object', properties: {} },
+      }));
+    const health = await fetchBridgeHealth(spec, url);
     cur.activeUrl = url;
-    cur.sessionId = '';
+    cur.sessionId = view.sessionId || '';
+    cur.tools = tools;
+    cur.toolMap = new Map(tools.map((t) => [t.name, t]));
+    cur.serverInfo = init?.serverInfo || null;
+    cur.bridgeHealth = health;
+    cur.status = 'connected';
+    cur.connectedAt = Date.now();
+    cur.lastError = '';
+    log.info(`MCP 手 ${id} 已连接（${tools.length} 个工具）${cur.serverInfo?.name ? ` · ${cur.serverInfo.name}` : ''}`);
+    return { ok: true, tools: tools.length };
+  };
+
+  for (const url of urls) {
     try {
-      const init = await rpc(cur, spec, 'initialize', {
-        protocolVersion: '2025-03-26',
-        capabilities: {},
-        clientInfo: { name: 'secretary-pavilion', version: '1.0.0' },
-      }, { timeoutMs: Math.min(4000, rpcTimeout(spec)) });
-      await rpc(cur, spec, 'notifications/initialized', undefined, { notification: true, timeoutMs: 4000 }).catch(() => {});
-      const listed = await rpc(cur, spec, 'tools/list', {}, { timeoutMs: 8000 });
-      const tools = (Array.isArray(listed?.tools) ? listed.tools : [])
-        .filter((t) => t && typeof t.name === 'string' && t.name.trim())
-        .map((t) => ({
-          name: String(t.name).trim(),
-          description: String(t.description || ''),
-          inputSchema: t.inputSchema && typeof t.inputSchema === 'object' ? t.inputSchema : { type: 'object', properties: {} },
-        }));
-      cur.tools = tools;
-      cur.toolMap = new Map(tools.map((t) => [t.name, t]));
-      cur.serverInfo = init?.serverInfo || null;
-      cur.bridgeHealth = await fetchBridgeHealth(spec, url);
-      cur.status = 'connected';
-      cur.connectedAt = Date.now();
-      cur.lastError = '';
-      log.info(`MCP 手 ${id} 已连接（${tools.length} 个工具）${cur.serverInfo?.name ? ` · ${cur.serverInfo.name}` : ''}`);
-      return { ok: true, tools: tools.length };
+      const res = await attempt(url);
+      // 第二波远程助手已就绪时，MCP 固定走远程转发地址，不留在局域网
+      if (spec.remoteUrl && url !== spec.remoteUrl && cur.bridgeHealth?.tsnetMobile?.ready === true) {
+        try {
+          return await attempt(spec.remoteUrl);
+        } catch {
+          // 远程转发暂时不可用，先保留局域网连接
+        }
+      }
+      return res;
     } catch (e) {
       lastErr = e.message;
     }
@@ -254,7 +282,15 @@ export async function initMcpHs() {
       (async () => {
         for (const spec of configuredHands()) {
           const cur = hands.get(spec.id);
-          if (!cur || cur.status === 'offline') await connectHand(spec);
+          if (!cur || cur.status === 'offline') {
+            await connectHand(spec);
+            continue;
+          }
+          if (spec.remoteUrl && cur.status === 'connected' && cur.activeUrl !== spec.remoteUrl) {
+            const health = await fetchBridgeHealth(spec, cur.activeUrl);
+            if (health) cur.bridgeHealth = health;
+            if (health?.tsnetMobile?.ready === true) await connectHand(spec);
+          }
         }
       })()
         .catch(() => {})
