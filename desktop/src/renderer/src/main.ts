@@ -93,8 +93,8 @@ function navigate(key: PageKey, opts?: PageOpts, navOrigin?: NavOrigin): void {
     const wr = wrap.getBoundingClientRect();
     const rawX = origin ? origin.x - wr.left : -24;
     const rawY = origin ? origin.y - wr.top : 110;
-    // 侧栏与内容之间有内边距，原点夹在内容左边缘附近，避免圆形柔光被滚动容器裁掉
-    const ox = Math.max(-28, Math.min(wr.width, rawX));
+    // 扇面圆心保留在点击的侧栏项真实位置（在内容左边界外侧），只做合理限幅
+    const ox = Math.max(-240, Math.min(wr.width, rawX));
     const oy = Math.max(0, rawY);
     wrap.style.setProperty('--nav-origin-x', `${ox}px`);
     wrap.style.setProperty('--nav-origin-y', `${oy}px`);

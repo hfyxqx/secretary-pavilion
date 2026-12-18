@@ -1986,16 +1986,14 @@ html[data-theme='dark'] {
 /* ---------- 页面进入动效与配图位 ---------- */
 @keyframes pageEmanate {
   0% {
-    opacity: 0;
-    /* 文字/内容从点击的侧栏项位置带一点透视弯曲展开，再慢慢拉直 */
-    transform: perspective(900px) rotateY(-9deg) rotateX(2.5deg) scaleY(0.945) translateX(-8px);
-    filter: blur(1.5px);
+    opacity: 0.15;
+    /* 从点击的侧栏项为圆心，像扇面/树冠一样沿弧面向上、向下、向右散开 */
+    clip-path: ellipse(0% 0% at var(--nav-origin-x) var(--nav-origin-y));
   }
-  55% { opacity: 0.9; }
+  20% { opacity: 1; }
   100% {
     opacity: 1;
-    transform: perspective(900px) rotateY(0deg) rotateX(0deg) scaleY(1) translateX(0);
-    filter: blur(0);
+    clip-path: ellipse(175% 175% at var(--nav-origin-x) var(--nav-origin-y));
   }
 }
 
@@ -2018,7 +2016,7 @@ html[data-theme='dark'] {
   transform-origin: var(--nav-origin-x) var(--nav-origin-y);
 }
 .page-enter.is-entering {
-  animation: pageEmanate 980ms cubic-bezier(0.22, 0.61, 0.36, 1) both;
+  animation: pageEmanate 980ms cubic-bezier(0.3, 0.1, 0.25, 1) both;
 }
 .page-enter.page-leaving {
   pointer-events: none;
