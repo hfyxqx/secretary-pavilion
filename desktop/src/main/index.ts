@@ -235,7 +235,7 @@ function watchFocusRequest(): void {
 
 function createTray(): void {
   if (tray) return;
-  const image = nativeImage.createFromDataURL(TRAY_ICON_DATA_URL).resize({ width: 16, height: 16 });
+  const image = nativeImage.createFromDataURL(TRAY_ICON_DATA_URL).resize({ width: 32, height: 32 });
   tray = new Tray(image);
   tray.setToolTip('秘书阁 · 管理端（关闭窗口后驻留托盘）');
   tray.setContextMenu(
