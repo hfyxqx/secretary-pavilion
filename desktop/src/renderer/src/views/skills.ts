@@ -18,6 +18,7 @@ interface ShelfSkill {
   name: string;
   archive?: string;
   displayName: string;
+  category?: string;
   description: string;
   descriptionOriginal?: string;
   files: number;
@@ -287,6 +288,10 @@ export async function renderSkills(host: HTMLElement, opts?: { file?: string; se
     await load(false);
   };
 
+  let shelfQuery = '';
+  let shelfCategory = '';
+  let shelfSort = 'default';
+
   const paint = (data: ShelfPayload): void => {
     body.replaceChildren();
     const skills = Array.isArray(data.skills) ? data.skills : [];
@@ -335,22 +340,99 @@ export async function renderSkills(host: HTMLElement, opts?: { file?: string; se
     }
     body.appendChild(deliveriesCard);
 
-    const shelfCard = card(`书架里的技能（${skills.length}）`);
-    if (!skills.length) {
-      shelfCard.appendChild(
-        emptyState('书架还是空的', {
-          label: '去迁移页挑技能',
-          onClick: () => gotoPage('migrate'),
-        }),
-      );
-    } else {
-      for (const s of skills) {
+    const categories = Array.from(new Set(skills.map((s) => s.category || '其他'))).sort((a, b) => a.localeCompare(b, 'zh-CN'));
+    if (shelfCategory && !categories.includes(shelfCategory)) shelfCategory = '';
+
+    const shelfCard = el('div', { class: 'card' });
+    const shelfHead = el('div', { class: 'row', style: 'justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:10px' });
+    const shelfTitle = el('h3', { style: 'margin:0;font-size:14px' }, '');
+    shelfHead.appendChild(shelfTitle);
+    const filtersRow = el('div', { class: 'row', style: 'gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:10px' });
+    const searchInput = el('input', { type: 'search', placeholder: '搜索技能名称 / 描述 / 分类' }) as HTMLInputElement;
+    searchInput.value = shelfQuery;
+    searchInput.style.cssText = 'min-width:220px;flex:1;max-width:340px';
+    filtersRow.appendChild(searchInput);
+    const categorySel = el('select') as HTMLSelectElement;
+    categorySel.style.minWidth = '140px';
+    categorySel.appendChild(el('option', { value: '' }, '全部分类'));
+    for (const c of categories) {
+      categorySel.appendChild(el('option', { value: c }, `${c}（${skills.filter((s) => (s.category || '其他') === c).length}）`));
+    }
+    categorySel.value = shelfCategory;
+    filtersRow.appendChild(categorySel);
+    const sortSel = el('select') as HTMLSelectElement;
+    const SORT_OPTIONS: Array<[string, string]> = [
+      ['default', '排序：默认（名称）'],
+      ['name-asc', '排序：名称 A→Z'],
+      ['name-desc', '排序：名称 Z→A'],
+      ['category', '排序：按分类'],
+      ['files-desc', '排序：文件数 多→少'],
+      ['files-asc', '排序：文件数 少→多'],
+      ['bytes-desc', '排序：体积 大→小'],
+      ['bytes-asc', '排序：体积 小→大'],
+      ['added-desc', '排序：最近放入'],
+      ['added-asc', '排序：最早放入'],
+    ];
+    for (const [v, label] of SORT_OPTIONS) sortSel.appendChild(el('option', { value: v }, label));
+    sortSel.value = shelfSort;
+    filtersRow.appendChild(sortSel);
+    const clearBtn = button('清空筛选', 'ghost');
+    clearBtn.style.fontSize = '11.5px';
+    filtersRow.appendChild(clearBtn);
+    shelfCard.appendChild(shelfHead);
+    shelfCard.appendChild(filtersRow);
+    const shelfList = el('div');
+    shelfCard.appendChild(shelfList);
+
+    const renderShelf = (): void => {
+      const q = shelfQuery.trim().toLowerCase();
+      const list = skills.filter((s) => {
+        if (shelfCategory && (s.category || '其他') !== shelfCategory) return false;
+        if (!q) return true;
+        const hay = [s.name, s.displayName, s.description, s.descriptionOriginal, s.category, s.source?.label, s.source?.app]
+          .filter(Boolean)
+          .join(' ')
+          .toLowerCase();
+        return hay.includes(q);
+      });
+      const cmpName = (a: ShelfSkill, b: ShelfSkill) => (a.displayName || a.name).localeCompare(b.displayName || b.name, 'zh-CN');
+      const cmpAdded = (a: ShelfSkill, b: ShelfSkill) => (Date.parse(a.addedAt || '') || 0) - (Date.parse(b.addedAt || '') || 0);
+      if (shelfSort === 'name-desc') list.sort((a, b) => -cmpName(a, b));
+      else if (shelfSort === 'category') list.sort((a, b) => (a.category || '其他').localeCompare(b.category || '其他', 'zh-CN') || cmpName(a, b));
+      else if (shelfSort === 'files-desc') list.sort((a, b) => (b.files || 0) - (a.files || 0) || cmpName(a, b));
+      else if (shelfSort === 'files-asc') list.sort((a, b) => (a.files || 0) - (b.files || 0) || cmpName(a, b));
+      else if (shelfSort === 'bytes-desc') list.sort((a, b) => (b.bytes || 0) - (a.bytes || 0) || cmpName(a, b));
+      else if (shelfSort === 'bytes-asc') list.sort((a, b) => (a.bytes || 0) - (b.bytes || 0) || cmpName(a, b));
+      else if (shelfSort === 'added-desc') list.sort((a, b) => cmpAdded(b, a) || cmpName(a, b));
+      else if (shelfSort === 'added-asc') list.sort((a, b) => cmpAdded(a, b) || cmpName(a, b));
+      else list.sort(cmpName);
+      shelfTitle.textContent = `书架里的技能（${list.length}${list.length === skills.length ? '' : ` / ${skills.length}`} 个）`;
+      shelfList.replaceChildren();
+      if (!skills.length) {
+        shelfList.appendChild(
+          emptyState('书架还是空的', {
+            label: '去迁移页挑技能',
+            onClick: () => gotoPage('migrate'),
+          }),
+        );
+        return;
+      }
+      if (!list.length) {
+        shelfList.appendChild(
+          el('div', { class: 'muted', style: 'font-size:12.5px;padding:8px 0' }, '没有匹配当前搜索/分类的技能，换个关键词或点「清空筛选」。'),
+        );
+        return;
+      }
+      for (const s of list) {
         const row = el('div', {
           class: 'list-item',
           style: 'cursor:default;display:flex;align-items:center;justify-content:space-between;gap:12px',
         });
         const left = el('div', { style: 'min-width:0;flex:1' });
-        left.appendChild(el('div', { style: 'font-weight:600;font-size:13px' }, esc(s.displayName || s.name)));
+        const titleLine = el('div', { class: 'row', style: 'align-items:center;gap:6px;flex-wrap:wrap' });
+        titleLine.appendChild(el('span', { style: 'font-weight:600;font-size:13px' }, esc(s.displayName || s.name)));
+        titleLine.appendChild(pill(s.category || '其他', 'off'));
+        left.appendChild(titleLine);
         left.appendChild(
           el('div', { style: 'font-size:12.5px;line-height:1.6;margin-top:3px;color:var(--text-2);word-break:break-word' }, esc(s.description || s.descriptionOriginal || '（没有描述）')),
         );
@@ -383,9 +465,31 @@ export async function renderSkills(host: HTMLElement, opts?: { file?: string; se
         const sendBtn = button('传送…', 'ghost', () => void pickEnd(s, ends));
         sendBtn.style.flexShrink = '0';
         row.appendChild(sendBtn);
-        shelfCard.appendChild(row);
+        shelfList.appendChild(row);
       }
-    }
+    };
+    searchInput.addEventListener('input', () => {
+      shelfQuery = searchInput.value;
+      renderShelf();
+    });
+    categorySel.addEventListener('change', () => {
+      shelfCategory = categorySel.value;
+      renderShelf();
+    });
+    sortSel.addEventListener('change', () => {
+      shelfSort = sortSel.value;
+      renderShelf();
+    });
+    clearBtn.addEventListener('click', () => {
+      shelfQuery = '';
+      shelfCategory = '';
+      shelfSort = 'default';
+      searchInput.value = '';
+      categorySel.value = '';
+      sortSel.value = 'default';
+      renderShelf();
+    });
+    renderShelf();
     body.appendChild(shelfCard);
   };
 

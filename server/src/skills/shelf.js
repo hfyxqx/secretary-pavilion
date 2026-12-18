@@ -53,6 +53,32 @@ function isSkippedDir(name) {
   return SKIP_DIRS.has(name) || SECRET_DIRS.has(name) || name.startsWith('.bak-');
 }
 
+const CATEGORY_RULES = [
+  ['文档与办公', ['文档', 'word', 'ppt', 'pptx', 'excel', '表格', 'pdf', 'markdown', 'docx', '幻灯片', 'epub', 'office', '排版', 'doc']],
+  ['创作与写作', ['写作', '小说', '故事', '文案', '提示词', 'prompt', '去ai味', '摘要', '翻译', '剧本', '创意', '文风', '内容创作']],
+  ['设计与视觉', ['设计', 'ui', '视觉', '配色', '信息图', 'infographic', '前端', 'html', 'css', 'liquid', '玻璃', '界面', '交互']],
+  ['视频与动画', ['视频', 'video', '动画', 'animation', 'motion', 'ffmpeg', 'manim', '剪辑', '图像', 'image', 'comfyui', '语音', '配音', '音频', '漫画', '拍摄']],
+  ['学术与研究', ['论文', '学术', '文献', '引用', 'citation', '研究', '实验', '考试', '题目', '教学', 'teaching', '课程', 'thesis', 'literature', '科学']],
+  ['编程与开发', ['代码', 'code', '编程', '开发', '调试', 'git', 'github', 'json', 'mermaid', 'canvas', '逆向', 'reverse', '终端', '命令行', '脚本', 'api', '软件工程']],
+  ['搜索与信息', ['搜索', 'search', '下载', 'download', '抓取', '网页', 'web', '书签', '笔记', 'obsidian', '知识库', '阅读', 'fetch', '链接']],
+  ['自动化与工具', ['自动化', 'automation', '桌面', '控制', '电脑', '手机', '工具', 'agent', 'skill', '技能', '客户端', 'windows', '操作', '多引擎', 'quark', '云盘']],
+];
+
+export function classifySkill({ name = '', displayName = '', description = '' } = {}) {
+  const text = `${name} ${displayName} ${description}`.toLowerCase();
+  let best = '其他';
+  let bestScore = 0;
+  for (const [label, keywords] of CATEGORY_RULES) {
+    let score = 0;
+    for (const kw of keywords) if (text.includes(kw)) score += 1;
+    if (score > bestScore) {
+      best = label;
+      bestScore = score;
+    }
+  }
+  return best;
+}
+
 export function isSecretFileName(name) {
   return SECRET_FILE.test(name) || TOKEN_FILE.test(name) || JUNK_FILES.has(name);
 }
@@ -159,11 +185,13 @@ const MAX_SKILL_MD_BYTES = 256 * 1024;
 
 function skillInfoFromText(text, folder) {
   const { fields } = parseSkillMd(String(text || ''));
+  const catField = cleanDescription(fields.category || fields.categories || '').slice(0, 40);
   return {
     folder,
     displayName: cleanDescription(fields.name).slice(0, 120) || folder,
     description: cleanDescription(fields.description).slice(0, 800),
     descriptionZhField: cleanDescription(fields.description_zh).slice(0, 800),
+    categoryField: catField,
     rawText: String(text || ''),
   };
 }
@@ -387,6 +415,7 @@ export async function importShelfSkillZip({ filename = '', buffer, overwrite = f
     displayName: info.displayName || name,
     descriptionOriginal: original || saved.descriptionOriginal || '',
     descriptionZh: zh || saved.descriptionZh || '',
+    category: info.categoryField || saved.category || classifySkill({ name, displayName: info.displayName || name, description: `${zh} ${original}` }),
     importedAt: new Date().toISOString(),
     source: { app: 'import', label: '手动导入' },
   };
@@ -454,6 +483,10 @@ export async function scanShelf() {
         if (!zh) zh = original;
         const filesCount = archive.entries.length;
         const bytes = archive.entries.reduce((n, e) => n + (Number(e.size) || 0), 0);
+        const category =
+          String(saved.category || '').trim() ||
+          info.categoryField ||
+          classifySkill({ name, displayName: info.displayName || saved.displayName || name, description: `${zh} ${original}` });
         seen.add(name);
         skills.push({
           name,
@@ -462,6 +495,7 @@ export async function scanShelf() {
           description: zh,
           descriptionOriginal: original,
           displayNameOriginal: info.displayName || name,
+          category,
           files: filesCount,
           bytes,
           addedAt: saved.importedAt || null,
@@ -488,6 +522,10 @@ export async function scanShelf() {
       if (!zh && info.descriptionZhField) zh = info.descriptionZhField;
       if (!zh && hasCjk(original)) zh = original;
       if (!zh) zh = original;
+      const category =
+        String(saved.category || '').trim() ||
+        info.categoryField ||
+        classifySkill({ name, displayName: info.displayName || saved.displayName || name, description: `${zh} ${original}` });
       seen.add(name);
       skills.push({
         name,
@@ -495,6 +533,7 @@ export async function scanShelf() {
         description: zh,
         descriptionOriginal: original,
         displayNameOriginal: info.displayName || name,
+        category,
         files: measured.files.length,
         bytes: measured.bytes,
         addedAt: saved.importedAt || null,
