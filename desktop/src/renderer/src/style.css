@@ -1925,6 +1925,7 @@ button.tile:active {
 
 /* ---------- 主题：深色（html[data-theme='dark']） ---------- */
 html[data-theme='dark'] {
+  --shadow-rgb: 18, 28, 45;
   --bg: #151a23; --surface: #1b212c; --surface-2: #222936; --line: #2b3342; --line-strong: #3a4454;
   --canvas: #0f141b;
   --text: #e6eaf2; --text-2: #b3bccd; --muted: #8b95a8;
