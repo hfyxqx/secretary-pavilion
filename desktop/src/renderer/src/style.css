@@ -7,6 +7,8 @@
   --field-bg: #ffffff;
   --field-bg-focus: #ffffff;
   --field-border: var(--line);
+  --pre-bg: #ffffff;
+  --pre-border: var(--line);
   --sidebar: #d8dce2;
   --sidebar-line: #c7ccd5;
   --line: #d7dbe2;
@@ -621,7 +623,8 @@ button.btn.ghost:active {
 }
 
 .pre {
-  background: var(--surface);
+  background: var(--pre-bg);
+  border: 1px solid var(--pre-border);
   border-radius: 11px;
   padding: 12px 14px;
   white-space: pre-wrap;
@@ -1906,6 +1909,7 @@ html[data-theme='dark'] {
   --bg: #151a23; --surface: #1b212c; --surface-2: #222936; --line: #2b3342; --line-strong: #3a4454;
   --canvas: #0f141b;
   --field-bg: #222936; --field-bg-focus: #151a23; --field-border: transparent;
+  --pre-bg: var(--surface); --pre-border: transparent;
   --sidebar: #0a0e14; --sidebar-line: #1d2532;
   --text: #e6eaf2; --text-2: #b3bccd; --muted: #8b95a8;
   --ok: #3fbf86; --ok-soft: rgba(63,191,134,0.16);
