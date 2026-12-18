@@ -244,28 +244,50 @@ export function stringifyToolResult(result, maxChars = 8000) {
     return out;
   };
 
-  let shrunk;
-  try {
-    shrunk = shrink(result, Math.max(120, limit - 140));
-  } catch {
-    shrunk = null;
+  // 逐档收紧预算：内容里反斜杠/引号转义后会让 JSON 变长，第一档可能仍超限
+  for (const factor of [1, 0.8, 0.6, 0.45, 0.3]) {
+    try {
+      const shrunk = shrink(result, Math.max(120, Math.floor((limit - 140) * factor)));
+      if (!shrunk || typeof shrunk !== 'object' || Array.isArray(shrunk)) break;
+      shrunk._truncated = true;
+      shrunk.originalChars = full.length;
+      const text = JSON.stringify(shrunk);
+      if (text.length <= limit) return text;
+    } catch {
+      break;
+    }
   }
-  if (shrunk && typeof shrunk === 'object' && !Array.isArray(shrunk)) {
-    shrunk._truncated = true;
-    shrunk.originalChars = full.length;
+
+  // 兜底：保留顶层短字段，preview 长度按转义后的真实长度二分，保证不超限
+  const base = {};
+  if (result && typeof result === 'object' && !Array.isArray(result)) {
+    for (const k of Object.keys(result)) {
+      if (k === '_truncated' || k === 'originalChars' || k === 'preview') continue;
+      const v = result[k];
+      if (typeof v === 'string') {
+        if (v.length <= 80) base[k] = v;
+      } else if (typeof v === 'number' || typeof v === 'boolean' || v === null) {
+        base[k] = v;
+      }
+    }
   } else {
-    shrunk = { ok: true, _truncated: true, originalChars: full.length, preview: full.slice(0, Math.max(20, limit - 160)) };
+    base.ok = true;
   }
-  let text = JSON.stringify(shrunk);
-  if (text.length > limit) {
-    text = JSON.stringify({
-      ok: true,
-      _truncated: true,
-      originalChars: full.length,
-      preview: full.slice(0, Math.max(20, limit - 160)),
-    });
+  const make = (n) => {
+    const obj = { ...base, _truncated: true, originalChars: full.length };
+    if (n > 0) obj.preview = full.slice(0, n);
+    return obj;
+  };
+  let lo = 0;
+  let hi = full.length;
+  while (lo < hi) {
+    const mid = Math.ceil((lo + hi) / 2);
+    if (JSON.stringify(make(mid)).length <= limit) lo = mid;
+    else hi = mid - 1;
   }
-  return text;
+  const out = JSON.stringify(make(lo));
+  if (out.length <= limit) return out;
+  return JSON.stringify({ ok: true, _truncated: true, originalChars: full.length }).slice(0, limit);
 }
 
 export function todayStr(d = new Date()) {

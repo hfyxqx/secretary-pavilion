@@ -32,3 +32,18 @@ test('stringifyToolResult：超限截断后仍是合法 JSON 且带 _truncated/o
   assert.equal(JSON.parse(outStr)._truncated, true);
   assert.equal(JSON.parse(outStr).originalChars, JSON.stringify('x'.repeat(9000)).length);
 });
+
+test('stringifyToolResult：反斜杠/引号转义后仍不超上限，且保留结构化字段', async () => {
+  const { stringifyToolResult } = await import('../src/util.js');
+  const big = { ok: true, file: 'tools.md', content: 'C:\\Users\\user\\Desktop\\"x"\\'.repeat(500) };
+  for (const max of [4000, 8000]) {
+    const out = stringifyToolResult(big, max);
+    assert.ok(out.length <= max, `长度 ${out.length} 应不超过 ${max}`);
+    const parsed = JSON.parse(out);
+    assert.equal(parsed.ok, true);
+    assert.equal(parsed._truncated, true);
+    assert.equal(parsed.originalChars, JSON.stringify(big).length);
+    assert.equal(parsed.file, 'tools.md');
+    assert.ok(typeof parsed.content === 'string' && parsed.content.length > 0);
+  }
+});

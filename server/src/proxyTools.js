@@ -13,11 +13,14 @@ export const PROXY_TOOL_DEFS = [
     function: {
       name: 'proxy__core_read',
       description:
-        '读取代理保存的智能体核心文档。file 取 SOUL.md / AGENTS.md / USER.md / MEMORY.md / DREAMS.md / tools.md（tools.md 记录各接入 agent 软件的提示词）。',
+        '读取代理保存的智能体核心文档。file 取 SOUL.md / AGENTS.md / USER.md / MEMORY.md / DREAMS.md / tools.md（tools.md 记录各接入 agent 软件的提示词）。长文档分段返回（默认约 5000 字符），结果带 totalChars/offset/nextOffset；出现 nextOffset 时用 offset 继续读。读 tools.md 时可用 section 按分节标题或 key 只看某一节（如 Operit、Hermes）。',
       parameters: {
         type: 'object',
         properties: {
           file: { type: 'string', enum: ['SOUL.md', 'AGENTS.md', 'USER.md', 'MEMORY.md', 'DREAMS.md', 'tools.md'] },
+          section: { type: 'string', description: '仅 tools.md：按分节标题或 key 筛选，如 Operit / Hermes / end:operit' },
+          offset: { type: 'number', description: '从第几个字符开始读，默认 0' },
+          limit: { type: 'number', description: '本次最多读多少字符，默认 5000，上限 7000' },
         },
         required: ['file'],
       },
@@ -652,8 +655,57 @@ export async function executeProxyTool(name, args, ctx = {}) {
   const notes = await import('./memory/notes.js');
   switch (name) {
     case 'proxy__core_read': {
-      const content = await identity.readDoc(args?.file);
-      return { ok: true, file: args?.file, content };
+      const file = String(args?.file || '');
+      let content = await identity.readDoc(file);
+      let sectionInfo = null;
+      const sectionArg = typeof args?.section === 'string' ? args.section.trim() : '';
+      if (sectionArg) {
+        if (file !== 'tools.md') throw new Error('section 参数只适用于 tools.md');
+        const toolsDoc = await import('./toolsDoc.js');
+        const { sections } = toolsDoc.parseToolsDoc(content);
+        const q = sectionArg.toLowerCase();
+        const matches = sections.filter((s) => s.title.toLowerCase().includes(q) || s.key.toLowerCase().includes(q));
+        if (!matches.length) {
+          const available = sections.map((s) => `${s.title}（${s.key}）`).join('；');
+          throw new Error(`tools.md 没有匹配「${sectionArg}」的分节。可选：${available}`);
+        }
+        if (matches.length > 1) {
+          const names = matches.map((s) => `${s.title}（${s.key}）`).join('；');
+          throw new Error(`「${sectionArg}」匹配到多个分节：${names}，请写得更具体（或用 key）`);
+        }
+        const s = matches[0];
+        content = `## ${s.title}\n<!-- key: ${s.key} -->\n${s.content}`;
+        sectionInfo = { title: s.title, key: s.key };
+      }
+      const totalChars = content.length;
+      const rawOffset = Math.floor(Number(args?.offset) || 0);
+      const offset = Math.min(Math.max(0, rawOffset), totalChars);
+      const rawLimit = Math.floor(Number(args?.limit) || 0);
+      const limit = Math.min(Math.max(rawLimit > 0 ? rawLimit : 5000, 200), 7000);
+      const build = (slice) => {
+        const nextOffset = offset + slice.length < totalChars ? offset + slice.length : null;
+        return {
+          ok: true,
+          file,
+          ...(sectionInfo ? { section: sectionInfo } : {}),
+          totalChars,
+          offset,
+          ...(nextOffset !== null
+            ? {
+                nextOffset,
+                hint: `还有 ${totalChars - nextOffset} 字符未读，继续调用本工具并传 offset=${nextOffset}${sectionInfo ? '（保持相同的 section 参数）' : '（可加 section 只看某一分节）'}`,
+              }
+            : {}),
+          content: slice,
+        };
+      };
+      let slice = content.slice(offset, offset + limit);
+      let result = build(slice);
+      while (slice.length > 200 && JSON.stringify(result).length > 7200) {
+        slice = slice.slice(0, Math.max(200, Math.floor(slice.length * 0.8)));
+        result = build(slice);
+      }
+      return result;
     }
     case 'proxy__core_write': {
       const next = await identity.writeDoc(args?.file, args?.content ?? '', args?.mode === 'append' ? 'append' : 'replace');
