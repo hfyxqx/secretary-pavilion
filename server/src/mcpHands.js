@@ -557,9 +557,25 @@ export async function pushHelper(endId, { writeConfig = false } = {}) {
   );
   if (!call.ok) return call;
   await saveTailnetForward(id, { hostname, bridgePort, forwardPort });
+  let applied = false;
+  let applyError = '';
+  if (writeConfig && adapter) {
+    const applyCall = await applyConnectionViaMcp(id).catch((e) => ({ ok: false, error: e?.message || String(e) }));
+    if (applyCall?.ok && applyCall.result?.ok !== false) applied = true;
+    else applyError = applyCall?.result?.error || applyCall?.error || '自动改模型配置失败';
+  }
   return {
     ...call,
-    result: { ...(call.result || {}), platformKey, adapter, writeConfig: Boolean(adapter), localPort: mobilePort, forwardPort },
+    result: {
+      ...(call.result || {}),
+      platformKey,
+      adapter,
+      writeConfig: Boolean(adapter),
+      localPort: mobilePort,
+      forwardPort,
+      applied,
+      applyError,
+    },
   };
 }
 

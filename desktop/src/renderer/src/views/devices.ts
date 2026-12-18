@@ -165,7 +165,7 @@ function openLastRequest(id: string, name: string): void {
 interface PushHelperResult {
   ok?: boolean;
   error?: string;
-  result?: { ok?: boolean; platformKey?: string; adapter?: string; localPort?: number; binaryBytes?: number; error?: string };
+  result?: { ok?: boolean; platformKey?: string; adapter?: string; writeConfig?: boolean; localPort?: number; binaryBytes?: number; error?: string; applied?: boolean; applyError?: string };
 }
 
 const authQrShown = new Set<string>();
@@ -214,7 +214,7 @@ async function openPushHelper(id: string, name: string, probe: EnvironmentProbe 
   writeBox.checked = Boolean(adapter);
   writeBox.disabled = !adapter;
   writeLabel.appendChild(writeBox);
-  writeLabel.appendChild(el('span', {}, '带自动改配置版（桥接可下发 apply_connection 改模型配置）'));
+  writeLabel.appendChild(el('span', {}, '带自动改配置版（推送后自动把模型接口改到手机本机隧道）'));
   body.appendChild(writeLabel);
   const tunnelLabel = el('label', { class: 'row', style: 'gap:6px;align-items:center;margin-top:4px;cursor:pointer' });
   const tunnelBox = el('input', { type: 'radio', name: `sp-helper-write-${id}` });
@@ -235,8 +235,15 @@ async function openPushHelper(id: string, name: string, probe: EnvironmentProbe 
   const writeConfig = writeBox.checked && !writeBox.disabled;
   const r = await api<PushHelperResult>('/v1/admin/mcp-hands/push-helper', 'POST', { endId: id, writeConfig });
   if (r.ok && r.data?.ok && r.data.result?.ok !== false) {
+    const res = r.data.result;
+    const applyNote = res?.writeConfig
+      ? res.applied
+        ? ' · 已自动改好模型接口'
+        : ` · 自动改配置未成功：${res.applyError || '可稍后点「下发连接配置」重试'}`
+      : '';
     toast(
-      `已推送远程助手（${r.data.result?.platformKey || platformKey}${r.data.result?.adapter ? ' · 自动改配置' : ' · 仅隧道'}）`,
+      `已推送远程助手（${res?.platformKey || platformKey}${res?.adapter ? ' · 自动改配置' : ' · 仅隧道'}）${applyNote}`,
+      { error: Boolean(res?.writeConfig && !res.applied) },
     );
     onDone?.();
     void watchForAuthQr(id, name);
