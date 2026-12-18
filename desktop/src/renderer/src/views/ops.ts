@@ -305,30 +305,26 @@ export async function renderOps(host: HTMLElement): Promise<void> {
     body.appendChild(healthCard);
 
     // ---- 四、会话归档与恢复 ----
+    type ArchiveItem = { sessionId?: string; reason?: string; eventCount?: number; archivedAt?: number };
+    const ARCHIVE_FOLD_COUNT = 4;
+    let archiveExpanded = false;
+    let archiveCache: ArchiveItem[] = [];
     const archiveCard = card();
     archiveCard.appendChild(el('h3', { style: 'margin:0 0 8px;font-size:14px' }, '会话归档与恢复'));
-    archiveCard.appendChild(note('删除（deleted）或归档（archived）的会话都压在这里；恢复后会回到对话列表。'));
+    archiveCard.appendChild(note('删除（deleted）或归档（archived）的会话都压在这里；恢复后会回到对话列表。默认只显示最近几条，其余可展开。'));
     const archiveBody = el('div', { style: 'margin-top:8px' });
     archiveCard.appendChild(archiveBody);
 
-    const loadArchives = async (): Promise<void> => {
-      archiveBody.replaceChildren(skeleton('list', 3));
-      const r = await api<{ items?: Array<{ sessionId?: string; reason?: string; eventCount?: number; archivedAt?: number }> }>(
-        '/v1/admin/consciousness/archives?limit=30',
-      );
-      if (!archiveCard.isConnected) return;
+    const paintArchives = (): void => {
       archiveBody.replaceChildren();
-      if (!r.ok) {
-        archiveBody.appendChild(errorState(r, () => void loadArchives()));
-        return;
-      }
-      const items = Array.isArray(r.data?.items) ? r.data.items : [];
+      const items = archiveCache;
       if (!items.length) {
         archiveBody.appendChild(el('div', { class: 'muted', style: 'font-size:12.5px' }, '还没有归档记录。'));
         return;
       }
+      const shown = archiveExpanded ? items : items.slice(0, ARCHIVE_FOLD_COUNT);
       const list = el('div', { class: 'list' });
-      for (const a of items) {
+      for (const a of shown) {
         const row = el('div', { class: 'list-item', style: 'cursor:default;display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap' });
         const info = el('div', { style: 'min-width:0' });
         const head = el('div', { class: 'row', style: 'gap:6px' });
@@ -356,6 +352,31 @@ export async function renderOps(host: HTMLElement): Promise<void> {
         list.appendChild(row);
       }
       archiveBody.appendChild(list);
+      if (items.length > ARCHIVE_FOLD_COUNT) {
+        const hidden = items.length - ARCHIVE_FOLD_COUNT;
+        const foldBtn = button(
+          archiveExpanded ? '收起，只看最近几条' : `展开全部（还有 ${hidden} 条）`,
+          'ghost',
+          () => {
+            archiveExpanded = !archiveExpanded;
+            paintArchives();
+          },
+        );
+        foldBtn.style.marginTop = '8px';
+        archiveBody.appendChild(foldBtn);
+      }
+    };
+
+    const loadArchives = async (): Promise<void> => {
+      archiveBody.replaceChildren(skeleton('list', 3));
+      const r = await api<{ items?: ArchiveItem[] }>('/v1/admin/consciousness/archives?limit=30');
+      if (!archiveCard.isConnected) return;
+      if (!r.ok) {
+        archiveBody.replaceChildren(errorState(r, () => void loadArchives()));
+        return;
+      }
+      archiveCache = Array.isArray(r.data?.items) ? r.data.items : [];
+      paintArchives();
     };
     void loadArchives();
     body.appendChild(archiveCard);
