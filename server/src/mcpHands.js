@@ -31,7 +31,7 @@ function configuredHands() {
     const id = safeId(raw.id);
     if (!id || seen.has(id)) continue;
     const urls = [];
-    for (const cand of [raw.url, raw.remoteUrl]) {
+    for (const cand of [raw.remoteUrl, raw.url]) {
       if (!String(cand || '').trim()) continue;
       try {
         const u = handUrl(cand);

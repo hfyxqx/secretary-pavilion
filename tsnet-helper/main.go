@@ -23,6 +23,7 @@ import (
 	"syscall"
 	"time"
 
+	"tailscale.com/net/netns"
 	"tailscale.com/tsnet"
 )
 
@@ -78,8 +79,10 @@ func main() {
 			log.Printf("%s", msg)
 		},
 	}
-	// Android proot/容器里默认的 netns 网卡拨号器会卡住控制面连接；client 模式改用普通拨号器。
+	// Android proot/容器里默认的 netns 网卡绑定（SO_MARK/SO_BINDTODEVICE）会被内核拒绝，
+	// 控制面与 DERP/UDP 都会失败；client 模式关掉 netns 并改用普通系统拨号器。
 	if mode == "client" {
+		netns.SetEnabled(false)
 		s.SystemDial = (&net.Dialer{Timeout: 10 * time.Second}).DialContext
 	}
 	defer s.Close()
