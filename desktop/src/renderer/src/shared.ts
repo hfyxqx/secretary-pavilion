@@ -106,7 +106,7 @@ export function responseError(res: { data?: unknown; error?: string; status?: nu
   return `请求没成功（HTTP ${res.status ?? 0}）`;
 }
 
-/** @deprecated 新代码用 ui.ts#toast(message, opts)；仅在 legacy_tabs 迁移完成前保留。 */
+/** @deprecated 新代码用 ui.ts#toast(message, opts)。 */
 export function toast(message: string, isError = false): void {
   showToast(message, { error: isError });
 }

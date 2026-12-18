@@ -1,5 +1,6 @@
 import { api, el, esc, saveSettings } from '../shared.js';
 import { writeClipboard } from '../clipboard.js';
+import { errorState } from '../errors.js';
 import {
   advanced,
   button,
@@ -125,28 +126,46 @@ function structKey(st: AccessStatus): unknown[] {
 export async function renderAccessPage2(host: HTMLElement, opts?: { file?: string; sessionId?: string }): Promise<void> {
   void opts;
   let access: AccessStatus | null = null;
+  let accessError: { ok: boolean; status: number; error?: string } | null = null;
+  let accessLoading = true;
   let conns: AgentConnPayload | null = null;
+  let connsError = '';
+  let agentsLoading = true;
   let hands = new Map<string, HandEnd>();
   let freshToken = '';
   let lastKey = '';
   const expandedAgents = new Set<string>();
 
   const redraw = async (): Promise<void> => {
+    accessLoading = true;
     const r = await api<AccessStatus>('/v1/admin/access');
+    if (!host.isConnected) return;
+    accessLoading = false;
     if (!r.ok || !r.data) {
-      toast(r.error || '读取远程访问状态失败', { error: true });
+      accessError = { ok: false, status: r.status, error: r.error || '读取远程访问状态失败' };
+      if (r.status !== 401) toast(accessError.error || '读取远程访问状态失败', { error: true });
+      paint(true);
       return;
     }
+    accessError = null;
     access = r.data;
     paint(true);
   };
 
   const loadAgents = async (): Promise<void> => {
+    agentsLoading = true;
+    connsError = '';
     const [cc, mh] = await Promise.all([
       api<AgentConnPayload>('/v1/admin/agent-connections'),
       api<{ ends?: HandEnd[] }>('/v1/admin/mcp-hands'),
     ]);
-    if (cc.ok && cc.data) conns = cc.data;
+    if (!host.isConnected) return;
+    agentsLoading = false;
+    if (!cc.ok || !cc.data) {
+      connsError = cc.error || '读取 agent 连接口令失败';
+    } else {
+      conns = cc.data;
+    }
     if (mh.ok && mh.data?.ends) {
       const next = new Map<string, HandEnd>();
       for (const e of mh.data.ends) next.set(e.id, e);
@@ -223,7 +242,12 @@ export async function renderAccessPage2(host: HTMLElement, opts?: { file?: strin
       note('每个 agent 有自己的专属口令和远程地址：正在用哪个 agent 客户端，就填它那一份；口令互不通用。'),
     );
     if (!conns) {
-      box.appendChild(skeleton('detail', 2));
+      if (connsError && !agentsLoading) {
+        box.appendChild(statusBox('err', `读取 agent 连接信息失败：${connsError}`));
+        box.appendChild(button('重试', 'ghost', () => void loadAgents()));
+      } else {
+        box.appendChild(skeleton('detail', 2));
+      }
       return box;
     }
     const list = Array.isArray(conns.connections) ? conns.connections : [];
@@ -316,11 +340,11 @@ export async function renderAccessPage2(host: HTMLElement, opts?: { file?: strin
         }
       } else if (h?.mcpStatus === 'connected') {
         item.appendChild(
-          note('手机端不想装 Tailscale？在「Agent 与工具」这个 agent 的行里点「推送远程助手」，之后这里会显示手机本机地址。'),
+          note('手机端不想装 Tailscale？在「Agent 与工具」这个 agent 的卡片里点「推送远程助手」，之后这里会显示手机本机地址。'),
         );
       } else {
         item.appendChild(
-          note('要用手机远程访问这个 agent：先在「Agent 与工具」这一行「安装桥接…」，再「推送远程助手」；手机就不用装 Tailscale App。'),
+          note('要用手机远程访问这个 agent：先在「Agent 与工具」这个 agent 的卡片里「安装桥接…」，再「推送远程助手」；手机就不用装 Tailscale App。'),
         );
       }
 
@@ -384,12 +408,22 @@ export async function renderAccessPage2(host: HTMLElement, opts?: { file?: strin
       );
       box.appendChild(el('div', { class: 'muted', style: 'font-size:12px;margin-top:4px' }, esc(`节点：${ts.dnsName || ts.ip}。`)));
       const row = el('div', { class: 'row', style: 'margin-top:10px' });
-      row.appendChild(
-        button('停用', 'ghost', async () => {
-          await api('/v1/admin/access/tsnet/disable', 'POST');
-          await redraw();
-        }),
-      );
+      const stopBtn = button('停用', 'ghost');
+      stopBtn.addEventListener('click', async () => {
+        const ok = await modal({
+          title: '停用内置 Tailscale？',
+          body: '停用后在外面的手机/电脑会暂时连不上代理，已生成的专属口令仍然有效，随时可以再启用。',
+          confirmLabel: '停用',
+          cancelLabel: '取消',
+        });
+        if (!ok) return;
+        setLoading(stopBtn, '停用中…');
+        const r = await api('/v1/admin/access/tsnet/disable', 'POST');
+        setLoading(stopBtn, null);
+        if (!r.ok) toast(r.error || '停用失败', { error: true });
+        await redraw();
+      });
+      row.appendChild(stopBtn);
       box.appendChild(row);
       return box;
     }
@@ -398,7 +432,8 @@ export async function renderAccessPage2(host: HTMLElement, opts?: { file?: strin
       box.appendChild(statusBox('waiting', '需要登录一次 Tailscale 账号，登录后会自动就绪。'));
       box.appendChild(copyField('登录链接（浏览器打开）', ts.authUrl));
       const row = el('div', { class: 'row', style: 'margin-top:10px' });
-      row.appendChild(button('打开登录页面', 'primary', () => window.open(ts.authUrl, '_blank')));
+      row.appendChild(button('手机扫码登录', 'primary', () => openTailscaleLoginQr('内置 Tailscale', ts.authUrl)));
+      row.appendChild(button('打开登录页面', 'ghost', () => window.open(ts.authUrl, '_blank')));
       box.appendChild(row);
       return box;
     }
@@ -459,12 +494,22 @@ export async function renderAccessPage2(host: HTMLElement, opts?: { file?: strin
     if (cf.state === 'running' && cf.url) {
       box.appendChild(copyField('通道地址（Base URL）', `${cf.url}/v1`, '公网地址，务必配合专属口令或管理口令使用。'));
       const row = el('div', { class: 'row', style: 'margin-top:10px' });
-      row.appendChild(
-        button('关闭隧道', 'ghost', async () => {
-          await api('/v1/admin/access/cloudflared/stop', 'POST');
-          await redraw();
-        }),
-      );
+      const closeBtn = button('关闭隧道', 'ghost');
+      closeBtn.addEventListener('click', async () => {
+        const ok = await modal({
+          title: '关闭 Cloudflare 临时地址？',
+          body: '关闭后这个临时公网地址马上失效，在外面的客户端会暂时连不上；需要时再点「开启临时地址」会得到一个新地址。',
+          confirmLabel: '关闭隧道',
+          cancelLabel: '取消',
+        });
+        if (!ok) return;
+        setLoading(closeBtn, '关闭中…');
+        const r = await api('/v1/admin/access/cloudflared/stop', 'POST');
+        setLoading(closeBtn, null);
+        if (!r.ok) toast(r.error || '关闭失败', { error: true });
+        await redraw();
+      });
+      row.appendChild(closeBtn);
       box.appendChild(row);
       return box;
     }
@@ -536,7 +581,7 @@ export async function renderAccessPage2(host: HTMLElement, opts?: { file?: strin
       el(
         'li',
         {},
-        '手机不装 Tailscale：到「Agent 与工具」对应 agent 行「安装桥接…」→「推送远程助手」→ 完成一次 Tailscale 登录；助手就绪后在本页拿这个 agent 的手机本机地址，填进手机客户端即可。',
+        '手机不装 Tailscale：到「Agent 与工具」对应 agent 卡片「安装桥接…」→「推送远程助手」→ 完成一次 Tailscale 登录；助手就绪后在本页拿这个 agent 的手机本机地址，填进手机客户端即可。',
       ),
     );
     ol.appendChild(el('li', {}, '在客户端发一句「你好」，回「Agent 与工具」看到这个 agent 在线即为接通。'));
@@ -548,6 +593,10 @@ export async function renderAccessPage2(host: HTMLElement, opts?: { file?: strin
     if (!host.isConnected) return;
     const key = JSON.stringify([
       access ? structKey(access) : null,
+      accessError ? [accessError.status, accessError.error || ''] : null,
+      accessLoading,
+      connsError,
+      agentsLoading,
       conns
         ? (conns.connections || []).map((c) => [
             c.id,
@@ -570,13 +619,17 @@ export async function renderAccessPage2(host: HTMLElement, opts?: { file?: strin
     ]);
     if (!force && key === lastKey) return;
 
-    const oldInputs = Array.from(host.querySelectorAll<HTMLInputElement>('input[type="password"]'));
+    const oldInputs = Array.from(body.querySelectorAll<HTMLInputElement>('input[type="password"]'));
     const drafts = oldInputs.map((i) => i.value);
     const focusedIdx = oldInputs.indexOf(document.activeElement as HTMLInputElement);
 
-    host.replaceChildren();
+    body.replaceChildren();
     if (!access) {
-      host.appendChild(skeleton('detail', 4));
+      if (accessError && !accessLoading) {
+        body.appendChild(errorState(accessError, () => void redraw()));
+      } else {
+        body.appendChild(skeleton('detail', 4));
+      }
       lastKey = key;
       return;
     }
@@ -586,14 +639,19 @@ export async function renderAccessPage2(host: HTMLElement, opts?: { file?: strin
       remote ? `远程通道已就绪（${remote.name}）` : '远程通道未开启',
     );
     summary.style.marginBottom = '12px';
-    host.appendChild(summary);
-    host.appendChild(remoteAgentsCard(access));
-    host.appendChild(tailscaleCard(access));
-    host.appendChild(cloudflareCard(access));
-    host.appendChild(adminTokenCard(access));
-    host.appendChild(guideCard());
+    body.appendChild(summary);
+    const tsReady = access.tailscale.state === 'ready';
+    const cfRunning = access.cloudflared.state === 'running';
+    if (tsReady && cfRunning) {
+      body.appendChild(note('Tailscale 和 Cloudflare 两个远程通道现在同时开着：平时建议只留一个，另一个关掉更安全、也不容易搞混用哪条地址。', 'warn'));
+    }
+    body.appendChild(remoteAgentsCard(access));
+    body.appendChild(tailscaleCard(access));
+    body.appendChild(cloudflareCard(access));
+    body.appendChild(adminTokenCard(access));
+    body.appendChild(guideCard());
 
-    const nextInputs = Array.from(host.querySelectorAll<HTMLInputElement>('input[type="password"]'));
+    const nextInputs = Array.from(body.querySelectorAll<HTMLInputElement>('input[type="password"]'));
     nextInputs.forEach((inp, i) => {
       if (drafts[i]) inp.value = drafts[i];
     });
@@ -604,6 +662,7 @@ export async function renderAccessPage2(host: HTMLElement, opts?: { file?: strin
   const root = el('div');
   root.appendChild(pageHeader('远程访问', '出门在外也能连上代理：按 agent 拿远程地址和专属口令'));
   const body = el('div');
+  body.appendChild(skeleton('detail', 4));
   root.appendChild(body);
   host.replaceChildren(root);
 
@@ -616,6 +675,8 @@ export async function renderAccessPage2(host: HTMLElement, opts?: { file?: strin
     }
     if (s.access) {
       access = s.access as AccessStatus;
+      accessError = null;
+      accessLoading = false;
       paint();
     }
   });

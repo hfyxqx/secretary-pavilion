@@ -537,12 +537,12 @@ export async function renderSkills(host: HTMLElement, opts?: { file?: string; se
       shelfList.replaceChildren();
       if (!skills.length) {
         shelfList.classList.remove('skill-grid');
-        shelfList.appendChild(
-          emptyState('书架还是空的', {
-            label: '去迁移页挑技能',
-            onClick: () => gotoPage('migrate'),
-          }),
-        );
+        const box = emptyState('书架还是空的');
+        const row = el('div', { class: 'row', style: 'justify-content:center;gap:8px;margin-top:10px' });
+        row.appendChild(button('导入 ZIP 技能', 'primary', () => fileInput.click()));
+        row.appendChild(button('去迁移页挑技能', 'ghost', () => gotoPage('migrate')));
+        box.appendChild(row);
+        shelfList.appendChild(box);
         return;
       }
       if (!list.length) {

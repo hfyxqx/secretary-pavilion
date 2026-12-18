@@ -251,7 +251,7 @@ function openOriginalDrawer(hit: RecallHit, original: OriginalPayload | null | u
     actions.appendChild(
       button('到知识库里看', 'ghost', () => {
         d.close();
-        jump({ page: 'kb' });
+        jump({ page: 'kb', file: o.rel || hit.rel || '' });
       }),
     );
     body.appendChild(actions);
@@ -335,7 +335,7 @@ function hitRow(hit: RecallHit, query: string, first: boolean, original: Origina
       }),
     );
   } else if (hit.rel) {
-    actions.appendChild(button('到知识库里看', 'ghost', () => jump({ page: 'kb' })));
+    actions.appendChild(button('到知识库里看', 'ghost', () => jump({ page: 'kb', file: hit.rel })));
   }
   if (actions.childElementCount) row.appendChild(actions);
   return row;
@@ -382,7 +382,7 @@ function keywordRow(hit: NoteHit, query: string): HTMLElement {
       }),
     );
   } else if (kind === 'kb' && hit.rel) {
-    actions.appendChild(button('到知识库里看', 'ghost', () => jump({ page: 'kb' })));
+    actions.appendChild(button('到知识库里看', 'ghost', () => jump({ page: 'kb', file: hit.rel })));
   }
   if (actions.childElementCount) row.appendChild(actions);
   return row;
@@ -406,7 +406,8 @@ async function renderFind(body: HTMLElement): Promise<void> {
     false,
     (next) => {
       keywordOnly = next;
-      void run();
+      if (input.value.trim()) void run();
+      else idle();
     },
     '仅关键词（每日笔记）',
   );
@@ -435,7 +436,7 @@ async function renderFind(body: HTMLElement): Promise<void> {
   topKInput.addEventListener('change', () => {
     const n = Math.min(20, Math.max(1, Math.round(Number(topKInput.value) || 8)));
     topKInput.value = String(n);
-    void run();
+    if (input.value.trim()) void run();
   });
 
   let token = 0;

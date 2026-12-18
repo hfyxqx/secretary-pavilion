@@ -1,6 +1,7 @@
 import { el, esc, fmtTime } from '../shared.js';
 import { badge, button, card, emptyState, kvList, note, pageHeader, skeleton, statusBox, tile } from '../ui.js';
 import { subscribe, type ProxyState } from '../state.js';
+import { TASKS, healthChecks, runText, taskMeta } from '../tasks.js';
 
 /**
  * 概览页（基础版，M2）。
@@ -19,19 +20,9 @@ function go(page: JumpPage, sessionId?: string): void {
   );
 }
 
-/** 夜间任务的展示顺序与中文名（键与 `status.lastRuns` 一致） */
-const TASKS: Array<{ key: string; label: string }> = [
-  { key: 'events', label: '事件消费' },
-  { key: 'tidy', label: '会话整理' },
-  { key: 'knowledge', label: '知识库维护' },
-  { key: 'dream', label: '梦境整理' },
-  { key: 'health', label: '健康巡检' },
-  { key: 'profile', label: '画像回顾' },
-  { key: 'backup', label: '备份' },
-];
-
+/** 端到端展示用：取结果里的中文任务名。 */
 function taskLabel(key: string): string {
-  return TASKS.find((t) => t.key === key)?.label || key;
+  return taskMeta(key).label;
 }
 
 function clip(text: string, max: number): string {
@@ -52,20 +43,7 @@ function uptimeSeconds(s: ProxyState): number {
   return Number(s.overview?.uptime ?? s.health?.uptime ?? 0);
 }
 
-/**
- * 一份数据都没有，而且不是「还没读到」而是「读不到」：
- * 要么代理连不上，要么代理明确报了错。
- * 这种时候不能再画「正在读取…」——它永远读不到，用户只会一直盯着骨架屏。
- *
- * 但「一次刷新都还没完成」必须算等待、不算失败。`state.health` 在第一次
- * `/v1/health` 刷新成功之前一直是 null，之后再也不会被清回 null（后来失败
- * 只把 `online` 置 false，`health` 原样留着）。页面加载后的第一帧，`online`
- * 还是 false、`overview` 还是 null，若照旧判成「读不到」，每次启动都会闪一下
- * 「现在连不上代理」——而 `boot()` 刚刚才证明 `/v1/health` 是通的。
- * 顶栏用的是同一个判据（`state.health === null` → 「正在连接…」），本页与它对齐。
- */
 function readFailed(s: ProxyState): boolean {
-  // 还没有任何一次刷新完成：等，不算失败
   if (s.health === null) return false;
   return !s.overview && (!s.online || !!s.error);
 }
@@ -76,8 +54,6 @@ function deviceCount(s: ProxyState): { online: number; total: number } {
   const all = Object.values(ends);
   return { online: all.filter((e) => e?.online).length, total: all.length };
 }
-
-// ---------- 左栏：最近的对话 ----------
 
 function sessionRow(raw: unknown): HTMLElement {
   const item = (raw || {}) as { id?: unknown; lastUser?: unknown; messageCount?: unknown; updatedAt?: number; ends?: unknown };
@@ -109,7 +85,6 @@ function sessionRow(raw: unknown): HTMLElement {
   return row;
 }
 
-/** 一条会话在页面上露出来的全部内容（含点击目标 id），用来判断「画出来变没变」 */
 function sessionKey(raw: unknown): unknown[] {
   const item = (raw || {}) as { id?: unknown; lastUser?: unknown; messageCount?: unknown; updatedAt?: number; ends?: unknown };
   const ends: string[] = Array.isArray(item.ends) ? item.ends.map((x: unknown) => String(x)) : [];
@@ -123,7 +98,6 @@ function sessionKey(raw: unknown): unknown[] {
   ];
 }
 
-/** 左栏画出来的样子：只取前 5 条 */
 function sessionsKey(s: ProxyState): unknown[][] {
   const all: unknown[] = Array.isArray(s.overview?.recentSessions) ? s.overview.recentSessions : [];
   return all.slice(0, 5).map(sessionKey);
@@ -144,74 +118,6 @@ function sessionsCard(s: ProxyState): HTMLElement {
   more.style.marginTop = '12px';
   box.appendChild(more);
   return box;
-}
-
-// ---------- 右栏：昨晚做了什么 ----------
-
-const SKIP_TEXT: Record<string, string> = {
-  empty: '这次没什么可处理的',
-  'no-candidates': '这次没有可晋级的条目',
-  'db-unavailable': '状态库不可用，没跑成',
-  running: '上一次还没跑完',
-};
-
-/** 结果里的数字字段 → 一句人话；只取数值，字符串一律不往外露 */
-const RESULT_FIELDS: Array<[string, (n: number) => string]> = [
-  ['processed', (n) => `处理了 ${n} 条`],
-  ['promoted', (n) => `晋级 ${n} 条`],
-  ['written', (n) => `写了 ${n} 条`],
-  ['items', (n) => `看了 ${n} 条笔记`],
-  ['error', (n) => `${n} 个问题`],
-  ['warn', (n) => `${n} 处提醒`],
-];
-
-/** 上次运行时间：MM-DD HH:mm；date/startedHM 缺失时退回 at 时间戳 */
-function runWhen(rec: Record<string, unknown>): string {
-  const date = typeof rec.date === 'string' ? rec.date : '';
-  const hm = typeof rec.startedHM === 'string' ? rec.startedHM : '';
-  if (/^\d{4}-\d{2}-\d{2}$/.test(date) && /^\d{1,2}:\d{2}$/.test(hm)) return `${date.slice(5)} ${hm}`;
-  const at = Number(rec.at);
-  if (Number.isFinite(at) && at > 0) {
-    const d = new Date(at);
-    const p = (n: number): string => String(n).padStart(2, '0');
-    return `${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`;
-  }
-  return '';
-}
-
-/** 结果摘要：只有服务端补了结构化结果字段才给，没有就返回空串 */
-function runSummary(rec: Record<string, unknown>): string {
-  if (typeof rec.summary === 'string' && rec.summary.trim()) return clip(rec.summary.trim(), 60);
-  if (rec.ok === false) return '没跑成';
-
-  const r = rec.result;
-  if (r && typeof r === 'object' && !Array.isArray(r)) {
-    const res = r as Record<string, unknown>;
-    if (res.ok === false) return '没跑成';
-    if (typeof res.skipped === 'string') return SKIP_TEXT[res.skipped] || '这次跳过了';
-    const parts: string[] = [];
-    for (const [key, label] of RESULT_FIELDS) {
-      const n = Number(res[key]);
-      if (Number.isFinite(n) && n > 0) parts.push(label(n));
-    }
-    if (Array.isArray(res.checks) && res.checks.length) parts.push(`检查了 ${res.checks.length} 项`);
-    if (parts.length) return parts.join('，');
-  }
-
-  if (rec.ok === true) {
-    const ms = Number(rec.durationMs);
-    return Number.isFinite(ms) && ms > 0 ? `跑完了，用时 ${(ms / 1000).toFixed(1)} 秒` : '跑完了';
-  }
-  return '';
-}
-
-function runText(raw: unknown): string {
-  if (!raw || typeof raw !== 'object') return '还没跑过';
-  const rec = raw as Record<string, unknown>;
-  const when = runWhen(rec);
-  const base = when ? `上次运行：${when}` : '上次运行的时间没记下来';
-  const summary = runSummary(rec);
-  return summary ? `${base} · ${summary}` : base;
 }
 
 function runsCard(s: ProxyState): HTMLElement {
@@ -318,6 +224,19 @@ function actionItems(s: ProxyState): Array<{ text: string; label: string; onClic
   if ((tsOn || cfOn) && s.access?.tokenSet === false) {
     out.push({ text: '远程通道已开启，但还没有访问口令，别人可能连得上。', label: '去生成口令', onClick: () => go('access') });
   }
+  const status = s.status as { lastRuns?: Record<string, unknown>; index?: { chunks?: number } } | null;
+  const checks = healthChecks(status?.lastRuns?.health);
+  if (checks) {
+    const failed = checks.filter((c) => !c.ok);
+    if (failed.length) {
+      const names = failed.slice(0, 2).map((c) => c.name).join('、');
+      out.push({
+        text: `上次健康巡检发现 ${failed.length} 项问题（${names}${failed.length > 2 ? ' 等' : ''}）。`,
+        label: '看报告',
+        onClick: () => go('ops'),
+      });
+    }
+  }
   const ends = Object.values((s.health?.ends || s.overview?.ends || {}) as Record<string, { online?: boolean } | null>);
   const online = ends.filter((e) => e?.online).length;
   const toolCount = Object.values((s.overview?.tools || {}) as Record<string, unknown[]>).reduce(
@@ -326,6 +245,9 @@ function actionItems(s: ProxyState): Array<{ text: string; label: string; onClic
   );
   if (online > 0 && toolCount === 0) {
     out.push({ text: '有 agent 在线，但还没有工具伸过来。', label: '看 Agent 与工具', onClick: () => go('devices') });
+  }
+  if (Number(s.overview?.sessionCount || 0) > 0 && Number(status?.index?.chunks || 0) === 0) {
+    out.push({ text: '检索索引还是空的，找东西现在只能靠关键词。', label: '去重建索引', onClick: () => go('ops') });
   }
   return out.slice(0, 3);
 }
@@ -352,7 +274,13 @@ function build(s: ProxyState): HTMLElement {
 
   // 下面这两句只在「手上还有旧数据」时才成立，所以挪到有数据之后
   if (s.authFailed) {
-    root.appendChild(statusBox('err', '访问口令不对，读不到新数据。去「远程访问」页看看口令。'));
+    const box = el('div');
+    box.appendChild(statusBox('err', '访问口令不对，读不到新数据。挂在这儿的还是上次读到的内容。'));
+    const row = el('div', { class: 'row', style: 'margin:10px 0 4px' });
+    row.appendChild(button('去设置页改口令', 'ghost', () => go('settings')));
+    row.appendChild(button('去远程访问页看口令', 'ghost', () => go('access')));
+    box.appendChild(row);
+    root.appendChild(box);
   } else if (!s.online) {
     root.appendChild(statusBox('err', '现在连不上代理，这一页显示的是上次读到的数据。'));
   }
@@ -442,6 +370,7 @@ function stateKey(s: ProxyState): string {
     s.access?.tailscale?.state,
     s.access?.cloudflared?.state,
     JSON.stringify(s.overview?.tools || {}),
+    Number((s.status as { index?: { chunks?: number } } | null)?.index?.chunks || 0),
     runsKey(s),
   ]);
 }

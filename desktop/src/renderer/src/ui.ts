@@ -255,7 +255,10 @@ export function table(headers: string[], rows: HTMLElement[][]): HTMLElement {
     tbody.appendChild(r);
   }
   root.appendChild(tbody);
-  return root;
+  // 窗口窄或列多时只让表格自己横向滚动，不把整页撑出横向滚动条
+  const wrap = el('div', { class: 'tbl-wrap' });
+  wrap.appendChild(root);
+  return wrap;
 }
 
 export function td(content: string | HTMLElement, cls = ''): HTMLElement {

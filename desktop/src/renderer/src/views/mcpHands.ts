@@ -165,7 +165,7 @@ export async function openBridgeGuide(end: EndBrief, { onDone }: { onDone?: () =
 export function renderMcpHandsCard(): HTMLElement {
   const root = card('连接 agent 客户端');
   root.appendChild(
-    note('这里管「普通连接」：把新的 agent 软件接到代理聊天（每个 agent 一个专属口令）。接上后它会出现在上面 agent 列表里，每行右边可以「安装桥接…」开放无会话调用。'),
+    note('这里管「普通连接」：把新的 agent 软件接到代理聊天（每个 agent 一个专属口令）。接上后它会出现在上面的 agent 卡片列表里，每张卡片都可以「安装桥接…」开放无会话调用。'),
   );
   const connectBox = el('div', { style: 'margin-top:10px' });
   root.appendChild(connectBox);

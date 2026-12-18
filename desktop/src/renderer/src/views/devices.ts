@@ -74,8 +74,9 @@ function toolsMapOf(s: ProxyState): Record<string, ToolInfo[]> {
   return out;
 }
 
-function stateKey(s: ProxyState, bridgeMap: Map<string, BridgeState>): string {
+function stateKey(s: ProxyState, bridgeMap: Map<string, BridgeState>, bridgeError = ''): string {
   return JSON.stringify([
+    bridgeError,
     s.health === null,
     endsOf(s).map(([id, info]) => [
       id,
@@ -99,6 +100,7 @@ function stateKey(s: ProxyState, bridgeMap: Map<string, BridgeState>): string {
 }
 
 let tipNode: HTMLElement | null = null;
+let tipScrollBound = false;
 
 function hideBridgeTip(): void {
   if (tipNode) {
@@ -131,7 +133,10 @@ function attachBridgeTip(target: HTMLElement, text: string): void {
   target.addEventListener('focus', show);
   target.addEventListener('blur', hideBridgeTip);
   target.addEventListener('click', hideBridgeTip);
-  window.addEventListener('scroll', hideBridgeTip, true);
+  if (!tipScrollBound) {
+    tipScrollBound = true;
+    window.addEventListener('scroll', hideBridgeTip, true);
+  }
 }
 
 function openLastRequest(id: string, name: string): void {
@@ -289,7 +294,13 @@ async function openPushHelper(id: string, name: string, probe: EnvironmentProbe 
   }
 }
 
-function build(s: ProxyState, bridgeMap: Map<string, BridgeState>, onBridgeChanged: () => void): HTMLElement {
+function build(
+  s: ProxyState,
+  bridgeMap: Map<string, BridgeState>,
+  bridgeError: string,
+  onBridgeChanged: () => void,
+  onScrollToConnect: () => void,
+): HTMLElement {
   const wrap = el('div');
   if (s.health === null) {
     wrap.appendChild(statusBox('waiting', '正在读取设备状态…'));
@@ -301,42 +312,54 @@ function build(s: ProxyState, bridgeMap: Map<string, BridgeState>, onBridgeChang
   const tools = toolsMapOf(s);
   const allToolCount = Object.values(tools).reduce((n, list) => n + list.length, 0);
   if (!ends.length) {
-    wrap.appendChild(emptyState('还没有任何 agent 连上来。'));
     wrap.appendChild(
-      note('到下方「连接 agent 客户端 → 普通连接」生成某个 agent 的专属口令，把 API 地址和口令填进它的模型设置里，随便说一句话，它就会出现在这里。'),
+      emptyState('还没有任何 agent 连上来。', { label: '怎么接一台', onClick: onScrollToConnect }),
+    );
+    wrap.appendChild(
+      note('在下方「连接 agent 客户端」给要接入的 agent 生成专属口令，把 API 地址和口令填进它的模型设置，随便说一句话，它就会出现在这里。'),
     );
     return wrap;
   }
 
   const online = ends.filter(([, info]) => info.online === true).length;
   wrap.appendChild(note(`一共 ${ends.length} 个 agent，现在在线 ${online} 个，共伸过来 ${allToolCount} 个工具。`));
+  if (bridgeError) {
+    wrap.appendChild(
+      statusBox('err', `桥接状态暂时没读到（${bridgeError}）。下面桥接一列可能不准，点右上角「刷新桥接连接」重试。`),
+    );
+  }
 
-  const rows = ends.map(([id, info]) => {
-    const name = el('div');
-    const title = el('div', { style: 'font-weight:600' });
-    title.textContent = String(info.name || id);
-    name.appendChild(title);
-    if (info.name && info.name !== id) {
-      const sub = el('div', { class: 'muted mono', style: 'font-size:var(--fs-12);margin-top:2px' });
-      sub.textContent = id;
-      name.appendChild(sub);
-    }
-    const state = info.online === true ? pill('在线', 'ok') : pill('离线', 'off');
+  const cards = el('div', { class: 'device-list' });
+  for (const [id, info] of ends) {
     const list = tools[id] || [];
-
     const b = bridgeMap.get(id);
     const status = b?.status || '';
     const remoteOnly = Boolean(b?.remoteOnly);
-    const bridgeCell = el('div', { class: 'row', style: 'align-items:center;gap:6px;flex-wrap:wrap' });
-    const bridgePill = remoteOnly
-      ? pill('桥接部件已卸载', 'warn')
-      : status === 'connected'
-        ? pill('桥接已连接', 'ok')
-        : b?.configured
-          ? pill('桥接未连上', 'warn')
-          : pill('未装桥接', 'off');
+
+    const box = el('div', { class: 'device-card' });
+    const head = el('div', { class: 'device-head' });
+    const nameBox = el('div', { class: 'device-name' });
+    nameBox.appendChild(el('span', { class: 'device-title' }, esc(String(info.name || id))));
+    if (info.name && info.name !== id) nameBox.appendChild(el('span', { class: 'muted mono device-id' }, esc(id)));
+    head.appendChild(nameBox);
+    const headRight = el('div', { class: 'row', style: 'gap:6px;align-items:center' });
+    headRight.appendChild(info.online === true ? pill('在线', 'ok') : pill('离线', 'off'));
+    headRight.appendChild(el('span', { class: 'muted', style: 'font-size:12px' }, esc(`工具 ${list.length} 个 · 最近联系 ${fmtTime(info.lastSeen)}`)));
+    head.appendChild(headRight);
+    box.appendChild(head);
+
+    const meta = el('div', { class: 'row', style: 'gap:6px;align-items:center;flex-wrap:wrap;margin-top:8px' });
+    const bridgePill = bridgeError && !b
+      ? pill('桥接状态未知', 'warn')
+      : remoteOnly
+        ? pill('桥接部件已卸载', 'warn')
+        : status === 'connected'
+          ? pill('桥接已连接', 'ok')
+          : b?.configured
+            ? pill('桥接未连上', 'warn')
+            : pill('未装桥接', 'off');
     if (remoteOnly) bridgePill.title = '桥接部件已卸载：远程仅保留发消息与传文件，调用工具和后续功能不可用';
-    bridgeCell.appendChild(bridgePill);
+    meta.appendChild(bridgePill);
     const tm = b?.tsnetMobile;
     if (tm?.enabled) {
       const tmPill = tm.ready
@@ -347,54 +370,48 @@ function build(s: ProxyState, bridgeMap: Map<string, BridgeState>, onBridgeChang
             ? pill('手机助手出错', 'err')
             : pill('手机助手启动中', 'off');
       tmPill.title = tm.error || (tm.ready ? `本机 127.0.0.1:${tm.localPort ?? 18787} 已就绪` : tm.state || '');
-      bridgeCell.appendChild(tmPill);
+      meta.appendChild(tmPill);
       if (tm.state === 'auth_required' && tm.authUrl) {
         const authUrl = tm.authUrl;
-        const loginBtn = button('扫码登录', 'ghost', () => openTailscaleLoginQr(String(info.name || id), authUrl));
-        loginBtn.style.fontSize = '11.5px';
-        loginBtn.style.padding = '2px 8px';
-        bridgeCell.appendChild(loginBtn);
+        meta.appendChild(button('扫码登录', 'ghost', () => openTailscaleLoginQr(String(info.name || id), authUrl)));
       }
       if (b?.autoApply) {
         const pendingPill = pill(tm.ready ? '正在下发模型配置' : '待自动下发模型配置', 'warn');
         pendingPill.title = 'Tailscale 登录就绪后会自动改写模型接口配置';
-        bridgeCell.appendChild(pendingPill);
+        meta.appendChild(pendingPill);
       } else if (b?.lastAutoApply && tm.ready && Date.now() - (Number(b.lastAutoApply.at) || 0) < 10 * 60 * 1000) {
         const la = b.lastAutoApply;
         const applyPill = pill(la.ok ? '模型配置已自动下发' : '模型配置自动下发失败', la.ok ? 'ok' : 'err');
         applyPill.title = la.ok ? la.baseUrl || '' : la.error || '';
-        bridgeCell.appendChild(applyPill);
+        meta.appendChild(applyPill);
       }
     }
-    const btn = button(
+    box.appendChild(meta);
+
+    const actions = el('div', { class: 'device-actions' });
+    const reqBtn = button('看它最近一次请求', 'ghost', () => openLastRequest(id, String(info.name || id)));
+    actions.appendChild(reqBtn);
+
+    const bridgeBtn = button(
       status === 'connected' ? '重新安装桥接…' : b?.configured ? '检查桥接…' : '安装桥接…',
-      'ghost',
+      status === 'connected' ? 'ghost' : 'primary',
       () => void openBridgeGuide({ id, name: info.name || id }, { onDone: onBridgeChanged }),
     );
-    btn.style.fontSize = '11.5px';
-    btn.style.padding = '2px 8px';
-    attachBridgeTip(btn, BRIDGE_TIP_TEXT);
-    bridgeCell.appendChild(btn);
+    attachBridgeTip(bridgeBtn, BRIDGE_TIP_TEXT);
+    actions.appendChild(bridgeBtn);
 
-    const actionCell = el('div', { class: 'row', style: 'gap:6px;flex-wrap:wrap' });
-    const reqBtn = button('看它最近一次请求', 'ghost', () => openLastRequest(id, String(info.name || id)));
-    reqBtn.style.fontSize = '11.5px';
-    reqBtn.style.padding = '2px 8px';
-    actionCell.appendChild(reqBtn);
     if (status === 'connected' && !remoteOnly) {
       const pushBtn = button('推送远程助手', 'ghost', () =>
         void openPushHelper(id, String(info.name || id), b?.probe || null, onBridgeChanged),
       );
-      pushBtn.style.fontSize = '11.5px';
-      pushBtn.style.padding = '2px 8px';
-      actionCell.appendChild(pushBtn);
+      actions.appendChild(pushBtn);
       const applyBtn = button('下发远程配置', 'ghost', async () => {
         setLoading(applyBtn, '下发中…');
-        const r = await api<{ ok?: boolean; error?: string; result?: { ok?: boolean; path?: string; adapter?: string; error?: string } }>(
-          '/v1/admin/mcp-hands/apply-connection',
-          'POST',
-          { endId: id },
-        );
+        const r = await api<{
+          ok?: boolean;
+          error?: string;
+          result?: { ok?: boolean; path?: string; adapter?: string; error?: string };
+        }>('/v1/admin/mcp-hands/apply-connection', 'POST', { endId: id });
         setLoading(applyBtn, null);
         const res = r.data?.result;
         if (r.ok && r.data?.ok && res?.ok !== false) {
@@ -403,18 +420,16 @@ function build(s: ProxyState, bridgeMap: Map<string, BridgeState>, onBridgeChang
           toast(res?.error || r.data?.error || r.error || '下发远程配置失败', { error: true });
         }
       });
-      applyBtn.style.fontSize = '11.5px';
-      applyBtn.style.padding = '2px 8px';
-      actionCell.appendChild(applyBtn);
+      actions.appendChild(applyBtn);
     }
     if (b?.configured) {
       const updateBridgeBtn = button('更新桥接部件', 'ghost', async () => {
         setLoading(updateBridgeBtn, '更新中…');
-        const r = await api<{ ok?: boolean; error?: string; result?: { updated?: boolean; restartRequired?: boolean } }>(
-          '/v1/admin/mcp-hands/update-bridge',
-          'POST',
-          { endId: id },
-        );
+        const r = await api<{
+          ok?: boolean;
+          error?: string;
+          result?: { updated?: boolean; restartRequired?: boolean };
+        }>('/v1/admin/mcp-hands/update-bridge', 'POST', { endId: id });
         setLoading(updateBridgeBtn, null);
         if (r.ok && r.data?.ok) {
           toast(r.data.result?.restartRequired ? '已更新桥接部件（新脚本将在桥接重启后完全生效）' : '桥接部件已是最新并已恢复工具');
@@ -423,9 +438,7 @@ function build(s: ProxyState, bridgeMap: Map<string, BridgeState>, onBridgeChang
           toast(r.data?.error || r.error || '更新桥接部件失败', { error: true });
         }
       });
-      updateBridgeBtn.style.fontSize = '11.5px';
-      updateBridgeBtn.style.padding = '2px 8px';
-      actionCell.appendChild(updateBridgeBtn);
+      actions.appendChild(updateBridgeBtn);
       if (!remoteOnly) {
         const uninstallBridgeBtn = button('卸载桥接部件', 'ghost', async () => {
           const ok = await modal({
@@ -446,43 +459,41 @@ function build(s: ProxyState, bridgeMap: Map<string, BridgeState>, onBridgeChang
             toast(r.data?.error || r.error || '卸载桥接部件失败', { error: true });
           }
         });
-        uninstallBridgeBtn.style.fontSize = '11.5px';
-        uninstallBridgeBtn.style.padding = '2px 8px';
-        actionCell.appendChild(uninstallBridgeBtn);
+        actions.appendChild(uninstallBridgeBtn);
       }
     }
-
-    return [
-      td(name),
-      td(state),
-      td(`${list.length} 个`),
-      td(bridgeCell),
-      td(fmtTime(info.lastSeen)),
-      td(actionCell),
-    ];
-  });
-  wrap.appendChild(table(['Agent', '状态', '工具', '桥接', '最近一次联系', '操作'], rows));
-
-  const toolsCard = card(`工具清单（${allToolCount}）`);
-  const toolRows: HTMLElement[][] = [];
-  for (const [id, info] of ends) {
-    const list = tools[id] || [];
-    for (const tool of list) {
-      toolRows.push([
-        td(badge(String(info.name || id))),
-        td(tool.name),
-        td(`${id}__${tool.name}`),
-        td(tool.description || '—'),
-        td(typeof tool.paramCount === 'number' ? String(tool.paramCount) : '—'),
-      ]);
-    }
+    for (const ab of Array.from(actions.querySelectorAll('button'))) ab.classList.add('sm');
+    box.appendChild(actions);
+    cards.appendChild(box);
   }
-  if (!toolRows.length) {
-    toolsCard.appendChild(note('还没有 agent 伸过来工具。'));
+  wrap.appendChild(cards);
+
+  if (allToolCount === 0) {
+    wrap.appendChild(note('还没有 agent 伸过来工具。装好桥接的 agent 会自动把工具清单同步到这里。'));
   } else {
+    const toolsCard = card(`工具清单（${allToolCount}）`);
+    const toolRows: HTMLElement[][] = [];
+    for (const [id, info] of ends) {
+      const list = tools[id] || [];
+      for (const tool of list) {
+        const desc = String(tool.description || '—');
+        const descCell = td(desc.length > 60 ? `${desc.slice(0, 60)}…` : desc);
+        descCell.title = desc;
+        toolRows.push([
+          td(badge(String(info.name || id))),
+          td(tool.name),
+          td(`${id}__${tool.name}`),
+          descCell,
+          td(typeof tool.paramCount === 'number' ? String(tool.paramCount) : '—'),
+        ]);
+      }
+    }
     toolsCard.appendChild(table(['Agent', '原始工具名', '注入给模型的名字', '说明', '参数'], toolRows));
+    toolsCard.appendChild(
+      note('此外还有代理内置工具（proxy__*）不需要设备接入，例如 core_read / core_write、memory_search / memory_append、transfer_file 等；模型会按当前手与点名授权自动选用。'),
+    );
+    wrap.appendChild(toolsCard);
   }
-  wrap.appendChild(toolsCard);
   return wrap;
 }
 
@@ -496,23 +507,28 @@ export async function renderDevices(host: HTMLElement, opts?: { file?: string; s
   root.appendChild(
     pageHeader('Agent 与工具', '有哪些 agent 在线、每个伸过来哪些工具、怎么再接一个', [testBtn, refreshBtn]),
   );
-  root.appendChild(note('每个 agent 右侧可「安装桥接…」：装好后秘书阁不用聊天就能直接调用它的工具、读写文件、装技能；「看它最近一次请求」可查看它发来的最近内容。'));
+  root.appendChild(note('每张 agent 卡片下方可「安装桥接…」：装好后秘书阁不用聊天就能直接调用它的工具、读写文件、装技能；「看它最近一次请求」可查看它发来的最近内容。'));
 
   const body = el('div');
   root.appendChild(body);
-  root.appendChild(renderMcpHandsCard());
+  const connectCard = renderMcpHandsCard();
+  root.appendChild(connectCard);
   host.replaceChildren(root);
+  const scrollToConnect = (): void => {
+    connectCard.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  };
 
   let bridgeMap = new Map<string, BridgeState>();
+  let bridgeError = '';
   let off: (() => void) | null = null;
   let lastKey = '';
   let lastState: ProxyState | null = null;
 
   const paint = (s: ProxyState): void => {
-    const key = stateKey(s, bridgeMap);
+    const key = stateKey(s, bridgeMap, bridgeError);
     if (key === lastKey) return;
     lastKey = key;
-    body.replaceChildren(build(s, bridgeMap, onBridgeChanged));
+    body.replaceChildren(build(s, bridgeMap, bridgeError, onBridgeChanged, scrollToConnect));
   };
 
   const refreshBridge = async (btn?: HTMLButtonElement): Promise<void> => {
@@ -520,9 +536,13 @@ export async function renderDevices(host: HTMLElement, opts?: { file?: string; s
     const r = await api<{ ok?: boolean; ends?: EndBrief[] }>('/v1/admin/mcp-hands');
     if (btn) setLoading(btn, null);
     if (!r.ok) {
-      if (btn) toast(r.error || '刷新桥接连接失败', { error: true });
+      bridgeError = r.error || '刷新桥接连接失败';
+      if (btn) toast(bridgeError, { error: true });
+      lastKey = '';
+      if (lastState) paint(lastState);
       return;
     }
+    bridgeError = '';
     const next = new Map<string, BridgeState>();
     for (const e of r.data?.ends || []) {
       next.set(e.id, {

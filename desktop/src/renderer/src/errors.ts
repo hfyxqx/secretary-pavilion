@@ -30,7 +30,7 @@ export function describeError(r: { ok: boolean; status: number; error?: string }
     return { kind: 'network', text: raw ? sentence(clampRaw(raw), NEXT_NETWORK) : '连不上代理。确认它正在运行后重试。' };
   }
   if (r.status === 401 || r.status === 403) {
-    return { kind: 'auth', text: '访问口令不对。去「远程访问」页看看口令，或让本机窗口重新读取。' };
+    return { kind: 'auth', text: '访问口令不对。去「设置」页改正口令（或到「远程访问」页生成一口令），保存后重连。' };
   }
   if (r.status >= 500) {
     return { kind: 'server', text: sentence(raw ? `代理那边出错了：${clampRaw(raw)}` : `代理那边出错了（${r.status}）。`, NEXT_SERVER) };

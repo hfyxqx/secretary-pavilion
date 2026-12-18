@@ -2975,3 +2975,138 @@ button.btn.skill-card-send {
   border-radius: 8px;
   font-size: 12px;
 }
+
+/* ---------- 可用性补丁：顶栏溢出、表格横滚、小按钮、设备卡片、任务行 ---------- */
+.topbar-ind {
+  min-width: 0;
+  flex: 0 1 auto;
+}
+.topbar-ind-label {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 170px;
+}
+@media (max-width: 1120px) {
+  .topbar {
+    gap: var(--space-2);
+    padding: 0 var(--space-4);
+  }
+  .topbar-ind {
+    padding: 4px 6px;
+    font-size: var(--fs-12);
+  }
+  .topbar-ind-label {
+    max-width: 108px;
+  }
+}
+@media (max-width: 980px) {
+  .topbar-ind-label {
+    max-width: 76px;
+  }
+}
+
+.tbl-wrap {
+  overflow-x: auto;
+  max-width: 100%;
+}
+
+button.btn.sm {
+  padding: 4px 10px;
+  font-size: 12px;
+  border-radius: 8px;
+}
+button.btn.sm.ghost {
+  border: 1px solid transparent;
+}
+
+/* 设备卡片：每个 agent 一张，状态、桥接与操作分层，不再挤在一行小按钮里 */
+.device-list {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  margin: 12px 0 16px;
+}
+.device-card {
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--bg);
+  padding: var(--space-4);
+  box-shadow: var(--shadow-1);
+  min-width: 0;
+}
+.device-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.device-name {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  min-width: 0;
+  flex-wrap: wrap;
+}
+.device-title {
+  font-weight: 650;
+  font-size: var(--fs-14);
+}
+.device-id {
+  font-size: 12px;
+}
+.device-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 12px;
+  padding-top: 10px;
+  border-top: 1px solid var(--line);
+}
+
+/* 夜间回路任务行 */
+.ops-task {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 0;
+  border-bottom: 1px solid var(--line);
+}
+.ops-task:last-child {
+  border-bottom: 0;
+  padding-bottom: 0;
+}
+.ops-task-main {
+  min-width: 0;
+  flex: 1;
+}
+.ops-task-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  font-size: var(--fs-13);
+  font-weight: 600;
+}
+.ops-task-title .when {
+  font-weight: 400;
+  color: var(--muted);
+  font-size: 12px;
+}
+.ops-task-desc {
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.6;
+  margin-top: 2px;
+}
+.ops-task-result {
+  font-size: 12px;
+  color: var(--text-2);
+  margin-top: 4px;
+  line-height: 1.6;
+}
+.ops-task-result.bad {
+  color: var(--err);
+}

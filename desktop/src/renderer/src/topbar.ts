@@ -98,9 +98,10 @@ export function mountTopbar(host: HTMLElement, opts: TopbarOptions): () => void 
 
   const nodes: HTMLElement[] = [];
   for (let i = 0; i < INDICATOR_TARGETS.length; i += 1) {
-    const btn = el('button', { class: 'topbar-ind off' });
+    const btn = el('button', { class: 'topbar-ind off', type: 'button' });
+    btn.title = CONNECTING_LABELS[i] ?? '正在连接…';
     btn.appendChild(el('span', { class: 'led' }));
-    const label = el('span');
+    const label = el('span', { class: 'topbar-ind-label' });
     label.textContent = CONNECTING_LABELS[i] ?? '正在连接…';
     btn.appendChild(label);
     btn.addEventListener('click', () => opts.onNavigate(targets[i]));
@@ -117,9 +118,16 @@ export function mountTopbar(host: HTMLElement, opts: TopbarOptions): () => void 
   nodes.push(testBtn);
 
   const menu = el('div', { class: 'topbar-menu' });
-  const trigger = el('button', { class: 'btn ghost', style: 'font-size:13px', 'aria-expanded': 'false' }, '⋯');
-  const list = el('div', { class: 'topbar-menu-list' });
-  const rerun = el('button', {}, '重新打开引导');
+  const trigger = el('button', {
+    class: 'btn ghost',
+    style: 'font-size:13px',
+    type: 'button',
+    'aria-haspopup': 'menu',
+    'aria-expanded': 'false',
+  }, '⋯');
+  trigger.title = '更多（重新打开引导、设置）';
+  const list = el('div', { class: 'topbar-menu-list', role: 'menu' });
+  const rerun = el('button', { type: 'button' }, '重新打开引导');
   // 开合状态放闭包变量：paint 不重建节点，也就不会把打开着的菜单关掉。
   let menuOpen = false;
   const applyMenu = (): void => {
@@ -140,9 +148,22 @@ export function mountTopbar(host: HTMLElement, opts: TopbarOptions): () => void 
   });
   list.appendChild(rerun);
   list.appendChild(settingsItem);
-  trigger.addEventListener('click', () => {
+  trigger.addEventListener('click', (e) => {
+    e.stopPropagation();
     menuOpen = !menuOpen;
     applyMenu();
+  });
+  document.addEventListener('mousedown', (e) => {
+    if (!menuOpen) return;
+    if (menu.contains(e.target as Node)) return;
+    menuOpen = false;
+    applyMenu();
+  });
+  document.addEventListener('keydown', (e) => {
+    if (!menuOpen || e.key !== 'Escape') return;
+    menuOpen = false;
+    applyMenu();
+    trigger.focus();
   });
   menu.appendChild(trigger);
   menu.appendChild(list);
@@ -164,6 +185,7 @@ export function mountTopbar(host: HTMLElement, opts: TopbarOptions): () => void 
       if (!ind) continue;
       const node = indNodes[i];
       node.btn.className = `topbar-ind ${ind.tone}`;
+      node.btn.title = ind.label;
       node.label.textContent = ind.label;
     }
   };
