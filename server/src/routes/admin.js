@@ -227,6 +227,7 @@ export async function adminRoutes(req, res, url) {
 
   if (url.pathname === '/v1/admin/mcp-hands' && req.method === 'GET') {
     const mcp = await import('../mcpHands.js');
+    await mcp.autoDiscoverHands().catch(() => {});
     await mcp.refreshBridgeHealths().catch(() => {});
     await mcp.refreshHandProbes().catch(() => {});
     const hands = mcp.getMcpHandsStatus();
@@ -336,6 +337,7 @@ export async function adminRoutes(req, res, url) {
   }
   if (url.pathname === '/v1/admin/mcp-hands/refresh' && req.method === 'POST') {
     const mcp = await import('../mcpHands.js');
+    await mcp.autoDiscoverHands({ force: true }).catch(() => {});
     const hands = await mcp.refreshMcpHs();
     const deliver = await import('../skills/deliver.js');
     const drained = await deliver.drainPendingDeliveries().catch(() => []);

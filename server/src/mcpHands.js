@@ -1,3 +1,5 @@
+import os from 'node:os';
+import net from 'node:net';
 import { getConfig, updateConfig } from './config.js';
 import { createLogger } from './util.js';
 
@@ -271,6 +273,142 @@ async function ensureConnected(handId) {
   return entry?.status === 'connected' ? entry : null;
 }
 
+let discoverRunning = false;
+let lastDiscoverAt = 0;
+
+function lanPrefixes() {
+  const nets = os.networkInterfaces();
+  const own = new Set();
+  const prefixes = new Set();
+  for (const list of Object.values(nets)) {
+    for (const n of list || []) {
+      if (!n || n.family !== 'IPv4' || n.internal || !n.address) continue;
+      own.add(n.address);
+      const parts = String(n.address).split('.');
+      if (parts.length === 4) prefixes.add(`${parts[0]}.${parts[1]}.${parts[2]}.`);
+    }
+  }
+  return { prefixes: [...prefixes], own };
+}
+
+function probeLanPort(ip, port, timeoutMs = 350) {
+  return new Promise((resolve) => {
+    const sock = net.connect({ host: ip, port });
+    let done = false;
+    const finish = (ok) => {
+      if (done) return;
+      done = true;
+      sock.destroy();
+      resolve(ok);
+    };
+    sock.setTimeout(timeoutMs);
+    sock.once('connect', () => finish(true));
+    sock.once('timeout', () => finish(false));
+    sock.once('error', () => finish(false));
+  });
+}
+
+async function scanPortHosts(ips, port, concurrency = 128) {
+  const open = [];
+  let idx = 0;
+  const worker = async () => {
+    while (idx < ips.length) {
+      const ip = ips[idx++];
+      if (await probeLanPort(ip, port)) open.push(ip);
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(concurrency, ips.length || 1) }, worker));
+  return open;
+}
+
+async function fetchBridgeIdentity(ip, port, token) {
+  try {
+    const r = await fetch(`http://${ip}:${port}/health`, {
+      headers: token ? { Authorization: `Bearer ${token}` } : {},
+      signal: AbortSignal.timeout(1200),
+    });
+    if (!r.ok) return null;
+    const j = await r.json();
+    return j && typeof j === 'object' ? j : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * 局域网自动发现已装好的 MCP 桥接：按每个 agent 分配的 bridgePort 扫描当前网段，
+ * 用 /health 校验 id 与专属口令通过后自动写入 mcpHands 配置并连接。
+ */
+export async function autoDiscoverHands({ force = false } = {}) {
+  if (discoverRunning) return { ok: false, running: true };
+  const now = Date.now();
+  if (!force && now - lastDiscoverAt < 15000) return { ok: true, skipped: true };
+  discoverRunning = true;
+  lastDiscoverAt = now;
+  try {
+    const agentTokens = await import('./agentTokens.js');
+    const map = await agentTokens.loadAgentTokens();
+    const cfg = getConfig();
+    const list = Array.isArray(cfg.mcpHands) ? cfg.mcpHands.slice() : [];
+    const configured = new Map(list.map((x) => [safeId(x?.id), x]));
+    const targets = [];
+    for (const rec of Object.values(map || {})) {
+      if (!rec || !rec.id || !rec.token) continue;
+      const id = safeId(rec.id);
+      if (!id) continue;
+      const cur = configured.get(id);
+      if (cur && cur.enabled !== false && hands.get(id)?.status === 'connected') continue;
+      const port = Number(rec.bridgePort);
+      if (!Number.isInteger(port) || port < 1024) continue;
+      targets.push({ id, name: rec.name || id, token: rec.token, port, cur });
+    }
+    if (!targets.length) return { ok: true, found: [] };
+    const { prefixes, own } = lanPrefixes();
+    if (!prefixes.length) return { ok: true, found: [] };
+    const ips = [];
+    for (const p of prefixes) {
+      for (let i = 1; i < 255; i++) {
+        const ip = `${p}${i}`;
+        if (!own.has(ip)) ips.push(ip);
+      }
+    }
+    const found = [];
+    for (const t of targets) {
+      const openIps = await scanPortHosts(ips, t.port);
+      for (const ip of openIps) {
+        const info = await fetchBridgeIdentity(ip, t.port, t.token);
+        if (!info || safeId(info.id) !== t.id) continue;
+        const url = `http://${ip}:${t.port}/mcp`;
+        if (t.cur) {
+          if (String(t.cur.url || '') !== url || t.cur.enabled === false) {
+            t.cur.url = url;
+            t.cur.enabled = true;
+            await updateConfig({ mcpHands: list }).catch(() => {});
+            log.info(`自动更新 MCP 桥接地址 ${t.id}: ${url}`);
+          }
+        } else {
+          const entry = { id: t.id, name: t.name, url, token: t.token, enabled: true };
+          list.push(entry);
+          configured.set(t.id, entry);
+          await updateConfig({ mcpHands: list }).catch(() => {});
+          log.info(`自动发现 MCP 桥接 ${t.id}: ${url}`);
+        }
+        found.push({ id: t.id, url });
+        break;
+      }
+    }
+    for (const f of found) {
+      const spec = specById(f.id);
+      if (spec) await connectHand(spec).catch(() => {});
+    }
+    return { ok: true, found };
+  } catch (e) {
+    return { ok: false, error: e?.message || String(e) };
+  } finally {
+    discoverRunning = false;
+  }
+}
+
 export async function initMcpHs() {
   const specs = configuredHands();
   await Promise.all(specs.map((spec) => connectHand(spec)));
@@ -291,6 +429,9 @@ export async function initMcpHs() {
             if (health) cur.bridgeHealth = health;
             if (health?.tsnetMobile?.ready === true) await connectHand(spec);
           }
+        }
+        if ([...hands.values()].some((h) => h.status !== 'connected')) {
+          await autoDiscoverHands({ force: true }).catch(() => {});
         }
       })()
         .catch(() => {})
