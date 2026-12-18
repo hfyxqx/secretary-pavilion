@@ -88,18 +88,6 @@ const NAV_ICONS: Record<PageKey, IconName> = {
   settings: 'settings',
 };
 
-/** 页面在侧栏里的顺序（用于决定换页滑入方向）。 */
-export function pageIndex(key: PageKey): number {
-  let i = 0;
-  for (const group of GROUPS) {
-    for (const key2 of group.pages) {
-      if (key2 === key) return i;
-      i += 1;
-    }
-  }
-  return 0;
-}
-
 interface GliderPos {
   top: number;
   height: number;
@@ -109,7 +97,7 @@ interface GliderPos {
 let lastGlider: GliderPos | null = null;
 let lastActive: PageKey | null = null;
 
-export function renderNav(host: HTMLElement, current: PageKey, onSelect: (k: PageKey) => void): void {
+export function renderNav(host: HTMLElement, current: PageKey, onSelect: (k: PageKey, origin?: { x: number; y: number }) => void): void {
   const prev = lastGlider;
   const changed = lastActive !== null && lastActive !== current;
   host.replaceChildren();
@@ -127,7 +115,10 @@ export function renderNav(host: HTMLElement, current: PageKey, onSelect: (k: Pag
         btn.setAttribute('aria-current', 'page');
         activeBtn = btn;
       }
-      btn.addEventListener('click', () => onSelect(key));
+      btn.addEventListener('click', () => {
+        const rect = btn.getBoundingClientRect();
+        onSelect(key, { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 });
+      });
       host.appendChild(btn);
     }
   }
