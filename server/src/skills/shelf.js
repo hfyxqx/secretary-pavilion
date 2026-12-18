@@ -223,6 +223,7 @@ export async function readSkillInfo(absDir) {
 
 /** 读书架 zip 技能的 SKILL.md 元数据；不存在或缺 SKILL.md 返回 null。 */
 export async function readShelfSkillInfo(name) {
+  await migrateLegacyShelfDirs().catch(() => {});
   const zipPath = resolveShelfSkillZip(name);
   if (!zipPath) return null;
   let archive;
@@ -241,6 +242,7 @@ export async function readShelfSkillInfo(name) {
 
 /** 列出书架 zip 内的文件元数据（相对路径与解压后大小）。 */
 export async function shelfSkillEntries(name) {
+  await migrateLegacyShelfDirs().catch(() => {});
   const zipPath = resolveShelfSkillZip(name);
   if (!zipPath) return [];
   let archive;
@@ -256,6 +258,7 @@ export async function shelfSkillEntries(name) {
 
 /** 从书架 zip 读取单个文件内容；路径必须是 zip 内精确相对路径。 */
 export async function readShelfSkillFile(name, relPath) {
+  await migrateLegacyShelfDirs().catch(() => {});
   const zipPath = resolveShelfSkillZip(name);
   if (!zipPath) return null;
   const rel = String(relPath || '').replace(/\\/g, '/');
