@@ -301,8 +301,8 @@ async function renderDocs(body: HTMLElement, initialFile: string | undefined, ho
   let saveBtn: HTMLButtonElement | null = null;
 
   const side = el('div', { class: 'side list' });
-  const editor = el('div', { class: 'card' });
-  const split = el('div', { class: 'split' });
+  const editor = el('div', { class: 'card doc-editor' });
+  const split = el('div', { class: 'split doc-split' });
   split.appendChild(side);
   split.appendChild(editor);
   body.replaceChildren(split);
@@ -372,7 +372,10 @@ async function renderDocs(body: HTMLElement, initialFile: string | undefined, ho
     const jumpRow = d.file === 'tools.md' ? el('div', { class: 'doc-jump' }) : null;
     if (jumpRow) editor.appendChild(jumpRow);
 
-    const ta = el('textarea', { rows: '18', style: 'font-family:var(--mono);margin-top:12px' });
+    const ta = el('textarea', {
+      rows: '12',
+      style: 'font-family:var(--mono);margin-top:12px;flex:1 1 auto;min-height:180px;resize:none',
+    });
     ta.value = original;
     ta.setAttribute('spellcheck', 'false');
     editor.appendChild(ta);
