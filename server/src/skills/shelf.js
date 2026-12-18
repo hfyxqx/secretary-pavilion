@@ -3,6 +3,7 @@ import { promises as fs } from 'node:fs';
 import { atomicWrite, ensureDir, readFileIfExists, sha256 } from '../util.js';
 import { consciousnessRoot } from '../consciousness/store.js';
 import { cleanDescription, hasCjk, parseSkillMd } from './describe.js';
+import { buildZip, openZipBuffer, openZipFile } from './zip.js';
 
 const SKIP_DIRS = new Set(['node_modules', '.git', '.venv', '__pycache__', '.obsidian']);
 const SECRET_DIRS = new Set(['credentials', '.secrets', 'mcp-tokens']);
@@ -34,6 +35,16 @@ export function resolveShelfSkillDir(folder) {
   if (!name || name === '.' || name === '..' || name.startsWith('.') || /[\\/]/.test(name)) return '';
   const root = path.resolve(shelfRoot());
   const abs = path.resolve(root, name);
+  if (path.dirname(abs) !== root) return '';
+  return abs;
+}
+
+/** 书架上某个技能的稳定 zip 包路径；名字非法返回 ''。 */
+export function resolveShelfSkillZip(folder) {
+  const name = String(folder || '');
+  if (!name || name === '.' || name === '..' || name.startsWith('.') || /[\\/]/.test(name)) return '';
+  const root = path.resolve(shelfRoot());
+  const abs = path.resolve(root, `${name}.zip`);
   if (path.dirname(abs) !== root) return '';
   return abs;
 }
@@ -146,7 +157,18 @@ export async function treeFingerprint(dir) {
 
 const MAX_SKILL_MD_BYTES = 256 * 1024;
 
-/** 读技能目录的 SKILL.md 元数据；没有 SKILL.md 返回 null。 */
+function skillInfoFromText(text, folder) {
+  const { fields } = parseSkillMd(String(text || ''));
+  return {
+    folder,
+    displayName: cleanDescription(fields.name).slice(0, 120) || folder,
+    description: cleanDescription(fields.description).slice(0, 800),
+    descriptionZhField: cleanDescription(fields.description_zh).slice(0, 800),
+    rawText: String(text || ''),
+  };
+}
+
+/** 读技能目录的 SKILL.md 元数据；没有 SKILL.md 返回 null（用于迁移源目录扫描）。 */
 export async function readSkillInfo(absDir) {
   const md = path.join(absDir, 'SKILL.md');
   let text;
@@ -168,15 +190,217 @@ export async function readSkillInfo(absDir) {
   } catch {
     return null;
   }
-  const { fields } = parseSkillMd(text);
-  const folder = path.basename(absDir);
+  return skillInfoFromText(text, path.basename(absDir));
+}
+
+/** 读书架 zip 技能的 SKILL.md 元数据；不存在或缺 SKILL.md 返回 null。 */
+export async function readShelfSkillInfo(name) {
+  const zipPath = resolveShelfSkillZip(name);
+  if (!zipPath) return null;
+  let archive;
+  try {
+    archive = await openZipFile(zipPath);
+    const buf = await archive.read('SKILL.md');
+    if (!buf) return null;
+    const text = buf.length > MAX_SKILL_MD_BYTES ? buf.subarray(0, MAX_SKILL_MD_BYTES).toString('utf8') : buf.toString('utf8');
+    return skillInfoFromText(text, String(name));
+  } catch {
+    return null;
+  } finally {
+    await archive?.close?.();
+  }
+}
+
+/** 列出书架 zip 内的文件元数据（相对路径与解压后大小）。 */
+export async function shelfSkillEntries(name) {
+  const zipPath = resolveShelfSkillZip(name);
+  if (!zipPath) return [];
+  let archive;
+  try {
+    archive = await openZipFile(zipPath);
+    return archive.entries.map((e) => ({ path: e.path, size: e.size }));
+  } catch {
+    return [];
+  } finally {
+    await archive?.close?.();
+  }
+}
+
+/** 从书架 zip 读取单个文件内容；路径必须是 zip 内精确相对路径。 */
+export async function readShelfSkillFile(name, relPath) {
+  const zipPath = resolveShelfSkillZip(name);
+  if (!zipPath) return null;
+  const rel = String(relPath || '').replace(/\\/g, '/');
+  if (!rel || rel.startsWith('/') || rel.split('/').some((seg) => !seg || seg === '.' || seg === '..')) return null;
+  let archive;
+  try {
+    archive = await openZipFile(zipPath);
+    const data = await archive.read(rel);
+    return data || null;
+  } catch {
+    return null;
+  } finally {
+    await archive?.close?.();
+  }
+}
+
+/** 把源技能目录按原有过滤规则打包成书架 zip。 */
+export async function writeShelfZipFromTree(srcDir, zipPath) {
+  const tree = await walkSkillTree(srcDir);
+  const entries = [];
+  for (const f of tree.files) {
+    const data = await fs.readFile(path.join(srcDir, ...f.rel.split('/')));
+    entries.push({ name: f.rel, data });
+  }
+  const buffer = buildZip(entries);
+  await atomicWrite(zipPath, buffer);
   return {
-    folder,
-    displayName: cleanDescription(fields.name).slice(0, 120) || folder,
-    description: cleanDescription(fields.description).slice(0, 800),
-    descriptionZhField: cleanDescription(fields.description_zh).slice(0, 800),
-    // 原始 SKILL.md 文本只供迁移扫描做「agent 专用」特征判断，不落盘、不进书架元数据
-    rawText: text,
+    files: entries.length,
+    bytes: tree.bytes,
+    skipped: tree.skipped.length,
+    secretSkipped: tree.skipped.filter((x) => x.reason === 'secret').length,
+    zipBytes: buffer.length,
+    hash: sha256(buffer),
+  };
+}
+
+export async function shelfZipFingerprint(zipPath) {
+  const buf = await fs.readFile(zipPath);
+  return sha256(buf);
+}
+
+/** 旧版书架目录（<name>/）自动迁移成 <name>.zip，原目录移入隐藏 .legacy-dirs 备查。 */
+export async function migrateLegacyShelfDirs() {
+  const root = shelfRoot();
+  await ensureDir(root);
+  let dirs = [];
+  try {
+    dirs = await fs.readdir(root, { withFileTypes: true });
+  } catch {
+    return;
+  }
+  const legacyRoot = path.join(root, '.legacy-dirs');
+  for (const ent of dirs) {
+    if (!ent.isDirectory() || ent.name.startsWith('.')) continue;
+    const dir = path.join(root, ent.name);
+    const zipPath = resolveShelfSkillZip(ent.name);
+    if (!zipPath) continue;
+    const hasMd = await fs.stat(path.join(dir, 'SKILL.md')).then((st) => st.isFile()).catch(() => false);
+    if (!hasMd) continue;
+    const zipExists = await fs.stat(zipPath).then((st) => st.isFile()).catch(() => false);
+    if (!zipExists) {
+      try {
+        await writeShelfZipFromTree(dir, zipPath);
+      } catch {
+        continue;
+      }
+    }
+    try {
+      await ensureDir(legacyRoot);
+      let dest = path.join(legacyRoot, ent.name);
+      const ex = await fs.stat(dest).catch(() => null);
+      if (ex) dest = path.join(legacyRoot, `${ent.name}-${Date.now()}`);
+      await fs.rename(dir, dest).catch(async () => {
+        await fs.cp(dir, dest, { recursive: true });
+        await fs.rm(dir, { recursive: true, force: true });
+      });
+    } catch {
+      // 移走失败不影响 zip 已生效；下次再试
+    }
+  }
+}
+
+/** 手动导入 zip 到书架：校验路径/过滤敏感与垃圾文件、要求有 SKILL.md、同名冲突可确认覆盖。 */
+export async function importShelfSkillZip({ filename = '', buffer, overwrite = false } = {}) {
+  if (!Buffer.isBuffer(buffer) || buffer.length < 22) return { ok: false, error: '不是有效的 zip 文件' };
+  let archive;
+  try {
+    archive = openZipBuffer(buffer, { maxEntries: 10000, maxTotalBytes: 300 * 1024 * 1024 });
+  } catch (e) {
+    return { ok: false, error: e?.message || String(e) };
+  }
+  if (!archive.entries.length) return { ok: false, error: 'zip 里没有文件' };
+  const skipped = [];
+  let files = [];
+  try {
+    for (const e of archive.entries) {
+      const segs = e.path.split('/');
+      if (segs.some((seg) => isSkippedDir(seg))) {
+        skipped.push({ path: e.path, reason: 'dir' });
+        continue;
+      }
+      const base = segs[segs.length - 1];
+      if (isSecretFileName(base) || base.startsWith('.bak-')) {
+        skipped.push({ path: e.path, reason: 'secret' });
+        continue;
+      }
+      const data = archive.read(e.path);
+      if (!data) continue;
+      files.push({ path: e.path, data });
+    }
+  } catch (e) {
+    return { ok: false, error: e?.message || String(e) };
+  }
+  if (!files.length) return { ok: false, error: 'zip 里没有可导入的文件（可能全是敏感/垃圾文件）' };
+
+  let topFolder = '';
+  if (!files.some((f) => f.path === 'SKILL.md')) {
+    const roots = new Set(files.filter((f) => f.path.includes('/')).map((f) => f.path.split('/')[0]));
+    if (roots.size === 1) {
+      const top = [...roots][0];
+      if (files.some((f) => f.path === `${top}/SKILL.md`)) {
+        topFolder = top;
+        files = files.map((f) => ({ ...f, path: f.path.slice(top.length + 1) }));
+      }
+    }
+  }
+  if (!files.some((f) => f.path === 'SKILL.md')) {
+    return { ok: false, error: 'zip 里没有 SKILL.md（需在根目录或单个顶层文件夹内）' };
+  }
+  const baseName = path.basename(String(filename || '').replace(/\\/g, '/')).replace(/\.zip$/i, '');
+  const rawName = topFolder || baseName;
+  const name = normalizeSkillFolder(rawName);
+  if (!name) return { ok: false, error: '无法确定技能名称（请用有名字的 zip 或文件夹）' };
+  const zipPath = resolveShelfSkillZip(name);
+  if (!zipPath) return { ok: false, error: '技能名称非法' };
+  const existed = await fs.stat(zipPath).then((st) => st.isFile()).catch(() => false);
+  if (existed && !overwrite) return { ok: false, conflict: true, name };
+  if (existed) {
+    try {
+      const backupDir = path.join(shelfRoot(), '.backups');
+      await ensureDir(backupDir);
+      await fs.copyFile(zipPath, path.join(backupDir, `${name}-${Date.now()}.zip`));
+    } catch {
+      // 备份失败不阻断覆盖
+    }
+  }
+  const zipBuf = buildZip(files.map((f) => ({ name: f.path, data: f.data })));
+  await atomicWrite(zipPath, zipBuf);
+  const mdFile = files.find((f) => f.path === 'SKILL.md');
+  const info = skillInfoFromText(mdFile ? mdFile.data.toString('utf8') : '', name);
+  const meta = await readShelfMeta();
+  const saved = meta.skills?.[name] || {};
+  const original = info.description || '';
+  const zh = saved.descriptionZh && hasCjk(saved.descriptionZh) ? saved.descriptionZh : info.descriptionZhField || original;
+  meta.skills[name] = {
+    ...saved,
+    displayName: info.displayName || name,
+    descriptionOriginal: original || saved.descriptionOriginal || '',
+    descriptionZh: zh || saved.descriptionZh || '',
+    importedAt: new Date().toISOString(),
+    source: { app: 'import', label: '手动导入' },
+  };
+  await writeShelfMeta(meta);
+  return {
+    ok: true,
+    name,
+    displayName: meta.skills[name].displayName,
+    description: meta.skills[name].descriptionZh || original,
+    files: files.length,
+    bytes: files.reduce((n, f) => n + f.data.length, 0),
+    skipped: skipped.length,
+    zipBytes: zipBuf.length,
+    overwritten: existed,
   };
 }
 
@@ -195,42 +419,88 @@ export async function writeShelfMeta(meta) {
   await atomicWrite(shelfMetaFile(), `${JSON.stringify({ version: 1, skills: meta.skills || {} }, null, 2)}\n`);
 }
 
-/** 书架上的全部技能（供管理端列表与传送）。 */
+/** 书架上的全部技能（统一为 <name>.zip 包；旧目录会自动迁移成 zip）。 */
 export async function scanShelf() {
   const root = shelfRoot();
   await ensureDir(root);
+  await migrateLegacyShelfDirs();
   const meta = await readShelfMeta();
-  let dirs = [];
+  let list = [];
   try {
-    dirs = await fs.readdir(root, { withFileTypes: true });
+    list = await fs.readdir(root, { withFileTypes: true });
   } catch {
-    dirs = [];
+    list = [];
   }
   const skills = [];
-  for (const ent of dirs) {
-    if (!ent.isDirectory() || ent.name.startsWith('.')) continue;
-    const abs = path.join(root, ent.name);
-    const info = await readSkillInfo(abs);
-    if (!info) continue;
-    const measured = await walkSkillTree(abs);
-    const saved = meta.skills?.[ent.name] || {};
-    const original = info.description || saved.descriptionOriginal || '';
-    let zh = '';
-    if (saved.descriptionZh && hasCjk(saved.descriptionZh)) zh = saved.descriptionZh;
-    if (!zh && info.descriptionZhField) zh = info.descriptionZhField;
-    if (!zh && hasCjk(original)) zh = original;
-    if (!zh) zh = original;
-    skills.push({
-      name: ent.name,
-      displayName: info.displayName || saved.displayName || ent.name,
-      description: zh,
-      descriptionOriginal: original,
-      displayNameOriginal: info.displayName || ent.name,
-      files: measured.files.length,
-      bytes: measured.bytes,
-      addedAt: saved.importedAt || null,
-      source: saved.source || null,
-    });
+  const seen = new Set();
+  for (const ent of list) {
+    if (ent.name.startsWith('.')) continue;
+    if (ent.isFile() && /\.zip$/i.test(ent.name)) {
+      const name = ent.name.replace(/\.zip$/i, '');
+      if (!resolveShelfSkillZip(name) || seen.has(name)) continue;
+      let archive;
+      try {
+        archive = await openZipFile(path.join(root, ent.name));
+        const mdBuf = await archive.read('SKILL.md');
+        if (!mdBuf) continue;
+        const text = mdBuf.length > MAX_SKILL_MD_BYTES ? mdBuf.subarray(0, MAX_SKILL_MD_BYTES).toString('utf8') : mdBuf.toString('utf8');
+        const info = skillInfoFromText(text, name);
+        const saved = meta.skills?.[name] || {};
+        const original = info.description || saved.descriptionOriginal || '';
+        let zh = '';
+        if (saved.descriptionZh && hasCjk(saved.descriptionZh)) zh = saved.descriptionZh;
+        if (!zh && info.descriptionZhField) zh = info.descriptionZhField;
+        if (!zh && hasCjk(original)) zh = original;
+        if (!zh) zh = original;
+        const filesCount = archive.entries.length;
+        const bytes = archive.entries.reduce((n, e) => n + (Number(e.size) || 0), 0);
+        seen.add(name);
+        skills.push({
+          name,
+          archive: ent.name,
+          displayName: info.displayName || saved.displayName || name,
+          description: zh,
+          descriptionOriginal: original,
+          displayNameOriginal: info.displayName || name,
+          files: filesCount,
+          bytes,
+          addedAt: saved.importedAt || null,
+          source: saved.source || null,
+        });
+      } catch {
+        // 损坏的 zip 跳过
+      } finally {
+        await archive?.close?.();
+      }
+      continue;
+    }
+    if (ent.isDirectory()) {
+      const name = ent.name;
+      if (seen.has(name)) continue;
+      const abs = path.join(root, name);
+      const info = await readSkillInfo(abs);
+      if (!info) continue;
+      const measured = await walkSkillTree(abs);
+      const saved = meta.skills?.[name] || {};
+      const original = info.description || saved.descriptionOriginal || '';
+      let zh = '';
+      if (saved.descriptionZh && hasCjk(saved.descriptionZh)) zh = saved.descriptionZh;
+      if (!zh && info.descriptionZhField) zh = info.descriptionZhField;
+      if (!zh && hasCjk(original)) zh = original;
+      if (!zh) zh = original;
+      seen.add(name);
+      skills.push({
+        name,
+        displayName: info.displayName || saved.displayName || name,
+        description: zh,
+        descriptionOriginal: original,
+        displayNameOriginal: info.displayName || name,
+        files: measured.files.length,
+        bytes: measured.bytes,
+        addedAt: saved.importedAt || null,
+        source: saved.source || null,
+      });
+    }
   }
   skills.sort((a, b) => a.displayName.localeCompare(b.displayName, 'zh-CN'));
   return skills;

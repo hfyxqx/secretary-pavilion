@@ -1,5 +1,5 @@
 import { getRegistry } from '../store.js';
-import { scanShelf } from '../skills/shelf.js';
+import { importShelfSkillZip, scanShelf } from '../skills/shelf.js';
 import { createDelivery, listDeliveries } from '../skills/deliver.js';
 import * as mcpHands from '../mcpHands.js';
 import { readJSON, sendError, sendJSON } from '../util.js';
@@ -42,6 +42,39 @@ export async function skillsRoutes(req, res, url) {
       error: d.error || '',
     }));
     sendJSON(res, 200, { ok: true, skills, ends, deliveries });
+    return true;
+  }
+
+  if (url.pathname === '/v1/admin/skills/import' && req.method === 'POST') {
+    let body;
+    try {
+      body = await readJSON(req, 160 * 1024 * 1024);
+    } catch (e) {
+      sendError(res, 413, e.message || '读取上传内容失败', 'invalid_request_error');
+      return true;
+    }
+    const dataRaw = String(body?.dataBase64 || '').replace(/^data:[^,]*,/, '');
+    if (!dataRaw) {
+      sendError(res, 400, '缺少 zip 文件内容', 'invalid_request_error');
+      return true;
+    }
+    let buffer;
+    try {
+      buffer = Buffer.from(dataRaw, 'base64');
+    } catch {
+      sendError(res, 400, 'zip 内容不是合法 base64', 'invalid_request_error');
+      return true;
+    }
+    const out = await importShelfSkillZip({ filename: String(body?.filename || ''), buffer, overwrite: body?.overwrite === true });
+    if (out.conflict) {
+      sendJSON(res, 409, { ok: false, conflict: true, name: out.name, error: { message: `书架里已有同名技能「${out.name}」`, type: 'conflict' } });
+      return true;
+    }
+    if (!out.ok) {
+      sendError(res, 400, out.error || '导入技能失败', 'invalid_request_error');
+      return true;
+    }
+    sendJSON(res, 200, { ok: true, ...out });
     return true;
   }
 

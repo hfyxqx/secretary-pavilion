@@ -3,7 +3,7 @@ import { promises as fs } from 'node:fs';
 import { DATA_DIR } from '../config.js';
 import { atomicWrite, genId, readFileIfExists } from '../util.js';
 import { getRegistry } from '../store.js';
-import { readShelfMeta, readSkillInfo, resolveShelfSkillDir, shelfSkillFiles } from './shelf.js';
+import { readShelfMeta, readShelfSkillInfo, shelfSkillEntries, readShelfSkillFile } from './shelf.js';
 import { hasCjk } from './describe.js';
 import { installSkillViaMcp, isMcpConfigured, isMcpHand } from '../mcpHands.js';
 
@@ -46,17 +46,13 @@ export async function listDeliveries(limit = 50) {
 }
 
 async function skillFilesPayload(delivery) {
-  const dir = resolveShelfSkillDir(delivery.skill);
-  if (!dir) throw new Error(`书架上没有这个技能: ${delivery.skill}`);
-  const base = path.resolve(dir);
   const files = [];
   for (const f of delivery.files || []) {
     const rel = String(f.path || '').replace(/\\/g, '/');
     const segs = rel.split('/');
     if (!rel || rel.startsWith('/') || segs.some((s) => !s || s === '.' || s === '..')) throw new Error(`非法文件路径: ${f.path}`);
-    const abs = path.resolve(base, ...segs);
-    if (!abs.startsWith(base + path.sep)) throw new Error(`非法文件路径: ${f.path}`);
-    const buf = await fs.readFile(abs);
+    const buf = await readShelfSkillFile(delivery.skill, rel);
+    if (!buf) throw new Error(`技能包里缺少文件: ${rel}`);
     files.push({ path: rel, dataBase64: buf.toString('base64') });
   }
   return files;
@@ -113,8 +109,7 @@ export async function createDelivery({ skill, end } = {}) {
     const skillName = String(skill || '');
     const endId = String(end || '').toLowerCase();
     if (!skillName || !endId) throw new Error('缺少 skill 或 end');
-    const shelfDir = resolveShelfSkillDir(skillName);
-    const info = shelfDir ? await readSkillInfo(shelfDir) : null;
+    const info = await readShelfSkillInfo(skillName);
     if (!info) throw new Error(`书架上没有这个技能: ${skillName}`);
     const registry = getRegistry();
     const endRec = registry.ends?.[endId];
@@ -124,8 +119,8 @@ export async function createDelivery({ skill, end } = {}) {
     const existing = store.deliveries.find((d) => d.skill === skillName && d.end === endId && ACTIVE.has(d.status));
     if (existing) return { delivery: existing, existing: true };
 
-    const tree = await shelfSkillFiles(shelfDir);
-    const files = tree.files.map((f) => ({ path: f.rel, size: f.size }));
+    const entries = await shelfSkillEntries(skillName);
+    const files = entries.map((f) => ({ path: f.path, size: f.size }));
     const shelfMeta = await readShelfMeta();
     const saved = shelfMeta.skills?.[skillName] || {};
     const original = info.description || saved.descriptionOriginal || '';
@@ -180,18 +175,7 @@ export async function readDeliveryFile(id, endId, relPath) {
   const rel = String(relPath || '');
   const entry = d.files.find((f) => f.path === rel);
   if (!entry) return null;
-  const dir = resolveShelfSkillDir(d.skill);
-  if (!dir) return null;
-  const base = path.resolve(dir);
-  const abs = path.resolve(base, ...rel.split('/'));
-  if (!abs.startsWith(base + path.sep)) return null;
-  // 再按真实路径校验一次：防止技能目录里的符号链接把外部文件带进传送
-  const realBase = await fs.realpath(base).catch(() => base);
-  const realAbs = await fs.realpath(abs).catch(() => null);
-  if (!realAbs) return null;
-  const norm = (p) => (process.platform === 'win32' ? p.toLowerCase() : p);
-  if (!norm(realAbs).startsWith(norm(realBase) + path.sep)) return null;
-  const buffer = await fs.readFile(abs).catch(() => null);
+  const buffer = await readShelfSkillFile(d.skill, rel);
   if (!buffer) return null;
   return { buffer, size: buffer.length, path: rel };
 }

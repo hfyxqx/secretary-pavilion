@@ -24,8 +24,8 @@ export async function readBody(req, limit = 50 * 1024 * 1024) {
   });
 }
 
-export async function readJSON(req) {
-  const text = await readBody(req);
+export async function readJSON(req, limit) {
+  const text = await readBody(req, limit);
   if (!text || !text.trim()) return {};
   return JSON.parse(text);
 }

@@ -16,6 +16,7 @@ import {
 
 interface ShelfSkill {
   name: string;
+  archive?: string;
   displayName: string;
   description: string;
   descriptionOriginal?: string;
@@ -86,14 +87,84 @@ function gotoPage(page: string): void {
   window.dispatchEvent(new CustomEvent('secretary-pavilion:navigate', { detail: { page } }));
 }
 
+function fileToBase64(file: File): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onerror = () => reject(reader.error || new Error('读取文件失败'));
+    reader.onload = () => {
+      const text = String(reader.result || '');
+      const idx = text.indexOf(',');
+      resolve(idx >= 0 ? text.slice(idx + 1) : text);
+    };
+    reader.readAsDataURL(file);
+  });
+}
+
 export async function renderSkills(host: HTMLElement, opts?: { file?: string; sessionId?: string }): Promise<void> {
   void opts;
   const root = el('div');
   const refreshBtn = button('刷新', 'ghost', () => void load(false));
-  root.appendChild(pageHeader('Skill 书架', '收着你想留下的技能，也能传给接入的 agent 软件', [refreshBtn]));
+  const importBtn = button('导入 ZIP 技能', 'ghost');
+  const fileInput = el('input', { type: 'file', accept: '.zip,application/zip' }) as HTMLInputElement;
+  fileInput.style.display = 'none';
+  root.appendChild(pageHeader('Skill 书架', '收着你想留下的技能，也能传给接入的 agent 软件', [importBtn, refreshBtn]));
+  root.appendChild(fileInput);
   const body = el('div');
   root.appendChild(body);
   host.replaceChildren(root);
+
+  const importZipFile = async (file: File): Promise<void> => {
+    if (!/\.zip$/i.test(file.name)) {
+      toast('请选择 .zip 技能压缩包', { error: true });
+      return;
+    }
+    setLoading(importBtn, '读取 zip…');
+    let b64 = '';
+    try {
+      b64 = await fileToBase64(file);
+    } catch (e) {
+      setLoading(importBtn, null);
+      toast(`读取文件失败：${String((e as Error)?.message || e)}`, { error: true });
+      return;
+    }
+    const send = async (overwrite: boolean) => {
+      setLoading(importBtn, overwrite ? '覆盖导入…' : '导入中…');
+      const r = await api<{ ok?: boolean; conflict?: boolean; name?: string; displayName?: string; files?: number; bytes?: number; skipped?: number }>(
+        '/v1/admin/skills/import',
+        'POST',
+        { filename: file.name, dataBase64: b64, overwrite },
+        { timeoutMs: 120000 },
+      );
+      setLoading(importBtn, null);
+      return r;
+    };
+    let r = await send(false);
+    if (!r.ok && r.status === 409) {
+      const name = r.data?.name || file.name.replace(/\.zip$/i, '');
+      const confirmed = await modal({
+        title: `覆盖同名技能「${name}」？`,
+        body: '书架里已经有同名技能；覆盖后旧技能包会备份到书架隐藏目录，新内容替换为这个压缩包。',
+        confirmLabel: '覆盖导入',
+        cancelLabel: '取消',
+        danger: true,
+      });
+      if (!confirmed) return;
+      r = await send(true);
+    }
+    if (!r.ok) {
+      toast(r.error || '导入技能失败', { error: true });
+      return;
+    }
+    const d = r.data || {};
+    toast(`已导入技能「${d.displayName || d.name || file.name}」：${d.files ?? 0} 个文件，${fmtBytes(d.bytes)}`);
+    await load(false);
+  };
+  importBtn.addEventListener('click', () => fileInput.click());
+  fileInput.addEventListener('change', () => {
+    const file = fileInput.files?.[0];
+    fileInput.value = '';
+    if (file) void importZipFile(file);
+  });
 
   const load = async (first: boolean): Promise<void> => {
     if (first) body.replaceChildren(skeleton('list', 4));
@@ -223,7 +294,7 @@ export async function renderSkills(host: HTMLElement, opts?: { file?: string; se
     const deliveries = Array.isArray(data.deliveries) ? data.deliveries : [];
 
     body.appendChild(
-      note('迁移时勾选的技能会整份备份到这里（密钥类文件和 .venv 之类的目录会跳过）。选一个技能，就能传送给已接入的 agent 软件。'),
+      note('书架里的每个技能统一保存为 .zip 技能包（迁移时勾选的技能也会整份打包到这里，密钥类文件和 .venv 之类的目录会跳过）。可以点右上角「导入 ZIP 技能」手动把本地 zip 放进书架（zip 根目录或单个顶层文件夹里要有 SKILL.md）；选一个技能就能传送给已接入的 agent 软件。'),
     );
     const endsLine = ends.length
       ? `现在接入的 agent 软件：${ends.map((e) => `${e.name || e.id}${e.online ? '（在线）' : '（离线）'}`).join('、')}`

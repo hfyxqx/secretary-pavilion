@@ -226,3 +226,54 @@ test('skill 书架与传送：管理端排传送 → 端领取清单/文件 → 
     assert.ok(!files.includes('link-out.txt'), '指向外部的符号链接不得进入传送清单');
   }
 });
+
+test('skill 书架手动导入 zip：要求 SKILL.md、去敏感/垃圾、同名冲突可覆盖', async () => {
+  await loadTempConfig(dataDir);
+  const { ensureSkeleton } = await import('../src/consciousness/bootstrap.js');
+  await ensureSkeleton();
+  const cstore = await import('../src/consciousness/store.js');
+  const { skillsRoutes } = await import('../src/routes/skills.js');
+  const { buildZip } = await import('../src/skills/zip.js');
+
+  const zipBuf = buildZip([
+    { name: '导入技能/SKILL.md', data: '---\nname: 导入技能\ndescription: 手动导入测试技能\n---\n# hi\n' },
+    { name: '导入技能/scripts/run.sh', data: 'echo run\n' },
+    { name: '导入技能/.env', data: 'SECRET=1\n' },
+    { name: '导入技能/node_modules/a.js', data: 'x' },
+  ]);
+  const post = async (payload) => {
+    const res = fakeRes();
+    await skillsRoutes(fakeReq('POST', payload), res, new URL('http://x/v1/admin/skills/import'));
+    return res;
+  };
+
+  let res = await post({ filename: 'whatever.zip', dataBase64: zipBuf.toString('base64') });
+  assert.equal(res.status, 200);
+  assert.equal(res.body.ok, true);
+  assert.equal(res.body.name, '导入技能');
+  assert.equal(res.body.files, 2, '.env 与 node_modules 应跳过');
+  const zipPath = path.join(cstore.consciousnessRoot(), 'skills', '导入技能.zip');
+  assert.ok(await fs.stat(zipPath).then((st) => st.isFile()), '导入后书架保存为 zip');
+
+  res = fakeRes();
+  await skillsRoutes(fakeReq('GET'), res, new URL('http://x/v1/admin/skills'));
+  const listed = res.body.skills.find((s) => s.name === '导入技能');
+  assert.ok(listed);
+  assert.equal(listed.files, 2);
+  assert.equal(listed.description, '手动导入测试技能');
+  assert.equal(listed.source?.label, '手动导入');
+
+  // 同名冲突需确认覆盖
+  res = await post({ filename: 'whatever.zip', dataBase64: zipBuf.toString('base64') });
+  assert.equal(res.status, 409);
+  assert.equal(res.body.conflict, true);
+  assert.equal(res.body.name, '导入技能');
+  res = await post({ filename: 'whatever.zip', dataBase64: zipBuf.toString('base64'), overwrite: true });
+  assert.equal(res.status, 200);
+  assert.equal(res.body.overwritten, true);
+
+  // 没有 SKILL.md 拒绝
+  const bad = buildZip([{ name: 'readme.txt', data: 'no skill md' }]);
+  res = await post({ filename: 'bad.zip', dataBase64: bad.toString('base64') });
+  assert.equal(res.status, 400);
+});

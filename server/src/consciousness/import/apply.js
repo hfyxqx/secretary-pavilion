@@ -9,11 +9,11 @@ import { loadRules, applyRulesToText, applyPronounRules, applyPronounRulesToGrou
 import { coreScopeFor, loadPlan, migrateRoot } from './plan.js';
 import { renderToolsNotes } from './toolsNotes.js';
 import {
-  copySkillTree,
   readShelfMeta,
   writeShelfMeta,
-  resolveShelfSkillDir,
-  treeFingerprint,
+  resolveShelfSkillZip,
+  writeShelfZipFromTree,
+  shelfZipFingerprint,
 } from '../../skills/shelf.js';
 import * as toolsDoc from '../../toolsDoc.js';
 
@@ -108,40 +108,36 @@ export async function applyPlan({ planId, ids = 'all', force = false } = {}) {
     if (item.group === 'skills') {
       const sk = item.skill || {};
       const name = String(sk.name || '');
-      const dstDir = resolveShelfSkillDir(name);
-      if (!dstDir || path.basename(dstDir) !== name) {
+      const dstZip = resolveShelfSkillZip(name);
+      if (!dstZip || path.basename(dstZip) !== `${name}.zip`) {
         skipped.push({ dst: `skills/${name}`, reason: '技能名非法' });
         continue;
       }
       const srcDir = path.resolve(String(sk.srcDir || ''));
       const srcMd = await fs.stat(path.join(srcDir, 'SKILL.md')).catch(() => null);
       if (!srcMd?.isFile()) {
-        skipped.push({ dst: `skills/${name}/`, reason: '源技能目录不存在或缺 SKILL.md' });
+        skipped.push({ dst: `skills/${name}.zip`, reason: '源技能目录不存在或缺 SKILL.md' });
         continue;
       }
-      const certain = await fs.stat(dstDir).catch(() => null);
-      const ledgerPath = posixRel(REPO_ROOT, dstDir);
+      const certain = await fs.stat(dstZip).catch(() => null);
+      const ledgerPath = posixRel(REPO_ROOT, dstZip);
       const ledgerHit = ledgerIndex.get(ledgerPath);
-      if (certain) {
-        const isDirExisting = certain.isDirectory();
-        const fp = isDirExisting ? await treeFingerprint(dstDir) : { hash: '' };
-        const sameAsLedger = Boolean(isDirExisting && ledgerHit && ledgerHit.kind === 'skill' && ledgerHit.sha256 === fp.hash);
+      if (certain?.isFile()) {
+        const currentHash = await shelfZipFingerprint(dstZip);
+        const sameAsLedger = Boolean(ledgerHit && ledgerHit.kind === 'skill' && ledgerHit.sha256 === currentHash);
         if (!sameAsLedger && !force) {
-          conflicts.push({ dst: `skills/${name}/`, reason: '书架上已有同名技能且不是上次迁移写入的那份（--force 可覆盖）' });
+          conflicts.push({ dst: `skills/${name}.zip`, reason: '书架上已有同名技能且不是上次迁移写入的那份（--force 可覆盖）' });
           continue;
         }
-        const bak = path.join(backupDir, 'skills', name);
-        await fs.rm(bak, { recursive: true, force: true });
+        const bak = path.join(backupDir, 'skills', `${name}.zip`);
         await ensureDir(path.dirname(bak));
-        if (isDirExisting) await fs.cp(dstDir, bak, { recursive: true });
-        else await fs.copyFile(dstDir, bak);
+        await fs.copyFile(dstZip, bak);
         manifest.push({ dst: `skills/${name}`, kind: 'skill', existed: true, backup: posixRel(backupDir, bak) });
       } else {
         manifest.push({ dst: `skills/${name}`, kind: 'skill', existed: false });
       }
-      await fs.rm(dstDir, { recursive: true, force: true });
-      const copied = await copySkillTree(srcDir, dstDir);
-      const fp = await treeFingerprint(dstDir);
+      await fs.rm(dstZip, { force: true });
+      const copied = await writeShelfZipFromTree(srcDir, dstZip);
       shelfMeta.skills[name] = {
         displayName: String(sk.displayName || name).slice(0, 120),
         descriptionZh: String(sk.descriptionZh || '').slice(0, 400),
@@ -159,7 +155,7 @@ export async function applyPlan({ planId, ids = 'all', force = false } = {}) {
       const entry = {
         path: ledgerPath,
         kind: 'skill',
-        sha256: fp.hash,
+        sha256: copied.hash,
         ruleIds: item.rules || [],
         at: new Date().toISOString(),
         migrateId: planId,
@@ -168,12 +164,12 @@ export async function applyPlan({ planId, ids = 'all', force = false } = {}) {
       ledger.entries.push(entry);
       ledgerIndex.set(entry.path, entry);
       applied.push({
-        dst: `skills/${name}/`,
+        dst: `skills/${name}.zip`,
         kind: 'skill',
         files: copied.files,
         bytes: copied.bytes,
         skipped: copied.skipped,
-        sha256: fp.hash.slice(0, 16),
+        sha256: copied.hash.slice(0, 16),
       });
       continue;
     }
@@ -365,21 +361,25 @@ export async function rollback(ts) {
   let shelfMetaDirty = false;
   for (const item of items) {
     if (item.kind === 'skill') {
-      const folderName = path.basename(String(item.dst || ''));
-      const dst = resolveShelfSkillDir(folderName);
-      if (!dst) continue;
-      await fs.rm(dst, { recursive: true, force: true });
+      const rawName = String(item.dst || '').replace(/^skills[\\/]/, '').replace(/\.zip$/i, '');
+      const folderName = path.basename(rawName);
+      const dstZip = resolveShelfSkillZip(folderName);
+      if (!dstZip) continue;
+      await fs.rm(dstZip, { force: true });
       if (item.existed && item.backup) {
         const bak = path.join(migrateRoot(), ts, 'backup', item.backup);
         const st = await fs.stat(bak).catch(() => null);
-        if (st?.isDirectory()) {
-          await ensureDir(path.dirname(dst));
-          await fs.cp(bak, dst, { recursive: true });
+        if (st?.isFile()) {
+          await ensureDir(path.dirname(dstZip));
+          await fs.copyFile(bak, dstZip);
           restored += 1;
-        } else if (st?.isFile()) {
-          await ensureDir(path.dirname(dst));
-          await fs.copyFile(bak, dst);
-          restored += 1;
+        } else if (st?.isDirectory()) {
+          try {
+            await writeShelfZipFromTree(bak, dstZip);
+            restored += 1;
+          } catch {
+            // ignore
+          }
         }
       } else {
         removed += 1;

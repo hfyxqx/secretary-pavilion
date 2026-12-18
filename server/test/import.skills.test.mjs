@@ -169,52 +169,54 @@ test('applyPlan：技能整份进书架（跳敏感与垃圾）、冲突检测�
   const planMod = await import('../src/consciousness/import/plan.js');
   const applyMod = await import('../src/consciousness/import/apply.js');
   const store = await import('../src/consciousness/store.js');
-  const { readShelfMeta, resolveShelfSkillDir } = await import('../src/skills/shelf.js');
+  const { readShelfMeta, resolveShelfSkillZip, readShelfSkillFile, shelfSkillEntries } = await import('../src/skills/shelf.js');
+  const { buildZip } = await import('../src/skills/zip.js');
 
   const plan = await planMod.buildPlan({ app: 'openclaw', root: ws, agent: 'main' });
   const { planId } = await planMod.savePlan(plan);
   const skillItem = plan.items.find((i) => i.group === 'skills');
   assert.ok(skillItem);
-  const shelfDir = resolveShelfSkillDir(skillItem.skill.name);
-  assert.ok(shelfDir);
+  const skillName = skillItem.skill.name;
+  const shelfZip = resolveShelfSkillZip(skillName);
+  assert.ok(shelfZip && shelfZip.endsWith('.zip'));
 
-  // 1) 只勾技能导入
+  // 1) 只勾技能导入：书架里应是一个 zip 包
   const out = await applyMod.applyPlan({ planId, ids: [skillItem.id] });
   assert.equal(out.ok, true);
   assert.equal(out.applied.length, 1);
   assert.equal(out.applied[0].kind, 'skill');
   assert.equal(out.applied[0].files, 3);
   assert.equal(out.applied[0].skipped, 2, '跳过 .env 与 node_modules');
-  assert.ok(await fs.stat(path.join(shelfDir, 'SKILL.md')).then(() => true));
-  assert.ok(await fs.stat(path.join(shelfDir, 'scripts', 'run.js')).then(() => true));
-  const asset = await fs.readFile(path.join(shelfDir, 'asset.bin'));
+  assert.ok(await fs.stat(shelfZip).then((st) => st.isFile()));
+  assert.ok((await readShelfSkillFile(skillName, 'SKILL.md')).length > 0);
+  const asset = await readShelfSkillFile(skillName, 'asset.bin');
   assert.deepEqual([...asset], [0, 1, 2, 255, 254], '二进制素材原样保留');
-  assert.equal(await fs.stat(path.join(shelfDir, '.env')).catch(() => null), null, '.env 不得进书架');
-  assert.equal(await fs.stat(path.join(shelfDir, 'node_modules')).catch(() => null), null, 'node_modules 不得进书架');
+  const entries = await shelfSkillEntries(skillName);
+  assert.deepEqual(entries.map((e) => e.path).sort(), ['SKILL.md', 'asset.bin', 'scripts/run.js']);
 
   const meta = await readShelfMeta();
   assert.equal(meta.skills['演示技能'].descriptionZh, '演示用技能：把一段话变成大写，并演示技能迁移');
   const ledger = JSON.parse(await fs.readFile(path.join(dataDir, 'migrate', 'applied.json'), 'utf8'));
-  assert.ok(ledger.entries.some((e) => e.kind === 'skill' && e.path.endsWith('skills/演示技能')));
+  assert.ok(ledger.entries.some((e) => e.kind === 'skill' && e.path.endsWith('skills/演示技能.zip')));
 
-  // 2) 回滚：新写入的技能目录应被移除，书架元数据一并清掉
+  // 2) 回滚：新写入的技能 zip 应被移除，书架元数据一并清掉
   const rb = await applyMod.rollback(planId);
   assert.equal(rb.removed, 1);
-  assert.equal(await fs.stat(shelfDir).catch(() => null), null, '回滚后技能目录应移除');
+  assert.equal(await fs.stat(shelfZip).catch(() => null), null, '回滚后技能 zip 应移除');
   const metaAfter = await readShelfMeta();
   assert.equal(metaAfter.skills['演示技能'], undefined);
 
-  // 3) 再导入一次（正常），然后手改书架内容 → 重跑应为冲突
+  // 3) 再导入一次（正常），然后手改书架 zip 内容 → 重跑应为冲突
   const again = await applyMod.applyPlan({ planId, ids: [skillItem.id] });
   assert.equal(again.applied.length, 1);
-  await fs.writeFile(path.join(shelfDir, 'SKILL.md'), '---\nname: 演示技能\ndescription: 我手改过的\n---\n');
+  await fs.writeFile(shelfZip, buildZip([{ name: 'SKILL.md', data: '---\nname: 演示技能\ndescription: 我手改过的\n---\n' }]));
   const conflictRun = await applyMod.applyPlan({ planId, ids: [skillItem.id] });
   assert.equal(conflictRun.applied.length, 0);
-  assert.ok(conflictRun.conflicts.some((c) => c.dst === 'skills/演示技能/'));
+  assert.ok(conflictRun.conflicts.some((c) => c.dst === 'skills/演示技能.zip'));
   const forced = await applyMod.applyPlan({ planId, ids: [skillItem.id], force: true });
   assert.equal(forced.applied.length, 1);
-  const restoredContent = await fs.readFile(path.join(shelfDir, 'SKILL.md'), 'utf8');
-  assert.match(restoredContent, /演示用技能/);
+  const restoredContent = await readShelfSkillFile(skillName, 'SKILL.md');
+  assert.match(restoredContent.toString('utf8'), /演示用技能/);
 
   const skills = await (await import('../src/skills/shelf.js')).scanShelf();
   assert.equal(skills.find((s) => s.name === '演示技能')?.files, 3);
