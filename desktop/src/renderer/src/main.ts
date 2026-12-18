@@ -11,6 +11,8 @@ import { openTestbench } from './testbench.js';
 import './theme.js';
 
 let current: PageKey = 'overview';
+/** 换页序号：快速连点或 boot 打断时，过期的延时挂载自动作废。 */
+let navSeq = 0;
 
 function mainHost(): HTMLElement {
   const m = document.getElementById('main');
@@ -54,7 +56,7 @@ export function go(key: PageKey, opts?: PageOpts): void {
   });
 }
 
-/** 真正换页：清掉上一页的脏探针 → 重绘导航 → 清空内容区 → 渲染新页。 */
+/** 真正换页：清掉上一页的脏探针 → 重绘导航 → 旧页轻退 → 新页缓缓展开。 */
 function navigate(key: PageKey, opts?: PageOpts): void {
   // 探针必须在新页面开始渲染之前清掉：新页面的 render 会在第一个 await 之前
   // 同步登记自己的探针，放到渲染之后清会把新探针一起抹掉。
@@ -64,13 +66,29 @@ function navigate(key: PageKey, opts?: PageOpts): void {
   document.body.classList.remove('wizard-mode');
   renderNav(navHost(), current, (k) => go(k));
   const host = mainHost();
-  host.scrollTop = 0;
-  // 每页包一层 .page-enter：换页动画挂在这层上，页面自己拿到的 host 也是它。
-  // 引导、代理未启动、口令不对和开机加载屏仍直接用 #main，不套这一层。
-  const wrap = document.createElement('div');
-  wrap.className = `page-enter ${dir}`;
-  host.replaceChildren(wrap);
-  void renderPage(key, wrap, opts);
+  const seq = ++navSeq;
+  const old = host.firstElementChild as HTMLElement | null;
+  const reduce = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+  const mount = (): void => {
+    if (seq !== navSeq) return;
+    host.scrollTop = 0;
+    // 每页包一层 .page-enter：换页动画挂在这层上，页面自己拿到的 host 也是它。
+    // 引导、代理未启动、口令不对和开机加载屏仍直接用 #main，不套这一层。
+    const wrap = document.createElement('div');
+    wrap.className = `page-enter ${dir}`;
+    host.replaceChildren(wrap);
+    void renderPage(key, wrap, opts);
+  };
+
+  if (old && old.classList.contains('page-enter') && !reduce) {
+    // 旧页先轻轻退场（140ms），再挂新页；不把空白画布直接露出来
+    old.classList.add('page-leaving');
+    old.classList.toggle('leave-down', dir === 'flow-up');
+    window.setTimeout(mount, 140);
+  } else {
+    mount();
+  }
 }
 
 // 页面之间带参数跳转的唯一入口：window.dispatchEvent(
@@ -86,6 +104,7 @@ window.addEventListener('secretary-pavilion:navigate', (e) => {
 async function boot(autoTokenTried = false, pending?: { page?: string; testbench?: boolean }): Promise<void> {
   let mounted: HTMLElement | null = null;
   try {
+    navSeq += 1;
     stopPoll();
     stopPolling();
     document.body.classList.add('wizard-mode');
