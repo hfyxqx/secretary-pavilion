@@ -1,27 +1,27 @@
 :root {
-  /* 浅色：暖调纸感底，避免大面积纯白刺眼 */
-  --bg: #f7f5f0;
-  --surface: #f1eee7;
-  --surface-2: #e7e2d8;
-  --canvas: #e7e2d8;
+  /* 浅色：冷调雾灰，无黄灰偏色，避免大面积纯白刺眼 */
+  --bg: #f5f6f8;
+  --surface: #eef0f3;
+  --surface-2: #e2e5ea;
+  --canvas: #e7e9ed;
   --field-bg: #ffffff;
   --field-bg-focus: #ffffff;
   --field-border: var(--line);
-  --sidebar: #dad3c6;
-  --sidebar-line: #cdc5b6;
-  --line: #ddd7cb;
-  --line-strong: #c2bbac;
-  --text: #26231e;
-  --text-2: #56514a;
-  --muted: #6b665c;
+  --sidebar: #d8dce2;
+  --sidebar-line: #c7ccd5;
+  --line: #d7dbe2;
+  --line-strong: #bcc3ce;
+  --text: #20242b;
+  --text-2: #4f5663;
+  --muted: #5f6774;
   --accent: #2b5c63;
   --accent-soft: #e2ecec;
   --ok: #14875a;
-  --ok-soft: #e1f0e6;
-  --warn: #b97612;
-  --warn-soft: #f7ecd8;
-  --err: #c8424f;
-  --err-soft: #f7e5e4;
+  --ok-soft: #e2f0e8;
+  --warn: #b27616;
+  --warn-soft: #f5ecd9;
+  --err: #c74450;
+  --err-soft: #f6e6e8;
   --focus: #2b5c63;
   --radius-sm: 8px;
   --radius: 12px;
@@ -41,7 +41,7 @@
   --fs-20: 20px;
   --fs-24: 24px;
   /* —— 质感：三层阴影（1 静置 / 2 浮起 / 3 浮层） —— */
-  --shadow-rgb: 52, 43, 30;
+  --shadow-rgb: 28, 35, 48;
   --shadow-1: 0 1px 2px rgba(var(--shadow-rgb), 0.08), 0 6px 16px rgba(var(--shadow-rgb), 0.05);
   --shadow-2: 0 8px 24px rgba(var(--shadow-rgb), 0.12), 0 2px 4px rgba(var(--shadow-rgb), 0.08);
   --shadow-3: 0 12px 32px rgba(var(--shadow-rgb), 0.18), 0 2px 6px rgba(var(--shadow-rgb), 0.08);
@@ -55,7 +55,7 @@
   --press: rgba(var(--shadow-rgb), 0.08);
   --accent-ink: #21474d;
   --accent-rgb: 43, 92, 99;
-  --ink: #26231e;
+  --ink: #20242b;
   --on-ink: #ffffff;
 
   /* —— 动效：只有三档，且只在状态变化时发生 —— */
