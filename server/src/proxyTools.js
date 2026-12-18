@@ -2,7 +2,10 @@
 import http from 'node:http';
 import https from 'node:https';
 import crypto from 'node:crypto';
+import path from 'node:path';
 import { Readable, Transform } from 'node:stream';
+import { DATA_DIR } from './config.js';
+import { atomicWrite } from './util.js';
 
 export const PROXY_TOOL_DEFS = [
   {
@@ -90,14 +93,13 @@ export const PROXY_TOOL_DEFS = [
     function: {
       name: 'proxy__transfer_status',
       description:
-        '查询 proxy__transfer_file 启动的传输任务状态/进度。传大文件时循环调用它（每次最多等 waitSeconds 秒，默认 20，最大 25），直到 done=true 或 ok=false；不要自己写脚本等待。',
+        '查询 proxy__transfer_file 启动的传输任务状态/进度。传大文件时循环调用它（每次最多等 waitSeconds 秒，默认 20，最大 25），直到 done=true 或 ok=false；不传 jobId 时列出当前/最近任务。不要自己写脚本等待。',
       parameters: {
         type: 'object',
         properties: {
-          jobId: { type: 'string', description: 'proxy__transfer_file 返回的 jobId' },
+          jobId: { type: 'string', description: '可选：proxy__transfer_file 返回的 jobId；不传则列出任务' },
           waitSeconds: { type: 'number', description: '可选：最多等待多少秒再返回（默认 20，最大 25）' },
         },
-        required: ['jobId'],
       },
     },
   },
@@ -189,37 +191,100 @@ function putStream(url, headers, bodyStream) {
   });
 }
 
+function rawUrl(base, pathArg) {
+  const u = new URL(base);
+  u.pathname = '/fs/raw';
+  u.search = '';
+  u.searchParams.set('path', pathArg);
+  return u;
+}
+
+async function headRaw(ep, filePath) {
+  const u = rawUrl(ep.url, filePath);
+  const r = await fetch(u, { method: 'HEAD', headers: { Authorization: `Bearer ${ep.token}` }, signal: AbortSignal.timeout(10000) });
+  if (r.status === 404) return null;
+  if (!r.ok) throw new Error(`HEAD ${filePath} 失败 HTTP ${r.status}`);
+  return { size: Number(r.headers.get('content-length') || 0), part: r.headers.get('x-fs-part') === '1' };
+}
+
+async function hashRaw(ep, filePath) {
+  const u = rawUrl(ep.url, filePath);
+  u.searchParams.set('hash', '1');
+  const r = await fetch(u, { headers: { Authorization: `Bearer ${ep.token}` } });
+  const text = await r.text().catch(() => '');
+  let j = null;
+  try {
+    j = JSON.parse(text);
+  } catch {
+    // ignore
+  }
+  if (!r.ok || !j?.ok) throw new Error(`校验 ${filePath} 失败 HTTP ${r.status}${text ? `：${text.slice(0, 160)}` : ''}`);
+  return { bytes: Number(j.bytes) || 0, sha256: String(j.sha256 || '') };
+}
+
 async function transferFileStream(fromEnd, fromPath, toEnd, toPath, fromEp, toEp, onProgress) {
-  const build = (base) => {
-    const u = new URL(base);
-    u.pathname = '/fs/raw';
-    u.search = '';
-    return u;
-  };
-  const srcUrl = build(fromEp.url);
-  srcUrl.searchParams.set('path', fromPath);
-  const dstUrl = build(toEp.url);
-  dstUrl.searchParams.set('path', toPath);
   const t0 = Date.now();
+  const srcHead = await headRaw(fromEp, fromPath);
+  if (!srcHead) throw new Error(`源文件不存在: ${fromPath}`);
+  const total = srcHead.size;
+  const dstHead = await headRaw(toEp, toPath);
+  let offset = 0;
+  if (dstHead) {
+    if (!dstHead.part && dstHead.size === total) {
+      const [sh, th] = await Promise.all([hashRaw(fromEp, fromPath), hashRaw(toEp, toPath)]);
+      if (sh.sha256 === th.sha256) {
+        if (onProgress) onProgress(total, total);
+        return {
+          ok: true,
+          fromEnd,
+          fromPath,
+          toEnd,
+          toPath,
+          bytes: total,
+          chunks: 0,
+          sha256: sh.sha256,
+          mode: 'stream',
+          resumed: true,
+          resumedFrom: total,
+          seconds: Number(((Date.now() - t0) / 1000).toFixed(2)),
+        };
+      }
+      offset = 0;
+    } else if (dstHead.part && dstHead.size > 0 && dstHead.size <= total) {
+      offset = dstHead.size;
+    } else {
+      offset = 0;
+    }
+  }
+  const srcUrl = rawUrl(fromEp.url, fromPath);
+  if (offset > 0) srcUrl.searchParams.set('offset', String(offset));
   const srcRes = await fetch(srcUrl, { headers: { Authorization: `Bearer ${fromEp.token}` } });
   if (!srcRes.ok || !srcRes.body) {
     const txt = await srcRes.text().catch(() => '');
     throw new Error(`读取源文件失败 HTTP ${srcRes.status}${txt ? `：${txt.slice(0, 200)}` : ''}`);
   }
-  const total = Number(srcRes.headers.get('content-length') || 0);
+  const headerTotal = Number(srcRes.headers.get('x-total-size') || srcRes.headers.get('content-length') || 0);
+  const totalSize = Number.isFinite(headerTotal) && headerTotal > 0 ? headerTotal : total;
+  if (onProgress) onProgress(offset, totalSize);
   const hash = crypto.createHash('sha256');
   let bytes = 0;
   const meter = new Transform({
     transform(chunk, _enc, cb) {
       hash.update(chunk);
       bytes += chunk.length;
-      if (onProgress) onProgress(bytes, total);
+      if (onProgress) onProgress(offset + bytes, totalSize);
       cb(null, chunk);
     },
   });
   const body = Readable.fromWeb(srcRes.body).pipe(meter);
-  const headers = { Authorization: `Bearer ${toEp.token}`, 'Content-Type': 'application/octet-stream' };
-  if (total > 0) headers['Content-Length'] = String(total);
+  const dstUrl = rawUrl(toEp.url, toPath);
+  if (offset > 0) dstUrl.searchParams.set('offset', String(offset));
+  const headers = {
+    Authorization: `Bearer ${toEp.token}`,
+    'Content-Type': 'application/octet-stream',
+    'X-Expected-Total': String(totalSize),
+    'Content-Length': String(Math.max(0, totalSize - offset)),
+  };
   const put = await putStream(dstUrl, headers, body);
   let json = null;
   try {
@@ -230,12 +295,22 @@ async function transferFileStream(fromEnd, fromPath, toEnd, toPath, fromEp, toEp
   if (put.status !== 200 || !json?.ok) {
     throw new Error(`写入目标失败 HTTP ${put.status}${put.text ? `：${put.text.slice(0, 200)}` : ''}`);
   }
-  const sha = hash.digest('hex');
-  if (json.sha256 && json.sha256 !== sha) {
-    throw new Error(`sha256 不一致（源 ${sha.slice(0, 12)}… / 目标 ${String(json.sha256).slice(0, 12)}…）`);
+  if (!json.done) throw new Error(`目标尚未写完（已写 ${json.size ?? offset + bytes} / ${totalSize}）`);
+  if (json.bytes !== totalSize) {
+    throw new Error(`字节数不一致（源 ${totalSize} / 目标 ${json.bytes}）`);
   }
-  if (total > 0 && json.bytes !== total) {
-    throw new Error(`字节数不一致（源 ${total} / 目标 ${json.bytes}）`);
+  let sha;
+  if (offset === 0) {
+    sha = hash.digest('hex');
+    if (json.sha256 && json.sha256 !== sha) {
+      throw new Error(`sha256 不一致（源 ${sha.slice(0, 12)}… / 目标 ${String(json.sha256).slice(0, 12)}…）`);
+    }
+  } else {
+    const [sh, th] = await Promise.all([hashRaw(fromEp, fromPath), hashRaw(toEp, toPath)]);
+    sha = sh.sha256;
+    if (sh.sha256 !== th.sha256) {
+      throw new Error(`sha256 不一致（源 ${sh.sha256.slice(0, 12)}… / 目标 ${th.sha256.slice(0, 12)}…）`);
+    }
   }
   return {
     ok: true,
@@ -243,16 +318,62 @@ async function transferFileStream(fromEnd, fromPath, toEnd, toPath, fromEp, toEp
     fromPath,
     toEnd,
     toPath,
-    bytes,
+    bytes: totalSize,
     chunks: 0,
     sha256: sha,
     mode: 'stream',
+    resumed: offset > 0,
+    resumedFrom: offset,
     seconds: Number(((Date.now() - t0) / 1000).toFixed(2)),
   };
 }
 
 const transferJobs = new Map();
 let transferJobSeq = 0;
+let jobsLoaded = false;
+let persistChain = Promise.resolve();
+let lastPersistAt = 0;
+let retryTimer = null;
+let resumeRunning = false;
+
+const TRANSFER_DIR = () => path.join(DATA_DIR, 'transfers');
+const TRANSFER_JOBS_FILE = () => path.join(TRANSFER_DIR(), 'jobs.json');
+
+function serializeJob(job) {
+  return {
+    id: job.id,
+    state: job.state,
+    startedAt: job.startedAt,
+    finishedAt: job.finishedAt || 0,
+    bytesTransferred: job.bytesTransferred || 0,
+    totalBytes: job.totalBytes || 0,
+    fromEnd: job.fromEnd,
+    fromPath: job.fromPath,
+    toEnd: job.toEnd,
+    toPath: job.toPath,
+    result: job.result,
+    error: job.error || '',
+  };
+}
+
+function persistJobsNow() {
+  const list = [...transferJobs.values()].map(serializeJob);
+  persistChain = persistChain
+    .then(async () => {
+      const fsp = await import('node:fs/promises');
+      await fsp.mkdir(TRANSFER_DIR(), { recursive: true });
+      await atomicWrite(TRANSFER_JOBS_FILE(), `${JSON.stringify(list, null, 2)}\n`);
+    })
+    .catch(() => {});
+  return persistChain;
+}
+
+function schedulePersist(force = false) {
+  const now = Date.now();
+  if (!force && now - lastPersistAt < 1500) return;
+  lastPersistAt = now;
+  void persistJobsNow();
+}
 
 function validateTransferArgs(args, ctx = {}) {
   const fromEnd = String(args?.fromEnd || '').trim().toLowerCase();
@@ -276,7 +397,7 @@ async function runTransfer(v, onProgress) {
       [toEnd, '目标手'],
     ]) {
       const ping = await mcp.callMcpTool(hand, 'hand_info', {});
-      if (!ping.ok) return { ok: false, error: `${label} ${hand} 未连接：${ping.error || '未知错误'}` };
+      if (!ping.ok) return { ok: false, error: `${label} ${hand} 未连接：${ping.error || '未知错误'}`, transient: true };
     }
     const fromEp = mcp.getHandEndpoint(fromEnd);
     const toEp = mcp.getHandEndpoint(toEnd);
@@ -286,9 +407,15 @@ async function runTransfer(v, onProgress) {
       return await transferFileStream(fromEnd, fromPath, toEnd, toPath, fromEp, toEp, onProgress);
     }
   } catch (e) {
-    return { ok: false, error: e.message || String(e) };
+    return { ok: false, error: e.message || String(e), transient: isTransientTransferError(e?.message || String(e)) };
   }
   return await transferFileChunked(v, onProgress);
+}
+
+function isTransientTransferError(message) {
+  return /未连接|fetch failed|ECONNREFUSED|ECONNRESET|EPIPE|ETIMEDOUT|socket|network|timeout|aborted|超时|HTTP 5\d\d|目标尚未写完|terminated/i.test(
+    String(message || ''),
+  );
 }
 
 function clampWaitMs(value, defaultSec) {
@@ -337,7 +464,113 @@ function formatTransferJob(job) {
   const base = transferProgress(job);
   if (job.state === 'done') return { ...(job.result || {}), ...base, ok: true, done: true };
   if (job.state === 'error') return { ...base, ok: false, done: true, error: job.error || job.result?.error || '传输失败' };
-  return { ...base, ok: true, done: false, pending: true };
+  const extra = job.state === 'interrupted' ? { interrupted: true, note: job.error || '连接中断，稍后自动续传' } : {};
+  return { ...base, ok: true, done: false, pending: true, ...extra };
+}
+
+function launchTransferJob(job) {
+  job.state = 'running';
+  job.finishedAt = 0;
+  job.error = '';
+  job.promise = (async () => {
+    try {
+      const res = await runTransfer(job, (bytes, total) => {
+        if (Number.isFinite(bytes)) job.bytesTransferred = bytes;
+        if (Number.isFinite(total) && total > 0) job.totalBytes = total;
+        schedulePersist(false);
+      });
+      if (res.ok) {
+        job.result = res;
+        job.bytesTransferred = res.bytes || job.bytesTransferred;
+        job.totalBytes = res.bytes || job.totalBytes;
+        job.state = 'done';
+      } else if (res.transient || isTransientTransferError(res.error)) {
+        job.error = res.error || '连接中断';
+        job.state = 'interrupted';
+        scheduleRetry();
+      } else {
+        job.result = res;
+        job.error = res.error || '传输失败';
+        job.state = 'error';
+      }
+    } catch (e) {
+      const msg = e?.message || String(e);
+      job.error = msg;
+      job.state = isTransientTransferError(msg) ? 'interrupted' : 'error';
+      if (job.state === 'interrupted') scheduleRetry();
+    }
+    job.finishedAt = job.state === 'interrupted' ? 0 : Date.now();
+    schedulePersist(true);
+  })();
+  return job.promise;
+}
+
+function scheduleRetry() {
+  if (retryTimer) return;
+  retryTimer = setTimeout(() => {
+    retryTimer = null;
+    void resumeInterruptedJobs();
+  }, 15000);
+  if (retryTimer.unref) retryTimer.unref();
+}
+
+async function resumeInterruptedJobs() {
+  if (resumeRunning) return;
+  resumeRunning = true;
+  try {
+    const list = [...transferJobs.values()].filter((j) => j.state === 'interrupted');
+    for (const job of list) {
+      if (job.state !== 'interrupted') continue;
+      launchTransferJob(job);
+    }
+    if ([...transferJobs.values()].some((j) => j.state === 'interrupted')) scheduleRetry();
+  } finally {
+    resumeRunning = false;
+  }
+}
+
+/** 服务启动后加载持久化的传输任务，把上次中断的任务接着传。 */
+export async function resumeTransferJobs() {
+  if (jobsLoaded) return;
+  jobsLoaded = true;
+  try {
+    const fsp = await import('node:fs/promises');
+    const text = await fsp.readFile(TRANSFER_JOBS_FILE(), 'utf8').catch(() => '');
+    if (!text.trim()) return;
+    const list = JSON.parse(text);
+    if (!Array.isArray(list)) return;
+    for (const raw of list) {
+      if (!raw || !raw.id || !raw.fromEnd || !raw.toEnd || !raw.fromPath || !raw.toPath) continue;
+      if (transferJobs.has(raw.id)) continue;
+      const job = {
+        id: raw.id,
+        state: raw.state || 'interrupted',
+        startedAt: raw.startedAt || Date.now(),
+        finishedAt: raw.finishedAt || 0,
+        bytesTransferred: raw.bytesTransferred || 0,
+        totalBytes: raw.totalBytes || 0,
+        fromEnd: raw.fromEnd,
+        fromPath: raw.fromPath,
+        toEnd: raw.toEnd,
+        toPath: raw.toPath,
+        result: raw.result,
+        error: raw.error || '',
+      };
+      if (job.state === 'running' || job.state === 'interrupted') {
+        job.state = 'interrupted';
+        job.finishedAt = 0;
+        transferJobs.set(job.id, job);
+      } else if ((job.finishedAt || 0) > Date.now() - 2 * 60 * 60 * 1000) {
+        transferJobs.set(job.id, job);
+      }
+    }
+    if ([...transferJobs.values()].some((j) => j.state === 'interrupted')) {
+      void resumeInterruptedJobs();
+      scheduleRetry();
+    }
+  } catch {
+    // ignore malformed job file
+  }
 }
 
 async function transferFile(args, ctx = {}) {
@@ -357,28 +590,17 @@ async function transferFile(args, ctx = {}) {
     ...v,
   };
   transferJobs.set(job.id, job);
-  job.promise = (async () => {
-    try {
-      const res = await runTransfer(v, (bytes, total) => {
-        if (Number.isFinite(bytes)) job.bytesTransferred = bytes;
-        if (Number.isFinite(total) && total > 0) job.totalBytes = total;
-      });
-      job.result = res;
-      job.state = res.ok ? 'done' : 'error';
-      if (!res.ok) job.error = res.error;
-    } catch (e) {
-      job.state = 'error';
-      job.error = e?.message || String(e);
-    }
-    job.finishedAt = Date.now();
-  })();
+  schedulePersist(true);
+  launchTransferJob(job);
   await waitJob(job, clampWaitMs(args?.waitSeconds, 10));
   return formatTransferJob(job);
 }
 
 async function transferFileStatus(args = {}) {
   const jobId = String(args?.jobId || '').trim();
-  if (!jobId) return { ok: false, error: '缺少 jobId' };
+  if (!jobId) {
+    return { ok: true, jobs: [...transferJobs.values()].map(transferProgress) };
+  }
   const job = transferJobs.get(jobId);
   if (!job) return { ok: false, error: `找不到传输任务: ${jobId}` };
   if (job.state === 'running') await waitJob(job, clampWaitMs(args?.waitSeconds, 20));

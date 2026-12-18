@@ -160,6 +160,11 @@ async function main() {
     if (aborted.length) log.info(`上次遗留未完结调用 ${aborted.length} 个，将在相关会话装配时补配对`);
     if (!cfg.authToken) log.warn('未设置 authToken，局域网内任何设备可访问（调试模式）');
     resumeAccessOnBoot().catch((e) => log.warn('恢复远程访问失败:', e.message));
+    setTimeout(() => {
+      import('./proxyTools.js')
+        .then((p) => p.resumeTransferJobs())
+        .catch((e) => log.warn('恢复传输任务失败:', e.message));
+    }, 3000).unref?.();
   });
 }
 

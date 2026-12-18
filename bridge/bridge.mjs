@@ -1025,9 +1025,9 @@ export function createBridgeServer(overrides = {}, runtime = {}) {
     const url = new URL(req.url, `http://${req.headers.host || 'localhost'}`);
     res.setHeader('Access-Control-Allow-Origin', '*');
     res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization, Accept, Mcp-Session-Id, MCP-Protocol-Version');
-    res.setHeader('Access-Control-Allow-Methods', 'GET, POST, PUT, OPTIONS');
+    res.setHeader('Access-Control-Allow-Methods', 'GET, POST, PUT, HEAD, OPTIONS');
     if (url.pathname === '/fs/raw' && req.method === 'OPTIONS') {
-      res.writeHead(204, { 'Access-Control-Allow-Origin': '*', 'X-Fs-Raw': '1', 'Access-Control-Allow-Methods': 'GET, PUT, OPTIONS', 'Access-Control-Allow-Headers': 'Authorization, Content-Type' });
+      res.writeHead(204, { 'Access-Control-Allow-Origin': '*', 'X-Fs-Raw': '1', 'Access-Control-Allow-Methods': 'GET, PUT, HEAD, OPTIONS', 'Access-Control-Allow-Headers': 'Authorization, Content-Type, X-Expected-Total' });
       res.end();
       return;
     }
@@ -1046,7 +1046,7 @@ export function createBridgeServer(overrides = {}, runtime = {}) {
       sendJson(401, { error: 'unauthorized' });
       return;
     }
-    if (url.pathname === '/fs/raw' && (req.method === 'GET' || req.method === 'PUT')) {
+    if (url.pathname === '/fs/raw' && (req.method === 'GET' || req.method === 'PUT' || req.method === 'HEAD')) {
       if (cfg.allowExec === false) {
         sendJson(403, { error: 'allowExec disabled' });
         return;
@@ -1057,6 +1057,37 @@ export function createBridgeServer(overrides = {}, runtime = {}) {
         return;
       }
       const targetPath = path.isAbsolute(rawPath) ? rawPath : path.resolve(cfg.cwd || process.cwd(), rawPath);
+      const partPath = `${targetPath}.sp-part`;
+      if (req.method === 'HEAD') {
+        try {
+          const stFinal = await fs.stat(targetPath).catch(() => null);
+          if (stFinal && stFinal.isFile()) {
+            res.writeHead(200, {
+              'Content-Type': 'application/octet-stream',
+              'Content-Length': stFinal.size,
+              'X-Fs-Part': '0',
+              'Cache-Control': 'no-store',
+            });
+            res.end();
+            return;
+          }
+          const stPart = await fs.stat(partPath).catch(() => null);
+          if (stPart && stPart.isFile()) {
+            res.writeHead(200, {
+              'Content-Type': 'application/octet-stream',
+              'Content-Length': stPart.size,
+              'X-Fs-Part': '1',
+              'Cache-Control': 'no-store',
+            });
+            res.end();
+            return;
+          }
+          sendJson(404, { error: 'file not found' });
+        } catch (e) {
+          sendJson(400, { error: e?.message || String(e) });
+        }
+        return;
+      }
       if (req.method === 'GET') {
         try {
           const st = await fs.stat(targetPath);
@@ -1064,12 +1095,35 @@ export function createBridgeServer(overrides = {}, runtime = {}) {
             sendJson(400, { error: 'not a file' });
             return;
           }
+          if (url.searchParams.get('hash') === '1') {
+            const hash = crypto.createHash('sha256');
+            let bytes = 0;
+            await pipeline(
+              createReadStream(targetPath),
+              new Transform({
+                transform(chunk, _enc, cb) {
+                  hash.update(chunk);
+                  bytes += chunk.length;
+                  cb();
+                },
+              }),
+            );
+            sendJson(200, { ok: true, bytes, sha256: hash.digest('hex') });
+            return;
+          }
+          const offsetRaw = Number(url.searchParams.get('offset') || 0);
+          const offset = Number.isFinite(offsetRaw) && offsetRaw > 0 ? Math.min(Math.floor(offsetRaw), st.size) : 0;
           res.writeHead(200, {
             'Content-Type': 'application/octet-stream',
-            'Content-Length': st.size,
+            'Content-Length': st.size - offset,
+            'X-Total-Size': st.size,
             'Cache-Control': 'no-store',
           });
-          const rs = createReadStream(targetPath);
+          if (st.size <= offset) {
+            res.end();
+            return;
+          }
+          const rs = createReadStream(targetPath, { start: offset });
           rs.on('error', () => {
             try {
               res.destroy();
@@ -1084,13 +1138,17 @@ export function createBridgeServer(overrides = {}, runtime = {}) {
         }
         return;
       }
+      // PUT：可断点续传。写到 .sp-part，达到 X-Expected-Total 后校验 sha256 再原子改名。
       try {
         await fs.mkdir(path.dirname(targetPath), { recursive: true });
       } catch (e) {
         sendJson(400, { error: e?.message || String(e) });
         return;
       }
-      const tmp = `${targetPath}.sp-tmp-${process.pid}-${Date.now()}`;
+      const offsetRaw = Number(url.searchParams.get('offset') || 0);
+      const offset = Number.isFinite(offsetRaw) && offsetRaw > 0 ? Math.floor(offsetRaw) : 0;
+      const expectedRaw = Number(req.headers['x-expected-total']);
+      const expectedTotal = Number.isFinite(expectedRaw) && expectedRaw >= 0 ? Math.floor(expectedRaw) : null;
       const hash = crypto.createHash('sha256');
       let bytes = 0;
       const meter = new Transform({
@@ -1101,15 +1159,51 @@ export function createBridgeServer(overrides = {}, runtime = {}) {
         },
       });
       try {
-        await pipeline(req, meter, createWriteStream(tmp));
-        const expected = Number(req.headers['content-length']);
-        if (Number.isFinite(expected) && expected > 0 && expected !== bytes) {
-          throw new Error(`size mismatch: got ${bytes}, expected ${expected}`);
+        let ws;
+        if (offset > 0) {
+          const st = await fs.stat(partPath).catch(() => null);
+          if (!st || !st.isFile()) throw new Error(`part file missing for offset ${offset}`);
+          if (st.size < offset) throw new Error(`part file shorter than offset (${st.size} < ${offset})`);
+          if (st.size > offset) await fs.truncate(partPath, offset);
+          ws = createWriteStream(partPath, { flags: 'r+', start: offset });
+        } else {
+          await fs.writeFile(partPath, Buffer.alloc(0));
+          ws = createWriteStream(partPath, { flags: 'w' });
         }
-        await fs.rename(tmp, targetPath);
-        sendJson(200, { ok: true, path: targetPath, bytes, sha256: hash.digest('hex') });
+        await pipeline(req, meter, ws);
+        const contentLen = Number(req.headers['content-length']);
+        if (Number.isFinite(contentLen) && contentLen >= 0 && contentLen !== bytes) {
+          throw new Error(`size mismatch: got ${bytes}, expected ${contentLen}`);
+        }
+        const finalSize = offset + bytes;
+        if (expectedTotal !== null && finalSize > expectedTotal) {
+          throw new Error(`received more bytes than expected (${finalSize} > ${expectedTotal})`);
+        }
+        const done = expectedTotal === null || finalSize >= expectedTotal;
+        if (!done) {
+          sendJson(200, { ok: true, done: false, path: targetPath, offset, bytesWritten: bytes, size: finalSize, expectedTotal });
+          return;
+        }
+        let sha;
+        if (offset === 0) {
+          sha = hash.digest('hex');
+        } else {
+          const full = crypto.createHash('sha256');
+          await pipeline(
+            createReadStream(partPath),
+            new Transform({
+              transform(chunk, _enc, cb) {
+                full.update(chunk);
+                cb();
+              },
+            }),
+          );
+          sha = full.digest('hex');
+        }
+        await fs.rename(partPath, targetPath);
+        sendJson(200, { ok: true, done: true, path: targetPath, bytes: finalSize, offset, bytesWritten: bytes, sha256: sha });
       } catch (e) {
-        await fs.rm(tmp, { force: true }).catch(() => {});
+        // 保留 .sp-part 供下次断点续传
         sendJson(400, { error: e?.message || String(e) });
       }
       return;
