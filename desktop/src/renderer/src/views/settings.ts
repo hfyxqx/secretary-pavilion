@@ -348,9 +348,9 @@ function appearanceCard(): HTMLElement {
   );
   const accent = segmented(
     [
-      { key: 'blue', label: '蓝' },
+      { key: 'blue', label: '墨青' },
       { key: 'ink', label: '墨绿' },
-      { key: 'violet', label: '紫' },
+      { key: 'violet', label: '绛紫' },
     ],
     getAccent(),
     (key) => setAccent(key as AccentKey),

@@ -14,15 +14,15 @@
   --text: #26231e;
   --text-2: #56514a;
   --muted: #6b665c;
-  --accent: #3f7cff;
-  --accent-soft: #e8edf8;
+  --accent: #2b5c63;
+  --accent-soft: #e2ecec;
   --ok: #14875a;
   --ok-soft: #e1f0e6;
   --warn: #b97612;
   --warn-soft: #f7ecd8;
   --err: #c8424f;
   --err-soft: #f7e5e4;
-  --focus: #3f7cff;
+  --focus: #2b5c63;
   --radius-sm: 8px;
   --radius: 12px;
   --radius-lg: 16px;
@@ -53,8 +53,8 @@
   /* —— 交互叠层 —— */
   --hover: rgba(var(--shadow-rgb), 0.04);
   --press: rgba(var(--shadow-rgb), 0.08);
-  --accent-ink: #2f66e0;
-  --accent-rgb: 63, 124, 255;
+  --accent-ink: #21474d;
+  --accent-rgb: 43, 92, 99;
   --ink: #26231e;
   --on-ink: #ffffff;
 
@@ -1913,6 +1913,7 @@ html[data-theme='dark'] {
   --err: #ef6b78; --err-soft: rgba(239,107,120,0.16);
   --accent-soft: color-mix(in srgb, var(--accent) 18%, transparent);
   --ink: #0b0e14; --on-ink: #ffffff;
+  --accent: #3f8f99; --accent-ink: #54a3ad; --focus: #54a3ad; --accent-rgb: 63, 143, 153;
   --shadow-1: 0 1px 2px rgba(var(--shadow-rgb),0.35), 0 1px 1px rgba(var(--shadow-rgb),0.25);
   --shadow-2: 0 4px 12px rgba(var(--shadow-rgb),0.45), 0 1px 2px rgba(var(--shadow-rgb),0.30);
   --shadow-3: 0 12px 32px rgba(var(--shadow-rgb),0.55), 0 2px 6px rgba(var(--shadow-rgb),0.35);
@@ -1922,11 +1923,20 @@ html[data-theme='dark'] {
   color-scheme: dark;
 }
 
-/* ---------- 主题色：墨绿 / 紫（html[data-accent='…']） ---------- */
-html[data-accent='ink'] { --accent: #0f7a63; --accent-ink: #0b6653; --accent-soft: #e4f5f0; --focus: #0f7a63; --accent-rgb: 15,122,99; }
-html[data-accent='violet'] { --accent: #7b5cff; --accent-ink: #6547e0; --accent-soft: #f0ecff; --focus: #7b5cff; --accent-rgb: 123,92,255; }
-html[data-theme='dark'][data-accent='ink'],
-html[data-theme='dark'][data-accent='violet'] { --accent-soft: color-mix(in srgb, var(--accent) 18%, transparent); }
+/* ---------- 主题色：墨绿 / 绛紫（html[data-accent='…']）；默认不写属性 = 墨青 ---------- */
+html[data-accent='ink'] { --accent: #2f604a; --accent-ink: #244a39; --accent-soft: #e3ebe6; --focus: #2f604a; --accent-rgb: 47,96,74; }
+html[data-accent='violet'] { --accent: #6b4a78; --accent-ink: #53395e; --accent-soft: #eee7f1; --focus: #6b4a78; --accent-rgb: 107,74,120; }
+html[data-theme='dark'][data-accent='ink'] {
+  --accent: #3f8f70; --accent-ink: #54a386; --accent-soft: color-mix(in srgb, var(--accent) 20%, transparent);
+  --focus: #54a386; --accent-rgb: 63,143,112;
+}
+html[data-theme='dark'][data-accent='violet'] {
+  --accent: #8872d8; --accent-ink: #9d8ae6; --accent-soft: color-mix(in srgb, var(--accent) 20%, transparent);
+  --focus: #9d8ae6; --accent-rgb: 136,114,216;
+}
+html[data-theme='dark'] {
+  --accent-soft: color-mix(in srgb, var(--accent) 18%, transparent);
+}
 
 /* ---------- 页面进入动效与配图位 ---------- */
 @keyframes rise { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: none; } }
