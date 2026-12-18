@@ -9,7 +9,7 @@ import crypto from 'node:crypto';
 import { Transform } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import { promises as fs } from 'node:fs';
-import { accessSync, constants as fsConstants, existsSync, readFileSync, createReadStream, createWriteStream } from 'node:fs';
+import { accessSync, chmodSync, constants as fsConstants, copyFileSync, createReadStream, createWriteStream, existsSync, mkdirSync, readFileSync, renameSync, statSync } from 'node:fs';
 import { exec as execCb, spawn } from 'node:child_process';
 import { parseArgs } from 'node:util';
 import { fileURLToPath } from 'node:url';
@@ -760,6 +760,56 @@ export function createTsnetMobileSupervisor(cfg, deps = {}) {
     if (restartTimer.unref) restartTimer.unref();
   }
 
+  // Android 共享存储（/sdcard）是 noexec，直接执行会 EACCES；复制到可执行的私有临时目录再跑。
+  function executableBinaryPath(bin) {
+    const prod = process.platform === 'linux';
+    const onShared = prod && (bin === '/sdcard' || bin.startsWith('/sdcard/') || bin === '/storage' || bin.startsWith('/storage/'));
+    if (!onShared) return bin;
+    const candidates = [
+      process.env.SP_TSNET_EXEC_DIR,
+      onShared && existsSync('/tmp') ? '/tmp/sp-tsnet-exec' : '',
+      path.join(os.homedir() || '', '.sp-tsnet-exec'),
+    ].filter(Boolean);
+    const execDir = candidates.find((d) => {
+      try {
+        accessSync(d, fsConstants.W_OK);
+        return true;
+      } catch {
+        try {
+          const parent = path.dirname(d);
+          if (existsSync(d) || !parent || !existsSync(parent)) return false;
+          accessSync(parent, fsConstants.W_OK);
+          return true;
+        } catch {
+          return false;
+        }
+      }
+    });
+    if (!execDir) return bin;
+    try {
+      const srcStat = statSync(bin);
+      const copy = path.join(execDir, path.basename(bin));
+      let need = true;
+      try {
+        const dstStat = statSync(copy);
+        need = dstStat.size !== srcStat.size || dstStat.mtimeMs < srcStat.mtimeMs;
+      } catch {
+        need = true;
+      }
+      if (need) {
+        mkdirSync(execDir, { recursive: true });
+        const tmp = `${copy}.${process.pid}.${Date.now()}.tmp`;
+        copyFileSync(bin, tmp);
+        chmodSync(tmp, 0o755);
+        renameSync(tmp, copy);
+      }
+      return copy;
+    } catch (e) {
+      setError(`无法把助手复制到可执行目录（${execDir}）：${e?.message || String(e)}`);
+      return '';
+    }
+  }
+
   function startChild() {
     if (stopping || child) return;
     if (!tm.remoteHost) {
@@ -768,6 +818,11 @@ export function createTsnetMobileSupervisor(cfg, deps = {}) {
     }
     if (!tm.binary || !existsSync(tm.binary)) {
       setError(`找不到手机侧 tsnet 助手: ${tm.binary}`);
+      return;
+    }
+    const execBin = executableBinaryPath(tm.binary);
+    if (!execBin) {
+      scheduleRestart();
       return;
     }
     const bridgePort = Math.max(1, Number(cfg.port) || 8765);
@@ -787,8 +842,8 @@ export function createTsnetMobileSupervisor(cfg, deps = {}) {
     if (tm.authKey) env.TS_AUTHKEY = tm.authKey;
     let c;
     try {
-      c = spawnImpl(tm.binary, [], {
-        cwd: path.dirname(tm.binary),
+      c = spawnImpl(execBin, [], {
+        cwd: path.dirname(execBin),
         env,
         stdio: ['pipe', 'pipe', 'pipe'],
       });
@@ -923,7 +978,14 @@ export function createTsnetMobileSupervisor(cfg, deps = {}) {
     st.state = 'stopped';
   }
 
-  return { start, stop, status, ensure };
+  function restart() {
+    if (!tm.enabled) return;
+    stop();
+    backoff = restartDelayMs;
+    start();
+  }
+
+  return { start, stop, restart, status, ensure };
 }
 
 export function createBridgeServer(overrides = {}, runtime = {}) {
@@ -976,7 +1038,7 @@ export function createBridgeServer(overrides = {}, runtime = {}) {
         // 配置落盘失败不影响本次运行；下次启动需重新推送
       }
     }
-    tsnetMobile.start();
+    tsnetMobile.restart();
     return {
       ok: true,
       binaryBytes: buf.length,
