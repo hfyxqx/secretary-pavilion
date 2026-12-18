@@ -20,6 +20,7 @@ import {
 } from '../ui.js';
 import { subscribe, type ProxyState } from '../state.js';
 import { BRIDGE_TIP_TEXT, openBridgeGuide, renderMcpHandsCard, type EndBrief, type EnvironmentProbe, type TsnetMobileStatus } from './mcpHands.js';
+import { openTailscaleLoginQr } from './authQr.js';
 
 /**
  * Agent 与工具：已接入 agent 的在线状态、各自伸过来的工具、最近请求、桥接安装与普通连接。
@@ -167,6 +168,29 @@ interface PushHelperResult {
   result?: { ok?: boolean; platformKey?: string; adapter?: string; localPort?: number; binaryBytes?: number; error?: string };
 }
 
+const authQrShown = new Set<string>();
+
+/** 推送助手后等它启动；一旦进入待登录就自动弹出二维码，手机扫码授权。 */
+async function watchForAuthQr(endId: string, name: string): Promise<void> {
+  for (let i = 0; i < 20; i += 1) {
+    await new Promise((resolve) => setTimeout(resolve, 1500));
+    const r = await api<{ ok?: boolean; hands?: Array<{ id?: string; tsnetMobile?: { state?: string; authUrl?: string; ready?: boolean } | null }> }>(
+      '/v1/admin/mcp-hands',
+    );
+    if (!r.ok) continue;
+    const hand = (r.data?.hands || []).find((h) => String(h.id || '').toLowerCase() === endId.toLowerCase());
+    const tm = hand?.tsnetMobile;
+    if (tm?.ready) return;
+    if (tm?.state === 'auth_required' && tm.authUrl) {
+      if (!authQrShown.has(tm.authUrl)) {
+        authQrShown.add(tm.authUrl);
+        openTailscaleLoginQr(name, tm.authUrl);
+      }
+      return;
+    }
+  }
+}
+
 async function openPushHelper(id: string, name: string, probe: EnvironmentProbe | null, onDone?: () => void): Promise<void> {
   const platformKey = probe?.platformKey || '未探测到（先确保第一波桥接已连接并刷新）';
   const adapter = String(probe?.recommendedAdapter || '');
@@ -215,6 +239,7 @@ async function openPushHelper(id: string, name: string, probe: EnvironmentProbe 
       `已推送远程助手（${r.data.result?.platformKey || platformKey}${r.data.result?.adapter ? ' · 自动改配置' : ' · 仅隧道'}）`,
     );
     onDone?.();
+    void watchForAuthQr(id, name);
   } else {
     toast(r.data?.result?.error || r.data?.error || r.error || '推送助手失败', { error: true });
   }
@@ -280,7 +305,8 @@ function build(s: ProxyState, bridgeMap: Map<string, BridgeState>, onBridgeChang
       tmPill.title = tm.error || (tm.ready ? `本机 127.0.0.1:${tm.localPort ?? 18787} 已就绪` : tm.state || '');
       bridgeCell.appendChild(tmPill);
       if (tm.state === 'auth_required' && tm.authUrl) {
-        const loginBtn = button('Tailscale 登录', 'ghost', () => window.open(tm.authUrl, '_blank'));
+        const authUrl = tm.authUrl;
+        const loginBtn = button('扫码登录', 'ghost', () => openTailscaleLoginQr(String(info.name || id), authUrl));
         loginBtn.style.fontSize = '11.5px';
         loginBtn.style.padding = '2px 8px';
         bridgeCell.appendChild(loginBtn);

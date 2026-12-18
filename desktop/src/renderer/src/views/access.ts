@@ -16,6 +16,7 @@ import {
   toast,
 } from '../ui.js';
 import { subscribe, type ProxyState } from '../state.js';
+import { openTailscaleLoginQr } from './authQr.js';
 
 interface AccessStatus {
   tokenSet: boolean;
@@ -302,9 +303,11 @@ export async function renderAccessPage2(host: HTMLElement, opts?: { file?: strin
             ),
           );
         } else if (tm.state === 'auth_required' && tm.authUrl) {
+          const authUrl = tm.authUrl;
           item.appendChild(statusBox('waiting', '手机端远程助手还需要用 Tailscale 登录一次。'));
-          const row = el('div', { class: 'row', style: 'margin-top:8px' });
-          row.appendChild(button('打开 Tailscale 登录', 'ghost', () => window.open(tm.authUrl, '_blank')));
+          const row = el('div', { class: 'row', style: 'margin-top:8px;flex-wrap:wrap' });
+          row.appendChild(button('手机扫码登录', 'ghost', () => openTailscaleLoginQr(c.name || c.id, authUrl)));
+          row.appendChild(button('电脑浏览器登录', 'ghost', () => window.open(authUrl, '_blank')));
           item.appendChild(row);
         } else if (tm.state === 'error') {
           item.appendChild(statusBox('err', `手机端远程助手出错：${tm.error || '到「Agent 与工具」对应行查看'}`));
