@@ -1,5 +1,5 @@
 import { el, esc, fmtTime } from '../shared.js';
-import { badge, button, card, emptyState, kvList, note, pageHeader, skeleton, statusBox, tile } from '../ui.js';
+import { badge, button, card, emptyState, note, pageHeader, skeleton, statusBox, tile } from '../ui.js';
 import { subscribe, type ProxyState } from '../state.js';
 import { TASKS, healthChecks, runText, taskMeta } from '../tasks.js';
 
@@ -8,6 +8,8 @@ import { TASKS, healthChecks, runText, taskMeta } from '../tasks.js';
  * 只读 `state.ts` 的快照并订阅顶栏轮询；本页不自己发请求、不自己轮询。
  * 跨页跳转一律走 `secretary-pavilion:navigate` 事件，不 import 其它页面模块。
  */
+
+const RECENT_LIMIT = 4;
 
 /** 本页会跳的页面 */
 type JumpPage = 'sessions' | 'devices' | 'model' | 'access' | 'kb' | 'ops' | 'settings';
@@ -63,20 +65,13 @@ function sessionRow(raw: unknown): HTMLElement {
   const ends: string[] = Array.isArray(item.ends) ? item.ends.map((x: unknown) => String(x)) : [];
 
   const row = el('button', {
+    type: 'button',
     class: 'list-item',
+    title,
     style: 'width:100%;text-align:left;font-size:var(--fs-13);color:var(--text)',
   });
-  row.appendChild(
-    el(
-      'div',
-      { style: 'line-height:1.5;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden' },
-      esc(title),
-    ),
-  );
-  const meta = el('div', {
-    class: 'muted',
-    style: 'font-size:var(--fs-12);margin-top:4px;display:flex;flex-wrap:wrap;gap:6px;align-items:center',
-  });
+  row.appendChild(el('div', { class: 'ov-session-title' }, esc(title)));
+  const meta = el('div', { class: 'ov-session-meta muted' });
   meta.appendChild(el('span', {}, esc(`${fmtTime(item.updatedAt)} · ${count} 条`)));
   for (const end of ends.slice(0, 3)) meta.appendChild(badge(end));
   if (ends.length > 3) meta.appendChild(badge(`+${ends.length - 3}`));
@@ -100,28 +95,36 @@ function sessionKey(raw: unknown): unknown[] {
 
 function sessionsKey(s: ProxyState): unknown[][] {
   const all: unknown[] = Array.isArray(s.overview?.recentSessions) ? s.overview.recentSessions : [];
-  return all.slice(0, 5).map(sessionKey);
+  return all.slice(0, RECENT_LIMIT).map(sessionKey);
+}
+
+function cardHead(title: string, actionLabel: string, onClick: () => void): HTMLElement {
+  const head = el('div', { class: 'ov-card-head' });
+  head.appendChild(el('h3', {}, esc(title)));
+  const btn = button(actionLabel, 'ghost', onClick);
+  btn.classList.add('sm');
+  head.appendChild(btn);
+  return head;
 }
 
 function sessionsCard(s: ProxyState): HTMLElement {
-  const box = card('最近的对话');
+  const box = card();
+  box.appendChild(cardHead('最近的对话', '看全部', () => go('sessions')));
   const all: unknown[] = Array.isArray(s.overview?.recentSessions) ? s.overview.recentSessions : [];
-  const recent = all.slice(0, 5);
+  const recent = all.slice(0, RECENT_LIMIT);
   if (!recent.length) {
     box.appendChild(emptyState('还没有对话。', { label: '接入 agent', onClick: () => go('devices') }));
   } else {
-    const list = el('div', { class: 'list' });
+    const list = el('div', { class: 'ov-session-list' });
     for (const item of recent) list.appendChild(sessionRow(item));
     box.appendChild(list);
   }
-  const more = button('看全部', 'ghost', () => go('sessions'));
-  more.style.marginTop = '12px';
-  box.appendChild(more);
   return box;
 }
 
 function runsCard(s: ProxyState): HTMLElement {
-  const box = card('昨晚做了什么');
+  const box = card();
+  box.appendChild(cardHead('昨晚做了什么', '看详情', () => go('ops')));
   const status = s.status as { enabled?: boolean; running?: string | null; lastRuns?: Record<string, unknown> } | null;
   if (!status) {
     box.appendChild(note('还不知道昨晚跑了什么。'));
@@ -129,14 +132,21 @@ function runsCard(s: ProxyState): HTMLElement {
     box.appendChild(note('夜间回路没有启用，所以昨晚什么都没跑。'));
   } else {
     const runs = status.lastRuns || {};
-    box.appendChild(kvList(TASKS.map((t) => [t.label, runText(runs[t.key])])));
+    const list = el('div', { class: 'ov-runs' });
+    for (const t of TASKS) {
+      const text = runText(runs[t.key]);
+      const row = el('div', { class: 'ov-run-row' });
+      row.appendChild(el('span', { class: 'ov-run-label' }, esc(t.label)));
+      const val = el('span', { class: 'ov-run-val' }, esc(text));
+      val.title = text;
+      row.appendChild(val);
+      list.appendChild(row);
+    }
+    box.appendChild(list);
     if (status.running) {
       box.appendChild(note(`现在正在跑「${taskLabel(status.running)}」，跑完这一页会自己更新。`));
     }
   }
-  const more = button('看详情', 'ghost', () => go('ops'));
-  more.style.marginTop = '12px';
-  box.appendChild(more);
   return box;
 }
 
@@ -153,7 +163,7 @@ function runsKey(s: ProxyState): unknown[] | null {
 
 /** 三个快捷入口：读不到数据时也留着，用户卡住时至少有路可走 */
 function shortcuts(): HTMLElement {
-  const row = el('div', { class: 'row', style: 'margin-top:var(--space-4)' });
+  const row = el('div', { class: 'row ov-shortcuts' });
   row.appendChild(button('接入 agent', 'ghost', () => go('devices')));
   row.appendChild(
     button('试一句', 'ghost', () => {
@@ -256,7 +266,7 @@ function build(s: ProxyState): HTMLElement {
   // 每次重建都换一棵新树，上一棵里的「已连续运行」节点随之作废
   uptimeNode = null;
 
-  const root = el('div');
+  const root = el('div', { class: 'ov-page' });
   root.appendChild(pageHeader('概览', '现在好不好，有没有要你处理的事'));
 
   const overview = s.overview;
@@ -287,11 +297,14 @@ function build(s: ProxyState): HTMLElement {
 
   const actions = actionItems(s);
   if (actions.length) {
-    const box = card('需要你处理');
+    const box = card();
+    box.classList.add('ov-actions');
+    box.appendChild(el('h3', {}, '需要你处理'));
     for (const act of actions) {
-      const row = el('div', { class: 'row', style: 'align-items:center;justify-content:space-between;gap:10px;margin-top:8px' });
+      const row = el('div', { class: 'row ov-action-row' });
       row.appendChild(note(act.text));
       const btn = button(act.label, 'ghost', act.onClick);
+      btn.classList.add('sm');
       btn.style.flexShrink = '0';
       row.appendChild(btn);
       box.appendChild(row);
@@ -299,7 +312,7 @@ function build(s: ProxyState): HTMLElement {
     root.appendChild(box);
   }
 
-  const grid = el('div', { class: 'grid' });
+  const grid = el('div', { class: 'ov-tiles' });
   const up = tile('已连续运行', uptimeText(uptimeSeconds(s)), {
     hint: '从上次启动算起',
     onClick: () => go('ops'),
@@ -324,9 +337,7 @@ function build(s: ProxyState): HTMLElement {
   grid.appendChild(modelTile(s));
   root.appendChild(grid);
 
-  const cols = el('div', {
-    style: 'display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:var(--space-4);align-items:start',
-  });
+  const cols = el('div', { class: 'ov-cols' });
   cols.appendChild(sessionsCard(s));
   cols.appendChild(runsCard(s));
   root.appendChild(cols);
@@ -383,6 +394,7 @@ function paintUptime(s: ProxyState): void {
 }
 
 export async function renderOverview(host: HTMLElement): Promise<void> {
+  host.classList.add('ov-page-host');
   // 重新进入本页：先退掉上一次的订阅，保证任何时刻只有一个订阅活着
   off?.();
   off = null;

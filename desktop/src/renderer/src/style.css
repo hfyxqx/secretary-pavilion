@@ -3176,3 +3176,166 @@ button.btn.sm.ghost {
   font-size: 11.5px;
   opacity: 0.8;
 }
+
+/* ---------- 概览：整屏一页显示，不出现整页滚动 ---------- */
+.ov-page-host {
+  height: 100%;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+.ov-page {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.ov-page .ph {
+  margin-bottom: 0;
+  padding-bottom: 0;
+  position: static;
+  flex: 0 0 auto;
+}
+.ov-tiles {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 10px;
+  margin: 0;
+  flex: 0 0 auto;
+}
+.ov-page .tile {
+  padding: 8px 12px;
+  gap: 1px;
+  min-width: 0;
+}
+.ov-page .tile .k {
+  font-size: 12px;
+}
+.ov-page .tile .v {
+  font-size: 19px;
+  line-height: 1.25;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.ov-page .tile .hint {
+  font-size: 11.5px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.ov-actions {
+  padding: 10px 14px;
+  flex: 0 0 auto;
+}
+.ov-actions h3 {
+  margin: 0 0 2px;
+  font-size: 13px;
+}
+.ov-action-row {
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-top: 4px;
+}
+.ov-actions .note {
+  line-height: 1.5;
+}
+.ov-cols {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+  align-items: stretch;
+}
+.ov-cols > .card {
+  margin: 0;
+  padding: 12px 14px;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+.ov-card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 8px;
+  flex: 0 0 auto;
+}
+.ov-card-head h3 {
+  margin: 0;
+  font-size: 14px;
+}
+.ov-session-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+}
+.ov-session-list .list-item {
+  padding: 6px 9px;
+}
+.ov-session-title {
+  font-size: 13px;
+  line-height: 1.4;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.ov-session-meta {
+  font-size: 11.5px;
+  line-height: 1.5;
+  margin-top: 2px;
+  display: flex;
+  gap: 5px;
+  align-items: center;
+  white-space: nowrap;
+  overflow: hidden;
+}
+.ov-session-meta .tag {
+  padding: 0 6px;
+  font-size: 11px;
+}
+.ov-runs {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+}
+.ov-run-row {
+  display: grid;
+  grid-template-columns: 70px minmax(0, 1fr);
+  gap: 8px;
+  align-items: baseline;
+  font-size: 12px;
+  line-height: 1.5;
+}
+.ov-run-label {
+  color: var(--muted);
+}
+.ov-run-val {
+  color: var(--text-2);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.ov-shortcuts {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+  flex: 0 0 auto;
+}
+.ov-shortcuts button.btn {
+  padding: 4px 10px;
+  font-size: 12px;
+  border-radius: 8px;
+}
