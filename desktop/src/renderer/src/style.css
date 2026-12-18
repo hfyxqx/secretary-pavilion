@@ -4,6 +4,8 @@
   --surface: #f1eee7;
   --surface-2: #e7e2d8;
   --canvas: #e9e4da;
+  --sidebar: #dad3c6;
+  --sidebar-line: #cdc5b6;
   --line: #ddd7cb;
   --line-strong: #c2bbac;
   --text: #26231e;
@@ -126,8 +128,8 @@ body::after {
 .sidebar {
   width: 220px;
   flex: 0 0 220px;
-  background: var(--bg);
-  border-right: 1px solid var(--line);
+  background: var(--sidebar);
+  border-right: 1px solid var(--sidebar-line);
   display: flex;
   flex-direction: column;
   padding: 46px var(--space-3) var(--space-4);
@@ -1928,6 +1930,7 @@ html[data-theme='dark'] {
   --shadow-rgb: 18, 28, 45;
   --bg: #151a23; --surface: #1b212c; --surface-2: #222936; --line: #2b3342; --line-strong: #3a4454;
   --canvas: #0f141b;
+  --sidebar: #0a0e14; --sidebar-line: #1d2532;
   --text: #e6eaf2; --text-2: #b3bccd; --muted: #8b95a8;
   --ok: #3fbf86; --ok-soft: rgba(63,191,134,0.16);
   --warn: #e0a33c; --warn-soft: rgba(224,163,60,0.16);
