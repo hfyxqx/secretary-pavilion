@@ -1,4 +1,9 @@
 // 代理自执行工具定义（不下发到任何端）
+import http from 'node:http';
+import https from 'node:https';
+import crypto from 'node:crypto';
+import { Readable, Transform } from 'node:stream';
+
 export const PROXY_TOOL_DEFS = [
   {
     type: 'function',
@@ -119,7 +124,148 @@ async function handExec(handId, command, timeoutMs = 60000) {
   return String(r.stdout || '');
 }
 
+async function rawEndpointSupported(ep) {
+  try {
+    const u = new URL(ep.url);
+    u.pathname = '/fs/raw';
+    u.search = '';
+    const res = await fetch(u, { method: 'OPTIONS', signal: AbortSignal.timeout(4000) });
+    return res.headers.get('x-fs-raw') === '1';
+  } catch {
+    return false;
+  }
+}
+
+function putStream(url, headers, bodyStream) {
+  return new Promise((resolve, reject) => {
+    const u = new URL(url);
+    const mod = u.protocol === 'https:' ? https : http;
+    let settled = false;
+    const done = (fn, val) => {
+      if (settled) return;
+      settled = true;
+      fn(val);
+    };
+    const req = mod.request(u, { method: 'PUT', headers }, (res) => {
+      const chunks = [];
+      res.on('data', (c) => chunks.push(c));
+      res.on('end', () => {
+        try {
+          bodyStream.destroy();
+        } catch {
+          // ignore
+        }
+        done(resolve, { status: res.statusCode || 0, text: Buffer.concat(chunks).toString('utf8') });
+      });
+      res.on('error', (e) => done(reject, e));
+    });
+    req.on('error', (e) => done(reject, e));
+    bodyStream.on('error', (e) => {
+      try {
+        req.destroy(e);
+      } catch {
+        // ignore
+      }
+      done(reject, e);
+    });
+    bodyStream.pipe(req);
+  });
+}
+
+async function transferFileStream(fromEnd, fromPath, toEnd, toPath, fromEp, toEp) {
+  const build = (base) => {
+    const u = new URL(base);
+    u.pathname = '/fs/raw';
+    u.search = '';
+    return u;
+  };
+  const srcUrl = build(fromEp.url);
+  srcUrl.searchParams.set('path', fromPath);
+  const dstUrl = build(toEp.url);
+  dstUrl.searchParams.set('path', toPath);
+  const t0 = Date.now();
+  const srcRes = await fetch(srcUrl, { headers: { Authorization: `Bearer ${fromEp.token}` } });
+  if (!srcRes.ok || !srcRes.body) {
+    const txt = await srcRes.text().catch(() => '');
+    throw new Error(`读取源文件失败 HTTP ${srcRes.status}${txt ? `：${txt.slice(0, 200)}` : ''}`);
+  }
+  const total = Number(srcRes.headers.get('content-length') || 0);
+  const hash = crypto.createHash('sha256');
+  let bytes = 0;
+  const meter = new Transform({
+    transform(chunk, _enc, cb) {
+      hash.update(chunk);
+      bytes += chunk.length;
+      cb(null, chunk);
+    },
+  });
+  const body = Readable.fromWeb(srcRes.body).pipe(meter);
+  const headers = { Authorization: `Bearer ${toEp.token}`, 'Content-Type': 'application/octet-stream' };
+  if (total > 0) headers['Content-Length'] = String(total);
+  const put = await putStream(dstUrl, headers, body);
+  let json = null;
+  try {
+    json = JSON.parse(put.text);
+  } catch {
+    // ignore
+  }
+  if (put.status !== 200 || !json?.ok) {
+    throw new Error(`写入目标失败 HTTP ${put.status}${put.text ? `：${put.text.slice(0, 200)}` : ''}`);
+  }
+  const sha = hash.digest('hex');
+  if (json.sha256 && json.sha256 !== sha) {
+    throw new Error(`sha256 不一致（源 ${sha.slice(0, 12)}… / 目标 ${String(json.sha256).slice(0, 12)}…）`);
+  }
+  if (total > 0 && json.bytes !== total) {
+    throw new Error(`字节数不一致（源 ${total} / 目标 ${json.bytes}）`);
+  }
+  return {
+    ok: true,
+    fromEnd,
+    fromPath,
+    toEnd,
+    toPath,
+    bytes,
+    chunks: 0,
+    sha256: sha,
+    mode: 'stream',
+    seconds: Number(((Date.now() - t0) / 1000).toFixed(2)),
+  };
+}
+
 async function transferFile(args, ctx = {}) {
+  const fromEnd = String(args?.fromEnd || '').trim().toLowerCase();
+  const toEnd = String(args?.toEnd || '').trim().toLowerCase();
+  const fromPath = String(args?.fromPath || '').trim();
+  const toPath = String(args?.toPath || '').trim();
+  if (!fromEnd || !toEnd || !fromPath || !toPath) return { ok: false, error: '缺少 fromEnd/fromPath/toEnd/toPath' };
+  const allowed = ctx?.allowedHands instanceof Set ? ctx.allowedHands : new Set(Array.isArray(ctx?.allowedHands) ? ctx.allowedHands : []);
+  if (allowed.size && (!allowed.has(fromEnd) || !allowed.has(toEnd))) {
+    return { ok: false, error: `本轮未授权跨手传文件：需要用户点名涉及的手（${fromEnd} / ${toEnd}）` };
+  }
+  try {
+    const mcp = await import('./mcpHands.js');
+    for (const [hand, label] of [
+      [fromEnd, '源手'],
+      [toEnd, '目标手'],
+    ]) {
+      const ping = await mcp.callMcpTool(hand, 'hand_info', {});
+      if (!ping.ok) return { ok: false, error: `${label} ${hand} 未连接：${ping.error || '未知错误'}` };
+    }
+    const fromEp = mcp.getHandEndpoint(fromEnd);
+    const toEp = mcp.getHandEndpoint(toEnd);
+    if (!fromEp || !toEp) return { ok: false, error: '找不到手端点配置' };
+    const [srcOk, dstOk] = await Promise.all([rawEndpointSupported(fromEp), rawEndpointSupported(toEp)]);
+    if (srcOk && dstOk) {
+      return await transferFileStream(fromEnd, fromPath, toEnd, toPath, fromEp, toEp);
+    }
+  } catch (e) {
+    return { ok: false, error: e.message || String(e) };
+  }
+  return await transferFileChunked(args, ctx);
+}
+
+async function transferFileChunked(args, ctx = {}) {
   const fromEnd = String(args?.fromEnd || '').trim().toLowerCase();
   const toEnd = String(args?.toEnd || '').trim().toLowerCase();
   const fromPath = String(args?.fromPath || '').trim();

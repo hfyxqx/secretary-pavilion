@@ -467,6 +467,23 @@ export function isMcpConfigured(id) {
   return Boolean(specById(id));
 }
 
+/** 取某只手当前可用的桥接地址与专属口令（用于桥接直连的原始文件流接口）。 */
+export function getHandEndpoint(id) {
+  const target = safeId(id);
+  const rawList = Array.isArray(getConfig().mcpHands) ? getConfig().mcpHands : [];
+  const raw = rawList.find((x) => x && safeId(x.id) === target);
+  if (!raw) return null;
+  const h = hands.get(target);
+  const spec = specById(target);
+  let url = h?.activeUrl || spec?.url || raw.remoteUrl || raw.url;
+  try {
+    url = handUrl(url);
+  } catch {
+    return null;
+  }
+  return { url, token: String(raw.token || '') };
+}
+
 /** 该手配置的桥接地址是否在本机（电脑本机跑着的 agent 软件）。 */
 export function isLocalConfiguredHand(id) {
   const target = safeId(id);

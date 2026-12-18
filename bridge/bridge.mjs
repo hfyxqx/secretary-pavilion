@@ -5,8 +5,11 @@
 import http from 'node:http';
 import path from 'node:path';
 import os from 'node:os';
+import crypto from 'node:crypto';
+import { Transform } from 'node:stream';
+import { pipeline } from 'node:stream/promises';
 import { promises as fs } from 'node:fs';
-import { accessSync, constants as fsConstants, existsSync, readFileSync } from 'node:fs';
+import { accessSync, constants as fsConstants, existsSync, readFileSync, createReadStream, createWriteStream } from 'node:fs';
 import { exec as execCb, spawn } from 'node:child_process';
 import { parseArgs } from 'node:util';
 import { fileURLToPath } from 'node:url';
@@ -1022,7 +1025,12 @@ export function createBridgeServer(overrides = {}, runtime = {}) {
     const url = new URL(req.url, `http://${req.headers.host || 'localhost'}`);
     res.setHeader('Access-Control-Allow-Origin', '*');
     res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization, Accept, Mcp-Session-Id, MCP-Protocol-Version');
-    res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
+    res.setHeader('Access-Control-Allow-Methods', 'GET, POST, PUT, OPTIONS');
+    if (url.pathname === '/fs/raw' && req.method === 'OPTIONS') {
+      res.writeHead(204, { 'Access-Control-Allow-Origin': '*', 'X-Fs-Raw': '1', 'Access-Control-Allow-Methods': 'GET, PUT, OPTIONS', 'Access-Control-Allow-Headers': 'Authorization, Content-Type' });
+      res.end();
+      return;
+    }
     if (req.method === 'OPTIONS') {
       res.writeHead(204);
       res.end();
@@ -1036,6 +1044,74 @@ export function createBridgeServer(overrides = {}, runtime = {}) {
     const auth = String(req.headers.authorization || '');
     if (auth !== `Bearer ${cfg.token}`) {
       sendJson(401, { error: 'unauthorized' });
+      return;
+    }
+    if (url.pathname === '/fs/raw' && (req.method === 'GET' || req.method === 'PUT')) {
+      if (cfg.allowExec === false) {
+        sendJson(403, { error: 'allowExec disabled' });
+        return;
+      }
+      const rawPath = String(url.searchParams.get('path') || '').trim();
+      if (!rawPath) {
+        sendJson(400, { error: 'missing path' });
+        return;
+      }
+      const targetPath = path.isAbsolute(rawPath) ? rawPath : path.resolve(cfg.cwd || process.cwd(), rawPath);
+      if (req.method === 'GET') {
+        try {
+          const st = await fs.stat(targetPath);
+          if (!st.isFile()) {
+            sendJson(400, { error: 'not a file' });
+            return;
+          }
+          res.writeHead(200, {
+            'Content-Type': 'application/octet-stream',
+            'Content-Length': st.size,
+            'Cache-Control': 'no-store',
+          });
+          const rs = createReadStream(targetPath);
+          rs.on('error', () => {
+            try {
+              res.destroy();
+            } catch {
+              // ignore
+            }
+          });
+          req.on('close', () => rs.destroy());
+          rs.pipe(res);
+        } catch (e) {
+          sendJson(404, { error: e?.code === 'ENOENT' ? 'file not found' : e?.message || String(e) });
+        }
+        return;
+      }
+      try {
+        await fs.mkdir(path.dirname(targetPath), { recursive: true });
+      } catch (e) {
+        sendJson(400, { error: e?.message || String(e) });
+        return;
+      }
+      const tmp = `${targetPath}.sp-tmp-${process.pid}-${Date.now()}`;
+      const hash = crypto.createHash('sha256');
+      let bytes = 0;
+      const meter = new Transform({
+        transform(chunk, _enc, cb) {
+          hash.update(chunk);
+          bytes += chunk.length;
+          cb(null, chunk);
+        },
+      });
+      try {
+        await pipeline(req, meter, createWriteStream(tmp));
+        const expected = Number(req.headers['content-length']);
+        if (Number.isFinite(expected) && expected > 0 && expected !== bytes) {
+          throw new Error(`size mismatch: got ${bytes}, expected ${expected}`);
+        }
+        await fs.rename(tmp, targetPath);
+        sendJson(200, { ok: true, path: targetPath, bytes, sha256: hash.digest('hex') });
+      } catch (e) {
+        await fs.rm(tmp, { force: true }).catch(() => {});
+        sendJson(400, { error: e?.message || String(e) });
+      }
       return;
     }
     if (url.pathname === '/health' && req.method === 'GET') {
@@ -1098,6 +1174,8 @@ export function createBridgeServer(overrides = {}, runtime = {}) {
     }
   });
   server.bridgeConfig = cfg;
+  server.requestTimeout = 0;
+  server.timeout = 0;
   return { server, cfg, handleRpc, tsnetMobile };
 }
 
