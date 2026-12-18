@@ -34,6 +34,7 @@ export interface EndBrief {
   online?: boolean;
   mcpConfigured?: boolean;
   mcpStatus?: string;
+  mcpRemoteOnly?: boolean;
   tsnetMobile?: TsnetMobileStatus | null;
   probe?: EnvironmentProbe | null;
 }

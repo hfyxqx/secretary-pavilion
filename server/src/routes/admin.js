@@ -240,6 +240,7 @@ export async function adminRoutes(req, res, url) {
       online: now - (Number(e.lastSeen) || 0) < 90000,
       mcpConfigured: statusById.has(id),
       mcpStatus: statusById.get(id)?.status || '',
+      mcpRemoteOnly: statusById.get(id)?.bridgeHealth?.remoteOnly === true,
       tsnetMobile: statusById.get(id)?.tsnetMobile || null,
       probe: statusById.get(id)?.probe || null,
     }));
@@ -342,6 +343,38 @@ export async function adminRoutes(req, res, url) {
     const deliver = await import('../skills/deliver.js');
     const drained = await deliver.drainPendingDeliveries().catch(() => []);
     sendJSON(res, 200, { ok: true, hands, drained });
+    return true;
+  }
+  if (url.pathname === '/v1/admin/mcp-hands/update-bridge' && req.method === 'POST') {
+    const body = await readJSON(req).catch(() => ({}));
+    const endId = String(body.endId || '').trim();
+    if (!endId) {
+      sendError(res, 400, '缺少 endId', 'invalid_request_error');
+      return true;
+    }
+    try {
+      const mcp = await import('../mcpHands.js');
+      const out = await mcp.updateBridgeComponent(endId);
+      sendJSON(res, 200, out);
+    } catch (e) {
+      sendJSON(res, 200, { ok: false, error: e instanceof Error ? e.message : String(e) });
+    }
+    return true;
+  }
+  if (url.pathname === '/v1/admin/mcp-hands/uninstall-bridge' && req.method === 'POST') {
+    const body = await readJSON(req).catch(() => ({}));
+    const endId = String(body.endId || '').trim();
+    if (!endId) {
+      sendError(res, 400, '缺少 endId', 'invalid_request_error');
+      return true;
+    }
+    try {
+      const mcp = await import('../mcpHands.js');
+      const out = await mcp.uninstallBridgeComponent(endId);
+      sendJSON(res, 200, out);
+    } catch (e) {
+      sendJSON(res, 200, { ok: false, error: e instanceof Error ? e.message : String(e) });
+    }
     return true;
   }
   if (url.pathname === '/v1/admin/mcp-hands/apply-connection' && req.method === 'POST') {

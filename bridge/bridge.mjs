@@ -30,6 +30,8 @@ const DEFAULTS = {
   skillsDir: '',
   roots: [],
   allowExec: true,
+  // 远程助手只保留消息与传文件时置 true：关闭全部 MCP 工具与后续桥接功能，/fs/raw 与隧道继续工作
+  remoteOnly: false,
   execTimeoutMs: 60000,
   cwd: '',
   // 自动改写 agent 模型配置的适配器（如 Hermes 的 config.yaml）；空由 agent 类型推断/不支持
@@ -126,6 +128,7 @@ export function resolveConfig(overrides = {}, opts = {}) {
   cfg.port = Number(cfg.port) || 8765;
   cfg.execTimeoutMs = Math.max(1000, Number(cfg.execTimeoutMs) || 60000);
   cfg.allowExec = cfg.allowExec !== false;
+  cfg.remoteOnly = cfg.remoteOnly === true;
   return cfg;
 }
 
@@ -150,6 +153,7 @@ function nodeError(e) {
 }
 
 export function toolDefs(cfg) {
+  if (cfg && cfg.remoteOnly === true) return [];
   const defs = [
     {
       name: 'hand_info',
@@ -1050,6 +1054,18 @@ export function createBridgeServer(overrides = {}, runtime = {}) {
     };
   }
 
+  async function persistConfigPatch(patch = {}) {
+    if (!runtime.configPath) return;
+    try {
+      const raw = JSON.parse(await fs.readFile(runtime.configPath, 'utf8'));
+      const next = { ...raw, ...patch };
+      await atomicWriteFile(runtime.configPath, `${JSON.stringify(next, null, 2)}
+`);
+    } catch {
+      // 配置落盘失败不影响本次运行
+    }
+  }
+
   async function handleRpc(msg) {
     if (!msg || typeof msg !== 'object' || msg.jsonrpc !== '2.0' || typeof msg.method !== 'string') {
       return rpcError(msg?.id, -32600, 'Invalid Request');
@@ -1071,6 +1087,7 @@ export function createBridgeServer(overrides = {}, runtime = {}) {
     if (method === 'resources/list') return rpcResult(id, { resources: [] });
     if (method === 'prompts/list') return rpcResult(id, { prompts: [] });
     if (method === 'tools/call') {
+      if (cfg.remoteOnly === true) return rpcResult(id, toolError('桥接部件已卸载（仅保留远程消息与传文件）'));
       const name = String(params?.name || '');
       const defs = toolDefs(cfg);
       if (!defs.some((d) => d.name === name)) return rpcResult(id, toolError(`未知工具: ${name}`));
@@ -1106,6 +1123,65 @@ export function createBridgeServer(overrides = {}, runtime = {}) {
     const auth = String(req.headers.authorization || '');
     if (auth !== `Bearer ${cfg.token}`) {
       sendJson(401, { error: 'unauthorized' });
+      return;
+    }
+    if (url.pathname === '/bridge-component/uninstall' && req.method === 'POST') {
+      cfg.remoteOnly = true;
+      await persistConfigPatch({ remoteOnly: true });
+      sendJson(200, { ok: true, remoteOnly: true });
+      return;
+    }
+    if (url.pathname === '/bridge-component/update' && req.method === 'POST') {
+      let raw = '';
+      let tooBig = false;
+      for await (const chunk of req) {
+        raw += chunk;
+        if (raw.length > 4 * 1024 * 1024) {
+          tooBig = true;
+          break;
+        }
+      }
+      if (tooBig) {
+        sendJson(413, { error: 'payload too large' });
+        return;
+      }
+      let body = {};
+      try {
+        body = JSON.parse(raw || '{}');
+      } catch {
+        sendJson(400, { error: 'invalid json' });
+        return;
+      }
+      const content = String(body?.content || '');
+      if (content.length < 500 || !content.includes('sp-bridge')) {
+        sendJson(400, { error: 'invalid bridge source' });
+        return;
+      }
+      const scriptPath = runtime.selfPath ? path.resolve(runtime.selfPath) : '';
+      if (!scriptPath) {
+        sendJson(400, { error: 'bridge self path unknown' });
+        return;
+      }
+      try {
+        const before = await fs.readFile(scriptPath, 'utf8').catch(() => null);
+        let backup = '';
+        const changed = before !== content;
+        if (changed && before !== null) {
+          backup = `${scriptPath}.bak-${Date.now()}`;
+          await fs.writeFile(backup, before, 'utf8').catch(() => {});
+        }
+        if (changed) {
+          const tmp = `${scriptPath}.${process.pid}.${Date.now()}.tmp`;
+          await fs.writeFile(tmp, content, 'utf8');
+          await fs.chmod(tmp, 0o755).catch(() => {});
+          await fs.rename(tmp, scriptPath);
+        }
+        cfg.remoteOnly = false;
+        await persistConfigPatch({ remoteOnly: false });
+        sendJson(200, { ok: true, remoteOnly: false, updated: changed, backup, restartRequired: changed });
+      } catch (e) {
+        sendJson(500, { error: e?.message || String(e) });
+      }
       return;
     }
     if (url.pathname === '/fs/raw' && (req.method === 'GET' || req.method === 'PUT' || req.method === 'HEAD')) {
@@ -1271,7 +1347,7 @@ export function createBridgeServer(overrides = {}, runtime = {}) {
       return;
     }
     if (url.pathname === '/health' && req.method === 'GET') {
-      sendJson(200, { ok: true, id: cfg.id, name: cfg.name, agent: cfg.agent, platform: process.platform, skillsDir: cfg.skillsDir, roots: cfg.roots, skillsDirWarning: cfg.skillsDirWarning || '', allowExec: cfg.allowExec, tools: toolDefs(cfg).map((d) => d.name), version: VERSION, tsnetMobile: tsnetMobile.status() });
+      sendJson(200, { ok: true, id: cfg.id, name: cfg.name, agent: cfg.agent, platform: process.platform, skillsDir: cfg.skillsDir, roots: cfg.roots, skillsDirWarning: cfg.skillsDirWarning || '', allowExec: cfg.allowExec, remoteOnly: cfg.remoteOnly === true, tools: toolDefs(cfg).map((d) => d.name), version: VERSION, tsnetMobile: tsnetMobile.status() });
       return;
     }
     if (url.pathname.startsWith('/mcp') && req.method !== 'POST') {
@@ -1426,6 +1502,7 @@ async function main() {
   const { server, cfg, port, handleRpc, tsnetMobile } = await startBridge(overrides, {
     baseDir,
     ...(cfgPath ? { configPath: path.resolve(cfgPath) } : {}),
+    selfPath: fileURLToPath(import.meta.url),
   });
   let shuttingDown = false;
   const shutdown = (code = 0) => {

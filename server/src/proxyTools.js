@@ -392,13 +392,6 @@ async function runTransfer(v, onProgress) {
   const { fromEnd, toEnd, fromPath, toPath } = v;
   try {
     const mcp = await import('./mcpHands.js');
-    for (const [hand, label] of [
-      [fromEnd, '源手'],
-      [toEnd, '目标手'],
-    ]) {
-      const ping = await mcp.callMcpTool(hand, 'hand_info', {});
-      if (!ping.ok) return { ok: false, error: `${label} ${hand} 未连接：${ping.error || '未知错误'}`, transient: true };
-    }
     const fromEp = mcp.getHandEndpoint(fromEnd);
     const toEp = mcp.getHandEndpoint(toEnd);
     if (!fromEp || !toEp) return { ok: false, error: '找不到手端点配置' };

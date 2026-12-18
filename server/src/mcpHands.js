@@ -1,6 +1,8 @@
 import os from 'node:os';
 import net from 'node:net';
-import { getConfig, updateConfig } from './config.js';
+import fs from 'node:fs';
+import path from 'node:path';
+import { REPO_ROOT, getConfig, updateConfig } from './config.js';
 import { createLogger } from './util.js';
 
 const log = createLogger('mcp');
@@ -697,6 +699,69 @@ export async function applyConnectionViaMcp(endId) {
     return { ok: false, error: `MCP 手 ${id} 的桥接不支持 apply_connection（请重新生成并更新桥接包）` };
   }
   return callMcpTool(id, 'apply_connection', {}, { timeoutMs: 15000 });
+}
+
+/** 经桥接的 HTTP 控制端点（不走 MCP 工具，桥接部件卸载后仍可用）。 */
+async function bridgeControl(endId, pathname, body = {}) {
+  const id = safeId(endId);
+  const ep = getHandEndpoint(id);
+  if (!ep) return { ok: false, error: `找不到手端点配置: ${id}` };
+  let url;
+  try {
+    const u = new URL(ep.url);
+    u.pathname = pathname;
+    u.search = '';
+    url = u;
+  } catch {
+    return { ok: false, error: `桥接地址无效: ${ep.url}` };
+  }
+  try {
+    const res = await fetch(url, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${ep.token}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify(body || {}),
+      signal: AbortSignal.timeout(20000),
+    });
+    const text = await res.text().catch(() => '');
+    let json = null;
+    try {
+      json = JSON.parse(text);
+    } catch {
+      // ignore
+    }
+    if (!res.ok || !json?.ok) {
+      return { ok: false, error: json?.error || `桥接返回 HTTP ${res.status}${text ? `：${text.slice(0, 160)}` : ''}` };
+    }
+    return { ok: true, result: json };
+  } catch (e) {
+    return { ok: false, error: e?.message || String(e) };
+  }
+}
+
+/** 更新远程桥接部件：把本仓库最新的 bridge.mjs 写到目标桥接并恢复全部工具。 */
+export async function updateBridgeComponent(endId) {
+  const id = safeId(endId);
+  let content = '';
+  try {
+    content = fs.readFileSync(path.join(REPO_ROOT, 'bridge', 'bridge.mjs'), 'utf8');
+  } catch (e) {
+    return { ok: false, error: `读取本机桥接脚本失败：${e?.message || e}` };
+  }
+  const out = await bridgeControl(id, '/bridge-component/update', { content });
+  if (!out.ok) return out;
+  const spec = specById(id);
+  if (spec) await connectHand(spec).catch(() => {});
+  return { ok: true, result: out.result, hands: getMcpHandsStatus() };
+}
+
+/** 卸载远程桥接部件：只保留远程消息（隧道）与传文件（/fs/raw），关闭 MCP 工具与后续桥接功能。 */
+export async function uninstallBridgeComponent(endId) {
+  const id = safeId(endId);
+  const out = await bridgeControl(id, '/bridge-component/uninstall', {});
+  if (!out.ok) return out;
+  const spec = specById(id);
+  if (spec) await connectHand(spec).catch(() => {});
+  return { ok: true, result: out.result, hands: getMcpHandsStatus() };
 }
 
 export function mcpHasInstallSkill(endId) {

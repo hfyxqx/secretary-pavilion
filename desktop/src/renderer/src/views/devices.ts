@@ -34,6 +34,7 @@ interface EndInfo {
 interface BridgeState {
   configured: boolean;
   status: string;
+  remoteOnly: boolean;
   tsnetMobile?: TsnetMobileStatus | null;
   probe?: EnvironmentProbe | null;
 }
@@ -80,6 +81,7 @@ function stateKey(s: ProxyState, bridgeMap: Map<string, BridgeState>): string {
       fmtTime(info.lastSeen),
       bridgeMap.get(id)?.configured || false,
       bridgeMap.get(id)?.status || '',
+      bridgeMap.get(id)?.remoteOnly || false,
       bridgeMap.get(id)?.tsnetMobile?.state || '',
       bridgeMap.get(id)?.tsnetMobile?.authUrl || '',
       bridgeMap.get(id)?.probe?.platformKey || '',
@@ -255,10 +257,17 @@ function build(s: ProxyState, bridgeMap: Map<string, BridgeState>, onBridgeChang
 
     const b = bridgeMap.get(id);
     const status = b?.status || '';
+    const remoteOnly = Boolean(b?.remoteOnly);
     const bridgeCell = el('div', { class: 'row', style: 'align-items:center;gap:6px;flex-wrap:wrap' });
-    bridgeCell.appendChild(
-      status === 'connected' ? pill('桥接已连接', 'ok') : b?.configured ? pill('桥接未连上', 'warn') : pill('未装桥接', 'off'),
-    );
+    const bridgePill = remoteOnly
+      ? pill('桥接部件已卸载', 'warn')
+      : status === 'connected'
+        ? pill('桥接已连接', 'ok')
+        : b?.configured
+          ? pill('桥接未连上', 'warn')
+          : pill('未装桥接', 'off');
+    if (remoteOnly) bridgePill.title = '桥接部件已卸载：远程仅保留发消息与传文件，调用工具和后续功能不可用';
+    bridgeCell.appendChild(bridgePill);
     const tm = b?.tsnetMobile;
     if (tm?.enabled) {
       const tmPill = tm.ready
@@ -292,7 +301,7 @@ function build(s: ProxyState, bridgeMap: Map<string, BridgeState>, onBridgeChang
     reqBtn.style.fontSize = '11.5px';
     reqBtn.style.padding = '2px 8px';
     actionCell.appendChild(reqBtn);
-    if (status === 'connected') {
+    if (status === 'connected' && !remoteOnly) {
       const pushBtn = button('推送远程助手', 'ghost', () =>
         void openPushHelper(id, String(info.name || id), b?.probe || null, onBridgeChanged),
       );
@@ -317,6 +326,50 @@ function build(s: ProxyState, bridgeMap: Map<string, BridgeState>, onBridgeChang
       applyBtn.style.fontSize = '11.5px';
       applyBtn.style.padding = '2px 8px';
       actionCell.appendChild(applyBtn);
+    }
+    if (b?.configured) {
+      const updateBridgeBtn = button('更新桥接部件', 'ghost', async () => {
+        setLoading(updateBridgeBtn, '更新中…');
+        const r = await api<{ ok?: boolean; error?: string; result?: { updated?: boolean; restartRequired?: boolean } }>(
+          '/v1/admin/mcp-hands/update-bridge',
+          'POST',
+          { endId: id },
+        );
+        setLoading(updateBridgeBtn, null);
+        if (r.ok && r.data?.ok) {
+          toast(r.data.result?.restartRequired ? '已更新桥接部件（新脚本将在桥接重启后完全生效）' : '桥接部件已是最新并已恢复工具');
+          onBridgeChanged();
+        } else {
+          toast(r.data?.error || r.error || '更新桥接部件失败', { error: true });
+        }
+      });
+      updateBridgeBtn.style.fontSize = '11.5px';
+      updateBridgeBtn.style.padding = '2px 8px';
+      actionCell.appendChild(updateBridgeBtn);
+      if (!remoteOnly) {
+        const uninstallBridgeBtn = button('卸载桥接部件', 'ghost', async () => {
+          const ok = await modal({
+            title: `卸载 ${info.name || id} 的桥接部件？`,
+            body: '卸载后远程仅保留发消息与传文件；调用工具以及以后更新的其他功能都不能用。以后随时可点「更新桥接部件」重新装回。',
+            confirmLabel: '卸载桥接部件',
+            cancelLabel: '取消',
+            danger: true,
+          });
+          if (!ok) return;
+          setLoading(uninstallBridgeBtn, '卸载中…');
+          const r = await api<{ ok?: boolean; error?: string }>('/v1/admin/mcp-hands/uninstall-bridge', 'POST', { endId: id });
+          setLoading(uninstallBridgeBtn, null);
+          if (r.ok && r.data?.ok) {
+            toast('已卸载桥接部件：远程仅保留消息与传文件');
+            onBridgeChanged();
+          } else {
+            toast(r.data?.error || r.error || '卸载桥接部件失败', { error: true });
+          }
+        });
+        uninstallBridgeBtn.style.fontSize = '11.5px';
+        uninstallBridgeBtn.style.padding = '2px 8px';
+        actionCell.appendChild(uninstallBridgeBtn);
+      }
     }
 
     return [
@@ -395,6 +448,7 @@ export async function renderDevices(host: HTMLElement, opts?: { file?: string; s
       next.set(e.id, {
         configured: Boolean(e.mcpConfigured),
         status: String(e.mcpStatus || ''),
+        remoteOnly: Boolean(e.mcpRemoteOnly),
         tsnetMobile: e.tsnetMobile || null,
         probe: e.probe || null,
       });
