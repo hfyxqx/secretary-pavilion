@@ -106,3 +106,18 @@ test('普通连接口令：每 agent 一个专属口令、一一对应，并绑�
     await mock.close();
   }
 });
+
+test('ensureAgentPorts：每个 agent 分配独立的桥接口/手机助手口/电脑侧 tailnet 转发口', async () => {
+  await loadTempConfig(dataDir);
+  const tokens = await import('../src/agentTokens.js');
+  await tokens.ensureAgentToken({ id: 'dsh-go', name: 'DSH Go' });
+  await tokens.ensureAgentToken({ id: 'operit', name: 'Operit' });
+  const a = await tokens.ensureAgentPorts('dsh-go');
+  const b = await tokens.ensureAgentPorts('operit');
+  assert.ok(a.forwardPort >= 1024);
+  assert.ok(b.forwardPort >= 1024);
+  assert.notEqual(a.forwardPort, b.forwardPort);
+  assert.notEqual(a.forwardPort, a.bridgePort);
+  assert.notEqual(a.forwardPort, a.mobilePort);
+  assert.deepEqual(await tokens.ensureAgentPorts('dsh-go'), a, '重复分配端口应保持稳定');
+});

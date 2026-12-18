@@ -307,14 +307,15 @@ export async function adminRoutes(req, res, url) {
       const guide = await mcpSetup.buildGuide(String(body.endId || ''));
       const cfg = getConfig();
       const list = Array.isArray(cfg.mcpHands) ? cfg.mcpHands.slice() : [];
+      const idx = list.findIndex((x) => x && String(x.id || '').toLowerCase() === guide.endId);
       const next = {
+        ...(idx >= 0 && list[idx] && typeof list[idx] === 'object' ? list[idx] : {}),
         id: guide.endId,
         name: guide.name,
         url: String(body.url || guide.suggestedUrl),
         token: guide.config.token,
         enabled: true,
       };
-      const idx = list.findIndex((x) => x && String(x.id || '').toLowerCase() === guide.endId);
       if (idx >= 0) list[idx] = next;
       else list.push(next);
       await updateConfig({ mcpHands: list });

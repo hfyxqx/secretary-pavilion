@@ -694,7 +694,14 @@ export function createTsnetMobileSupervisor(cfg, deps = {}) {
   let backoff = restartDelayMs;
 
   function status() {
-    return { ...st, enabled: tm.enabled === true, ready: st.state === 'ready' || st.state === 'reused' };
+    return {
+      ...st,
+      enabled: tm.enabled === true,
+      remoteHost: tm.remoteHost || '',
+      remotePort: Number(tm.remotePort) || 18787,
+      localPort: Number(tm.localPort) || 18787,
+      ready: st.state === 'ready' || st.state === 'reused',
+    };
   }
 
   function setError(message) {
@@ -760,6 +767,7 @@ export function createTsnetMobileSupervisor(cfg, deps = {}) {
       setError(`找不到手机侧 tsnet 助手: ${tm.binary}`);
       return;
     }
+    const bridgePort = Math.max(1, Number(cfg.port) || 8765);
     const env = {
       ...process.env,
       TSNET_MODE: 'client',
@@ -769,6 +777,8 @@ export function createTsnetMobileSupervisor(cfg, deps = {}) {
       TSNET_REMOTE_PORT: String(tm.remotePort),
       TSNET_LOCAL_HOST: tm.localHost,
       TSNET_LOCAL_PORT: String(tm.localPort),
+      TSNET_REVERSE_PORT: String(bridgePort),
+      TSNET_REVERSE_TARGET: `127.0.0.1:${bridgePort}`,
       TSNET_EXIT_ON_STDIN_EOF: '1',
     };
     if (tm.authKey) env.TS_AUTHKEY = tm.authKey;

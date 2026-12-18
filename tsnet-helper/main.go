@@ -132,6 +132,10 @@ func runExpose(ctx context.Context, s *tsnet.Server, info map[string]string) {
 	}
 	defer ln.Close()
 
+	if fwdFile := strings.TrimSpace(os.Getenv("TSNET_FORWARDS_FILE")); fwdFile != "" {
+		go serveForwards(ctx, s, fwdFile)
+	}
+
 	b, _ := json.Marshal(info)
 	emit("READY:" + string(b))
 
@@ -147,6 +151,101 @@ func runExpose(ctx context.Context, s *tsnet.Server, info map[string]string) {
 
 	log.Printf("tsnet bridge ready: tailnet :%s -> %s", listenPort, target)
 	waitStop(ctx)
+}
+
+type forwardSpec struct {
+	Listen string `json:"listen"`
+	Target string `json:"target"`
+}
+
+// serveForwards watches a JSON file and exposes local listeners that dial peers inside the tailnet.
+func serveForwards(ctx context.Context, s *tsnet.Server, file string) {
+	type fwd struct {
+		ln     net.Listener
+		target string
+	}
+	active := map[string]*fwd{}
+	defer func() {
+		for _, f := range active {
+			_ = f.ln.Close()
+		}
+	}()
+	for {
+		if data, err := os.ReadFile(file); err == nil {
+			var specs []forwardSpec
+			if err := json.Unmarshal(data, &specs); err == nil {
+				desired := map[string]string{}
+				for _, sp := range specs {
+					if sp.Listen != "" && sp.Target != "" {
+						desired[sp.Listen] = sp.Target
+					}
+				}
+				for k, f := range active {
+					if _, ok := desired[k]; !ok {
+						_ = f.ln.Close()
+						delete(active, k)
+					}
+				}
+				for listen, target := range desired {
+					if _, ok := active[listen]; ok {
+						continue
+					}
+					ln, err := net.Listen("tcp", listen)
+					if err != nil {
+						log.Printf("forward listen %s failed: %v", listen, err)
+						continue
+					}
+					active[listen] = &fwd{ln: ln, target: target}
+					log.Printf("forward ready: %s -> tailnet %s", listen, target)
+					go func(ln net.Listener, target string) {
+						for {
+							conn, err := ln.Accept()
+							if err != nil {
+								return
+							}
+							go dialTailnet(ctx, s, conn, target)
+						}
+					}(ln, target)
+				}
+			}
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(2 * time.Second):
+		}
+	}
+}
+
+func dialTailnet(ctx context.Context, s *tsnet.Server, in net.Conn, target string) {
+	defer in.Close()
+	dctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	out, err := s.Dial(dctx, "tcp", target)
+	if err != nil {
+		log.Printf("forward dial %s failed: %v", target, err)
+		return
+	}
+	defer out.Close()
+	pipe(in, out)
+}
+
+func startReverseTunnel(s *tsnet.Server, port, target string) {
+	ln, err := s.Listen("tcp", ":"+port)
+	if err != nil {
+		log.Printf("reverse tunnel listen :%s failed: %v", port, err)
+		return
+	}
+	log.Printf("reverse tunnel ready: tailnet :%s -> %s", port, target)
+	go func() {
+		for {
+			conn, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			go bridge(conn, target)
+		}
+	}()
 }
 
 func runClient(ctx context.Context, s *tsnet.Server, info map[string]string) {
@@ -167,6 +266,11 @@ func runClient(ctx context.Context, s *tsnet.Server, info map[string]string) {
 		os.Exit(1)
 	}
 	defer ln.Close()
+
+	if rp := strings.TrimSpace(os.Getenv("TSNET_REVERSE_PORT")); rp != "" {
+		rt := envOr("TSNET_REVERSE_TARGET", "127.0.0.1:"+rp)
+		startReverseTunnel(s, rp, rt)
+	}
 
 	b, _ := json.Marshal(info)
 	emit("READY:" + string(b))

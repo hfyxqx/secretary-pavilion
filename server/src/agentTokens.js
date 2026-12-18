@@ -64,7 +64,7 @@ export async function ensureAgentToken({ id, name = '' } = {}) {
   });
 }
 
-/** 为每个 agent 分配独立的桥接端口与手机侧助手本地端口（同机多 agent 各用各的，不共用）。 */
+/** 为每个 agent 分配独立的桥接端口、手机侧助手本地端口与电脑侧 tailnet 转发端口（同机多 agent 各用各的，不共用）。 */
 export async function ensureAgentPorts(id) {
   return withLock(async () => {
     const agentId = cleanAgentId(id);
@@ -74,6 +74,7 @@ export async function ensureAgentPorts(id) {
     const others = Object.entries(map).filter(([k]) => k !== agentId).map(([, r]) => r || {});
     const usedBridge = new Set(others.map((r) => Number(r.bridgePort)).filter((n) => Number.isInteger(n) && n > 0));
     const usedMobile = new Set(others.map((r) => Number(r.mobilePort)).filter((n) => Number.isInteger(n) && n > 0));
+    const usedForward = new Set(others.map((r) => Number(r.forwardPort)).filter((n) => Number.isInteger(n) && n > 0));
     let changed = false;
     if (!Number.isInteger(rec.bridgePort) || rec.bridgePort < 1024 || usedBridge.has(rec.bridgePort)) {
       let port = 8765;
@@ -92,8 +93,20 @@ export async function ensureAgentPorts(id) {
       rec.mobilePort = port;
       changed = true;
     }
+    if (
+      !Number.isInteger(rec.forwardPort) ||
+      rec.forwardPort < 1024 ||
+      usedForward.has(rec.forwardPort) ||
+      rec.forwardPort === rec.bridgePort ||
+      rec.forwardPort === rec.mobilePort
+    ) {
+      let port = 19787;
+      while (usedForward.has(port) || port === rec.bridgePort || port === rec.mobilePort) port += 1;
+      rec.forwardPort = port;
+      changed = true;
+    }
     if (changed) await saveAgentTokens(map);
-    return { bridgePort: rec.bridgePort, mobilePort: rec.mobilePort };
+    return { bridgePort: rec.bridgePort, mobilePort: rec.mobilePort, forwardPort: rec.forwardPort };
   });
 }
 

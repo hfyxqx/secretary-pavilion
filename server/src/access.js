@@ -9,6 +9,7 @@ const log = createLogger('access');
 const TOOLS_DIR = path.join(REPO_ROOT, 'tools');
 const TSNET_EXE = path.join(TOOLS_DIR, 'secretary-pavilion-tsnet.exe');
 const TSNET_DIR = path.join(DATA_DIR, 'tsnet');
+const TSNET_FORWARDS_FILE = path.join(TSNET_DIR, 'forwards.json');
 const CLOUDFLARED_EXE = path.join(TOOLS_DIR, 'cloudflared.exe');
 const ACCESS_FILE = path.join(DATA_DIR, 'access.json');
 const CLOUDFLARED_FILE = 'cloudflared-windows-amd64.exe';
@@ -117,6 +118,24 @@ export function ensureHelperBuild() {
   return { built: false, building: true };
 }
 
+/** 把配置里带 tailnet 信息的 MCP 手写成电脑侧 tsnet 助手的本地转发表（本机口 -> 对端 tailnet 主机:端口）。 */
+export async function syncTsnetForwards() {
+  const cfg = getConfig();
+  const list = Array.isArray(cfg.mcpHands) ? cfg.mcpHands : [];
+  const forwards = [];
+  for (const h of list) {
+    if (!h || typeof h !== 'object' || h.enabled === false) continue;
+    const host = String(h.tailnetHost || '').trim();
+    const port = Number(h.tailnetPort);
+    const localPort = Number(h.forwardPort);
+    if (!host || !Number.isInteger(port) || port < 1 || !Number.isInteger(localPort) || localPort < 1024) continue;
+    forwards.push({ listen: `127.0.0.1:${localPort}`, target: `${host}:${port}` });
+  }
+  fs.mkdirSync(TSNET_DIR, { recursive: true });
+  await atomicWrite(TSNET_FORWARDS_FILE, `${JSON.stringify(forwards, null, 2)}\n`);
+  return forwards;
+}
+
 export async function enableTsnet({ authKey } = {}) {
   requireToken();
   if (!fs.existsSync(TSNET_EXE)) {
@@ -125,6 +144,7 @@ export async function enableTsnet({ authKey } = {}) {
   }
   await disableTsnet({ silent: true });
   fs.mkdirSync(TSNET_DIR, { recursive: true });
+  await syncTsnetForwards().catch(() => {});
   tsnet.state = 'starting';
   tsnet.error = '';
   tsnet.authUrl = '';
@@ -139,6 +159,7 @@ export async function enableTsnet({ authKey } = {}) {
       TSNET_DIR,
       TSNET_TARGET: `127.0.0.1:${getConfig().port}`,
       TSNET_PORT: String(getConfig().port),
+      TSNET_FORWARDS_FILE,
       ...(authKey ? { TS_AUTHKEY: authKey } : {}),
     },
     stdio: ['ignore', 'pipe', 'pipe'],

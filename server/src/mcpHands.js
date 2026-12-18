@@ -1,4 +1,4 @@
-import { getConfig } from './config.js';
+import { getConfig, updateConfig } from './config.js';
 import { createLogger } from './util.js';
 
 const log = createLogger('mcp');
@@ -29,12 +29,24 @@ function configuredHands() {
   for (const raw of list) {
     if (!raw || typeof raw !== 'object' || raw.enabled === false) continue;
     const id = safeId(raw.id);
-    if (!id || seen.has(id) || !raw.url) continue;
+    if (!id || seen.has(id)) continue;
+    const urls = [];
+    for (const cand of [raw.url, raw.remoteUrl]) {
+      if (!String(cand || '').trim()) continue;
+      try {
+        const u = handUrl(cand);
+        if (!urls.includes(u)) urls.push(u);
+      } catch {
+        // ignore malformed url
+      }
+    }
+    if (!urls.length) continue;
     seen.add(id);
     out.push({
       id,
       name: String(raw.name || id),
-      url: handUrl(raw.url),
+      url: urls[0],
+      urls,
       token: String(raw.token || ''),
       timeoutMs: Math.max(1000, Number(raw.timeoutMs) || 0),
     });
@@ -86,6 +98,7 @@ async function rpc(entry, spec, method, params, { timeoutMs = 8000, notification
   const body = { jsonrpc: '2.0', method };
   if (!notification) body.id = id;
   if (params !== undefined) body.params = params;
+  const url = entry?.activeUrl || spec.url;
   const headers = {
     'Content-Type': 'application/json',
     Accept: 'application/json, text/event-stream',
@@ -96,7 +109,7 @@ async function rpc(entry, spec, method, params, { timeoutMs = 8000, notification
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   let res;
   try {
-    res = await fetch(spec.url, {
+    res = await fetch(url, {
       method: 'POST',
       headers,
       body: JSON.stringify(body),
@@ -136,9 +149,9 @@ async function rpc(entry, spec, method, params, { timeoutMs = 8000, notification
   }
 }
 
-async function fetchBridgeHealth(spec) {
+async function fetchBridgeHealth(spec, urlOverride) {
   try {
-    const u = new URL(spec.url);
+    const u = new URL(urlOverride || spec.url);
     u.pathname = '/health';
     u.search = '';
     const controller = new AbortController();
@@ -165,7 +178,7 @@ export async function refreshBridgeHealths() {
     configuredHands().map(async (spec) => {
       const h = hands.get(spec.id);
       if (!h || h.status !== 'connected') return;
-      const health = await fetchBridgeHealth(spec);
+      const health = await fetchBridgeHealth(spec, h.activeUrl || spec.url);
       if (health) h.bridgeHealth = health;
     }),
   );
@@ -178,38 +191,45 @@ export async function connectHand(spec) {
   cur.status = 'connecting';
   cur.lastError = '';
   hands.set(id, cur);
-  try {
-    const init = await rpc(cur, spec, 'initialize', {
-      protocolVersion: '2025-03-26',
-      capabilities: {},
-      clientInfo: { name: 'secretary-pavilion', version: '1.0.0' },
-    }, { timeoutMs: Math.min(4000, rpcTimeout(spec)) });
-    await rpc(cur, spec, 'notifications/initialized', undefined, { notification: true, timeoutMs: 4000 }).catch(() => {});
-    const listed = await rpc(cur, spec, 'tools/list', {}, { timeoutMs: 8000 });
-    const tools = (Array.isArray(listed?.tools) ? listed.tools : [])
-      .filter((t) => t && typeof t.name === 'string' && t.name.trim())
-      .map((t) => ({
-        name: String(t.name).trim(),
-        description: String(t.description || ''),
-        inputSchema: t.inputSchema && typeof t.inputSchema === 'object' ? t.inputSchema : { type: 'object', properties: {} },
-      }));
-    cur.tools = tools;
-    cur.toolMap = new Map(tools.map((t) => [t.name, t]));
-    cur.serverInfo = init?.serverInfo || null;
-    cur.bridgeHealth = await fetchBridgeHealth(spec);
-    cur.status = 'connected';
-    cur.connectedAt = Date.now();
-    cur.lastError = '';
-    log.info(`MCP 手 ${id} 已连接（${tools.length} 个工具）${cur.serverInfo?.name ? ` · ${cur.serverInfo.name}` : ''}`);
-    return { ok: true, tools: tools.length };
-  } catch (e) {
-    cur.status = 'offline';
-    cur.tools = [];
-    cur.toolMap = new Map();
-    cur.lastError = e.message;
-    log.warn(`MCP 手 ${id} 连接失败: ${e.message}`);
-    return { ok: false, error: e.message };
+  const urls = Array.isArray(spec.urls) && spec.urls.length ? spec.urls : [spec.url];
+  let lastErr = '';
+  for (const url of urls) {
+    cur.activeUrl = url;
+    cur.sessionId = '';
+    try {
+      const init = await rpc(cur, spec, 'initialize', {
+        protocolVersion: '2025-03-26',
+        capabilities: {},
+        clientInfo: { name: 'secretary-pavilion', version: '1.0.0' },
+      }, { timeoutMs: Math.min(4000, rpcTimeout(spec)) });
+      await rpc(cur, spec, 'notifications/initialized', undefined, { notification: true, timeoutMs: 4000 }).catch(() => {});
+      const listed = await rpc(cur, spec, 'tools/list', {}, { timeoutMs: 8000 });
+      const tools = (Array.isArray(listed?.tools) ? listed.tools : [])
+        .filter((t) => t && typeof t.name === 'string' && t.name.trim())
+        .map((t) => ({
+          name: String(t.name).trim(),
+          description: String(t.description || ''),
+          inputSchema: t.inputSchema && typeof t.inputSchema === 'object' ? t.inputSchema : { type: 'object', properties: {} },
+        }));
+      cur.tools = tools;
+      cur.toolMap = new Map(tools.map((t) => [t.name, t]));
+      cur.serverInfo = init?.serverInfo || null;
+      cur.bridgeHealth = await fetchBridgeHealth(spec, url);
+      cur.status = 'connected';
+      cur.connectedAt = Date.now();
+      cur.lastError = '';
+      log.info(`MCP 手 ${id} 已连接（${tools.length} 个工具）${cur.serverInfo?.name ? ` · ${cur.serverInfo.name}` : ''}`);
+      return { ok: true, tools: tools.length };
+    } catch (e) {
+      lastErr = e.message;
+    }
   }
+  cur.status = 'offline';
+  cur.tools = [];
+  cur.toolMap = new Map();
+  cur.lastError = lastErr || '连接失败';
+  log.warn(`MCP 手 ${id} 连接失败: ${cur.lastError}`);
+  return { ok: false, error: cur.lastError };
 }
 
 async function ensureConnected(handId) {
@@ -267,7 +287,7 @@ export function getMcpHandsStatus() {
     return {
       id: spec.id,
       name: spec.name,
-      url: spec.url,
+      url: h?.activeUrl || spec.url,
       status: h?.status || 'offline',
       toolCount: h?.tools?.length || 0,
       tools: (h?.tools || []).map((t) => t.name),
@@ -346,20 +366,40 @@ export async function pushHelper(endId, { writeConfig = false } = {}) {
   const remotePort = Number(cfg.port) || 18787;
   const agentTokens = await import('./agentTokens.js');
   const rec = await agentTokens.ensureAgentToken({ id });
-  const { mobilePort } = await agentTokens.ensureAgentPorts(id);
+  const { bridgePort, mobilePort, forwardPort } = await agentTokens.ensureAgentPorts(id);
   const lan = mcpSetup.lanAddress();
+  const hostname = `sp-${id}`.slice(0, 63);
   const url = `http://${lan}:${remotePort}/v1/mcp-bridge/helper?end=${encodeURIComponent(id)}&token=${encodeURIComponent(rec.token)}&platform=${encodeURIComponent(platformKey)}`;
   const call = await callMcpTool(
     id,
     'install_remote_helper',
-    { url, remoteHost, remotePort, localPort: mobilePort, hostname: `sp-${id}`.slice(0, 63), adapter },
+    { url, remoteHost, remotePort, localPort: mobilePort, hostname, adapter },
     { timeoutMs: 120000 },
   );
   if (!call.ok) return call;
+  await saveTailnetForward(id, { hostname, bridgePort, forwardPort });
   return {
     ...call,
-    result: { ...(call.result || {}), platformKey, adapter, writeConfig: Boolean(adapter), localPort: mobilePort },
+    result: { ...(call.result || {}), platformKey, adapter, writeConfig: Boolean(adapter), localPort: mobilePort, forwardPort },
   };
+}
+
+/** 记录该手的 tailnet 反向转发信息，并同步到电脑侧 tsnet 助手的转发表。 */
+async function saveTailnetForward(id, { hostname, bridgePort, forwardPort }) {
+  const cfg = getConfig();
+  const list = Array.isArray(cfg.mcpHands) ? cfg.mcpHands.slice() : [];
+  const idx = list.findIndex((x) => x && safeId(x.id) === id);
+  if (idx < 0) return;
+  list[idx] = {
+    ...list[idx],
+    tailnetHost: hostname,
+    tailnetPort: bridgePort,
+    forwardPort,
+    remoteUrl: `http://127.0.0.1:${forwardPort}/mcp`,
+  };
+  await updateConfig({ mcpHands: list });
+  const access = await import('./access.js');
+  await access.syncTsnetForwards().catch(() => {});
 }
 
 export function mcpToolDefs({ allowed = null } = {}) {
