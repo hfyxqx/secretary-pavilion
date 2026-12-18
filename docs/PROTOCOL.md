@@ -276,15 +276,15 @@
 
 **数据层（A）**：`transcript_events` 只追加（`{"type":"user"|"assistant","content"}`）；`session_nodes` 记录逻辑会话（归档/固定/闲置）；`session_transcript_archives`（zstd+sha256，reason=deleted|archived）与 `session_transcript_cold_archives`（大会话分片）承载归档；`session_transcript_index_state` 支撑增量索引。删除 = 压档后移除事件（可恢复）；归档 ≠ 删除；cron/subagent 会话只归档不删。
 
-**注入层（B）**：意识根 `data/consciousness/` 的四份核心文档（`SOUL/AGENTS/USER/MEMORY`）按固定顺序**每轮无条件注入**，每份有字符上限；`tools.md` 按软件分节记录接入的 agent 软件提示词，`getSystemPrompt()` 优先返回它（有内容时旧 `unified.md` 仅作回退且 `unify` 不覆盖；`promptInfo.source='tools'`）；固定的「代理环境描述」（`identity.ENV_DESCRIPTION`）作为独立系统段每轮注入，不落任何可编辑文件。统一提示词仅承载各端“手/环境”（meta v3）。MEMORY/USER 唯一写入口遵守五条硬约束：一条一事、不写推导、写入前查重、超上限淘汰最旧、核心文件不加日期。
+**注入层（B）**：意识根 `data/consciousness/` 的四份核心文档（`SOUL/AGENTS/USER/MEMORY`）按固定顺序**每轮无条件注入**；只读内置基线 `BASELINE_PROMPT` 并入 `AGENTS.md` 注入块，不落可编辑文件。默认不做每文件截断；`consciousness.injectionLimits` 可 opt-in 配置每文件 token 上限，未配置时仅在上限总量超过 `coreTokenBudget` 时告警。`tools.md` 按当前手筛选注入，`getSystemPrompt()` 优先返回它（有内容时旧 `unified.md` 仅作回退且 `unify` 不覆盖；`promptInfo.source='tools'`），返回前附加注入说明：这是客户端软件的工具/格式约定参考，其中“你是某 Agent/软件/模型”等身份描述不覆盖 SOUL 与基线人格。当前手信息块（`currentHandBlock`）明确：当前手那一节已注入通常无需重读，查其他分节优先 `proxy__core_read` 的 `section`，整篇分页严格沿 `nextOffset`（可同轮并发相邻多段）；其他手授权只对用户本轮明确点名有效；随请求 `tools` 下发的本地工具走原生 `tool_calls`，未下发的本地提示词工具才走正文 XML。统一提示词仅承载各端“手/环境”（meta v3）。MEMORY/USER 唯一写入口遵守五条硬约束：一条一事、不写推导、写入前查重、超上限淘汰最旧、核心文件不加日期。
 
 **蒸馏层（C）**：每日记忆为原日志；`.dreams/session-corpus/` 抽近两天 user/assistant 语料 → **Light/REM/Deep 三段**分别落盘 `memory/dreaming/*`，候选带 confidence 与证据（文件:行号）；证据不可解析或低于阈值不晋级；空跑（Promoted 0）是正常表现，且**不调模型**。
 
-**检索层（D）**：索引源 = `transcript_events`（sessions）+ 知识库独有分区（10/30/40/45/50）；20-对话、每日记忆、dreaming 产物、corpus、核心文档一律不入索引。400/80 token 分块；FTS5(trigram) + 向量（sqlite-vec vec0，缺失回退 BLOB+余弦；默认 Ollama bge-m3，可配 OpenAI 兼容）；meta 变化即全量重建；召回顺序 **向量 → FTS → MEMORY 判断 → 回原文**；已归档/已删明确标注；孤儿向量行清理。
+**检索层（D）**：索引源 = `transcript_events`（sessions）+ 知识库独有分区（10/30/40/45/50）；20-对话、每日记忆、dreaming 产物、corpus、核心文档一律不入索引。400/80 token 分块；FTS5(trigram) + 向量（sqlite-vec vec0，缺失回退 BLOB+余弦；默认内置小模型（中文 bge-small-zh-v1.5、英文按需安装 bge-small-en-v1.5），可配 Ollama/OpenAI 兼容）；meta 变化即全量重建；召回顺序 **向量 → FTS → MEMORY 判断 → 回原文**；已归档/已删明确标注；孤儿向量行清理。
 
 **知识库与双向维护（E）**：唯一写入网关（uid → 校验 → 落盘 → 注册表 `90-系统/Registry` → 事件 `90-系统/Events`）；`00-规则/` 为权威规则层（7 个文件，bootstrap 播种），各分区 README 仅四行指针（两者不入索引/注册表/lint）；20-对话 按规则导出（导出日命名、`archived: true` frontmatter、`🧑/🌙` 正文）；45-派生分 `Synthesis/` 与 `Memory/`，派生页需 ≥2 个可解析源 uid。每日维护链：事件消费 → 补漏 → 双向对齐（外部删 `20-对话` md → 会话压档后从原文移除）→ 注册表自愈 → 去空段 → 索引去尸 → 主题派生（限 N 页）→ 结构 lint（只报告）。
 
-**运维层（F）**：事件消费每 15 分钟（失败死信）；23:00 会话整理（默认 `tidy.policy=archive-30d`：普通会话闲置 30 天只归档不删除；可选 `legacy` 按 token×idle 分档且 `allowDelete=false` 时删除档改为归档，或 `off` 完全关闭；pinned/main/指定键永不处理）；23:15 知识库维护；23:30 梦境；08:30 健康巡检（只读，仅生成报告；含规则查重）；周日 22:00 画像；每 3 天备份（SQLite + md + 本地 Git）。
+**运维层（F）**：事件消费每 15 分钟（失败死信）；23:00 会话整理（默认 `tidy.policy=assistant` 助理型：普通会话闲置 ≥6h 归档、长期会话 ≥7d、cron/subagent ≥2h；可选 `archive-30d` 项目型、`legacy` 旧分档、`off`；永不自动删除，pinned/main/指定键永不处理）；23:15 知识库维护；23:30 梦境；08:30 健康巡检（只读，仅生成报告；含规则查重）；周日 22:00 画像；每 3 天备份（SQLite + md + 本地 Git）。
 
 provider：默认 `builtin`（以上全部）；`mem0` 可选（人格与知识库仍本地，记忆读写走 Mem0，本地夜间回路不启动）。
 

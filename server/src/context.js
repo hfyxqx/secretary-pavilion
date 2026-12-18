@@ -158,7 +158,7 @@ async function currentHandBlock(endId, handCtx = null, clientToolNames = []) {
   }
   if (nativeTools.length) {
     lines.push(
-      `- 这只手本次请求提供的客户端本地工具（随请求 tools 下发、由客户端在本机直接执行，调用名不加端前缀）：${nativeTools.join('、')}`,
+      `- 这只手本次请求提供的客户端本地工具（已随请求 tools 下发、由客户端在本机直接执行，调用名不加端前缀；这些优先直接发原生 tool_calls）：${nativeTools.join('、')}`,
     );
   }
   if (promptTools.names.length) {
@@ -168,7 +168,7 @@ async function currentHandBlock(endId, handCtx = null, clientToolNames = []) {
     );
     if (promptTools.xml) {
       lines.push(
-        `- 调用方式：直接在回复正文里按 ${label} 的系统提示词约定输出 XML 工具调用——\`<tool name="工具名">\` 换行接 \`<param name="参数名">参数值</param>\` 再 \`</tool>\`；起始标签必须单独起行（前面换行）。${label} 客户端会自动执行这些工具，并把结果作为下一条消息发回来。参数说明见注入的 tools.md 里这只手那一节；不要只说“没有工具”，也不要声称这些工具不能用。`,
+        `- 调用方式：直接在回复正文里按 ${label} 的系统提示词约定输出 XML 工具调用——\`<tool name="工具名">\` 换行接 \`<param name="参数名">参数值</param>\` 再 \`</tool>\`；起始标签必须单独起行（前面换行）。${label} 客户端会自动执行这些工具，并把结果作为下一条消息发回来。${nativeTools.length ? '已在本次请求 tools 里下发的工具直接用原生 tool_calls，不要改用 XML；只有未随 tools 下发的本地工具才走 XML。' : ''}参数说明见注入的 tools.md 里这只手那一节；不要只说“没有工具”，也不要声称这些工具不能用。`,
       );
     } else {
       lines.push(
@@ -183,7 +183,7 @@ async function currentHandBlock(endId, handCtx = null, clientToolNames = []) {
     '- 代理自带工具（proxy__ 前缀）始终可用；需要操作这只手所在设备的文件、终端、界面或网络时，优先调用这只手的本地工具。',
   );
   lines.push(
-    '- 代理上还可能挂着别的手（工具名带别的端 id 前缀，如 `hermes__…`、`operit__…`）：它们不属于当前这只手。只有用户本轮明确点名要操作那台设备时才可使用；普通对话不要调用别的手的工具，更不要拿别的手的 exec/echo 来试错或顶替失败的工具。',
+    '- 代理上还可能挂着别的手（工具名带别的端 id 前缀，如 `hermes__…`、`operit__…`）：它们不属于当前这只手。只有用户本轮明确点名要操作那台设备时才可使用；上一轮点名过不延续到本轮，本轮没点名就只用当前手和代理自带工具。普通对话不要调用别的手的工具，更不要拿别的手的 exec/echo 来试错或顶替失败的工具。',
   );
   const others = hands
     .filter((h) => h && h.id !== id)
@@ -204,7 +204,7 @@ async function currentHandBlock(endId, handCtx = null, clientToolNames = []) {
     '- 如果当前客户端提示词/已激活包提供本地工具（包括 `包名:工具名` 形式，如 `Automatic_ui_base:list_windows`）或 XML 调用约定，它们属于当前这只手的本地工具：用正文里的 XML `<tool name="…">` 让客户端执行，不要发成原生 tool_calls。',
   );
   lines.push(
-    '- tools.md 里可能按软件分了多节（如多个 agent 软件的历史说明）；只有上面写明的软件是当前这只手。回答“我在哪/我是谁/我有什么能力”时以本段和实际可用工具为准，不要把其他软件的名字或路径当成自己当前的环境。要查 tools.md 的其他分节时，用 `proxy__core_read` 传 section（如 section="hermes"）只读那一节，不要整篇翻页。',
+    '- tools.md 里可能按软件分了多节（如多个 agent 软件的历史说明）；当前这只手那一节已随本段上下文注入，通常不必再用 `proxy__core_read` 重读 tools.md。回答“我在哪/我是谁/我有什么能力”时以本段和实际可用工具为准，不要把其他软件的名字或路径当成自己当前的环境。确需查看其他分节时，用 `proxy__core_read` 传 section（如 section="hermes"）只读那一节；确实要整篇分页时，严格沿返回的 `nextOffset` 逐段读取（可同轮并发提交相邻多段），不要自己估算或来回跳 offset。',
   );
   lines.push('- 本段是每轮实时生成的当前能力说明，优先于历史对话消息或记忆里“没有工具 / 工具还没注册”之类的旧说法；直接用上面列出的本地工具即可。');
   return lines.join('\n');
