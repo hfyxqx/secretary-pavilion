@@ -251,13 +251,12 @@ export function startEmbedInstall(modelKey) {
   return getEmbedInstallJob();
 }
 
-async function rebuildAfterInstall(installedId) {
+async function rebuildAfterInstall() {
   try {
     const { getConfig } = await import('../config.js');
     const emb = getConfig().consciousness?.embedding || {};
     if (String(emb.provider || 'embedded') !== 'embedded') return;
-    const active = resolveEmbedModel(emb.model) || defaultEmbedModel();
-    if (active.id !== installedId) return;
+    // 新模型装好后按语言路由会启用它，需要全量重建把对应语言片段换成该模型的向量
     const idx = await import('./indexRebuild.js');
     await idx.rebuildIndex({ force: true, reason: 'embedding-install' });
   } catch (e) {

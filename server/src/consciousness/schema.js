@@ -103,6 +103,15 @@ CREATE TABLE IF NOT EXISTS memory_index_chunks_vec_rowids (
   chunk_offset INTEGER
 );
 
+CREATE TABLE IF NOT EXISTS memory_index_chunk_vectors (
+  chunk_rowid INTEGER NOT NULL,
+  model       TEXT NOT NULL,
+  dims        INTEGER NOT NULL,
+  embedding   BLOB NOT NULL,
+  PRIMARY KEY (chunk_rowid, model)
+) STRICT;
+CREATE INDEX IF NOT EXISTS idx_chunk_vectors_model ON memory_index_chunk_vectors (model);
+
 CREATE VIRTUAL TABLE IF NOT EXISTS memory_index_paths_fts USING fts5(
   path UNINDEXED, source UNINDEXED, tokenize='trigram'
 );

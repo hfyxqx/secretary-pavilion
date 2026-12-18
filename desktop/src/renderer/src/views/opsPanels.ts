@@ -162,7 +162,7 @@ export function renderEmbeddingPanel(cons: any, onSaved: () => void): HTMLElemen
     adv.body.appendChild(node);
   };
   addField('provider', '嵌入提供方', providerSel);
-  addField('modelSel', '内置模型', modelSel);
+  addField('modelSel', '默认/兜底模型（都装好时按语言自动选）', modelSel);
   const installBox = el('div');
   installBox.appendChild(modelHint);
   installBox.appendChild(installBtn);
@@ -195,7 +195,7 @@ export function renderEmbeddingPanel(cons: any, onSaved: () => void): HTMLElemen
   const paintModelHint = (): void => {
     const m = selectedModel();
     const runtimeOk = runtime.runtimeInstalled !== false;
-    modelHint.textContent = `${m.hint || ''}${m.hint ? ' · ' : ''}内置 ONNX 小模型，按需加载、空闲自动卸载，不依赖 Ollama 或 GPU。${runtimeOk ? '' : '（运行时未安装，需先下载安装）'}`;
+    modelHint.textContent = `${m.hint || ''}${m.hint ? ' · ' : ''}两个模型都装好后按语言自动选：中文查询走中文模型、英文查询走英文模型（只装一个时统一用它）；此处选项仅作单模型兜底。内置 ONNX 小模型按需加载、空闲自动卸载，不依赖 Ollama 或 GPU。${runtimeOk ? '' : '（运行时未安装，需先下载安装）'}`;
     installBtn.style.display = m.installed ? 'none' : '';
     if (!m.installed) installBtn.textContent = runtimeOk ? `下载安装${m.label}` : '安装运行时并下载模型';
     const job = runtime.install;

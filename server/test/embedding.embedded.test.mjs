@@ -98,3 +98,65 @@ test('内置嵌入 worker：空闲超时后自动卸载释放内存', async () =
     stopEmbedWorker();
   }
 });
+
+test('语言路由：中英片段分别写入对应模型向量，检索按查询语言选模型', async () => {
+  const cfg = await loadTempConfig(dataDir);
+  const models = await import('../src/consciousness/embedModels.js');
+  assert.equal(models.detectTextLang('临时文件应该放在哪里'), 'zh');
+  assert.equal(models.detectTextLang('where should temporary scratch files go'), 'en');
+  assert.equal(models.detectTextLang('MCP 手怎么老 offline'), 'zh');
+  assert.equal(models.detectTextLang('hello 世界'), 'zh');
+  if (
+    !models.isEmbedRuntimeInstalled() ||
+    !models.isEmbedModelInstalled('zh') ||
+    !models.isEmbedModelInstalled('en')
+  ) {
+    console.log('[跳过] 需要中英文两个内置模型都已安装');
+    return;
+  }
+  cfg.consciousness.embedding = {
+    provider: 'embedded',
+    model: 'bge-small-zh-v1.5',
+    dims: 512,
+    batch: 8,
+    idleUnloadSec: 0,
+  };
+  const { ensureSkeleton } = await import('../src/consciousness/bootstrap.js');
+  await ensureSkeleton();
+  const fs = await import('node:fs');
+  const path = await import('node:path');
+  const vault = path.join(dataDir, 'wiki');
+  fs.mkdirSync(path.join(vault, '40-知识'), { recursive: true });
+  fs.writeFileSync(
+    path.join(vault, '40-知识', '中文笔记.md'),
+    '# 中文资料\n\n临时文件统一放进任务目录的 _work 子目录，重做时只清它。\n',
+  );
+  fs.writeFileSync(
+    path.join(vault, '40-知识', 'english-notes.md'),
+    '# English notes\n\nTemporary scratch files belong in the _work subfolder inside each task directory when redoing work.\n',
+  );
+  const idx = await import('../src/consciousness/indexRebuild.js');
+  const { stopEmbedWorker } = await import('../src/consciousness/embedLocal.js');
+  try {
+    const rebuild = await idx.rebuildIndex({ force: true });
+    assert.equal(rebuild.ok, true, JSON.stringify(rebuild));
+    assert.equal(rebuild.vectors, true, JSON.stringify(rebuild));
+    assert.equal(rebuild.counts.equal, true, JSON.stringify(rebuild.counts));
+
+    const db = await import('../src/consciousness/db.js');
+    const h = db.getDb();
+    const modelCounts = Object.fromEntries(
+      h.prepare('SELECT model, COUNT(*) AS n FROM memory_index_chunk_vectors GROUP BY model').all().map((r) => [r.model, Number(r.n)]),
+    );
+    assert.ok(modelCounts['bge-small-zh-v1.5'] >= 1, JSON.stringify(modelCounts));
+    assert.ok(modelCounts['bge-small-en-v1.5'] >= 1, JSON.stringify(modelCounts));
+
+    const { searchVector } = await import('../src/consciousness/indexSearch.js');
+    const zhHits = await searchVector('临时文件放哪里', 3);
+    assert.ok(zhHits.some((hit) => String(hit.row.path).includes('中文笔记')), JSON.stringify(zhHits.map((x) => x.row.path)));
+    const enHits = await searchVector('where should temporary scratch files go', 3);
+    assert.ok(enHits.some((hit) => String(hit.row.path).includes('english-notes')), JSON.stringify(enHits.map((x) => x.row.path)));
+  } finally {
+    stopEmbedWorker();
+  }
+});

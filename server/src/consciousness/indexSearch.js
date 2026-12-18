@@ -29,8 +29,58 @@ function fetchRows(chunkRowids) {
   return new Map(rows.map((r) => [Number(r.rowid), r]));
 }
 
+function cosineDistance(a, b) {
+  let dot = 0;
+  let na = 0;
+  let nb = 0;
+  const n = Math.min(a.length, b.length);
+  for (let i = 0; i < n; i += 1) {
+    dot += a[i] * b[i];
+    na += a[i] * a[i];
+    nb += b[i] * b[i];
+  }
+  return 1 - dot / (Math.sqrt(na) * Math.sqrt(nb) || 1);
+}
+
+function f32FromBlob(u8) {
+  return new Float32Array(u8.buffer, u8.byteOffset, Math.floor(u8.byteLength / 4));
+}
+
 export async function searchVector(query, k = 8) {
   if (!db.isReady()) return [];
+  const cfg = embedding.embeddingConfig();
+  if (cfg.provider === 'embedded') {
+    // 按查询语言自动选模型：中文→中文模型，英文→英文模型；再在对应模型的向量里找最近
+    let qr = null;
+    try {
+      qr = await embedding.embedQueryForSearch(query);
+    } catch {
+      qr = null;
+    }
+    if (!qr || !qr.vector) return [];
+    const h = db.getDb();
+    let vecRows = [];
+    try {
+      vecRows = h
+        .prepare('SELECT chunk_rowid AS rowid, embedding FROM memory_index_chunk_vectors WHERE model = ?')
+        .all(qr.model);
+    } catch {
+      vecRows = [];
+    }
+    if (!vecRows.length) return [];
+    const scored = vecRows
+      .map((r) => ({ chunkRowid: Number(r.rowid), distance: cosineDistance(qr.vector, f32FromBlob(r.embedding)) }))
+      .sort((a, b) => a.distance - b.distance)
+      .slice(0, k);
+    const rows = fetchRows(scored.map((r) => r.chunkRowid));
+    return scored
+      .map((r) => {
+        const row = rows.get(r.chunkRowid);
+        if (!row) return null;
+        return { row, distance: r.distance, via: 'vector' };
+      })
+      .filter(Boolean);
+  }
   let q = null;
   try {
     q = await embedding.embedOne(query);

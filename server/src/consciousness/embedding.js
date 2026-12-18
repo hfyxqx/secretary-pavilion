@@ -1,6 +1,14 @@
 import { getConfig } from '../config.js';
 import { createLogger } from '../util.js';
-import { defaultEmbedModel, isEmbedModelInstalled, isEmbedRuntimeInstalled, resolveEmbedModel } from './embedModels.js';
+import {
+  defaultEmbedModel,
+  detectTextLang,
+  embedModelList,
+  isEmbedModelInstalled,
+  isEmbedRuntimeInstalled,
+  pickEmbedModelForLang,
+  resolveEmbedModel,
+} from './embedModels.js';
 import { embedLocalBatch } from './embedLocal.js';
 
 const log = createLogger('consciousness:embedding');
@@ -94,10 +102,7 @@ async function callEmbed(cfg, texts) {
     .map((r) => toF32(r.embedding));
 }
 
-/** 批量嵌入；失败重试 2 次后抛错（调用方决定索引是否降级为纯关键词）。 */
-export async function embedBatch(texts) {
-  const cfg = embeddingConfig();
-  if (cfg.provider === 'none' || !texts.length) return [];
+async function embedWithCfg(cfg, texts) {
   const out = [];
   for (let i = 0; i < texts.length; i += cfg.batch) {
     const slice = texts.slice(i, i + cfg.batch);
@@ -130,7 +135,76 @@ export async function embedBatch(texts) {
   return out;
 }
 
+/** 批量嵌入（使用当前默认模型）；失败重试 2 次后抛错（调用方决定索引是否降级为纯关键词）。 */
+export async function embedBatch(texts) {
+  const cfg = embeddingConfig();
+  if (cfg.provider === 'none' || !texts.length) return [];
+  return embedWithCfg(cfg, texts);
+}
+
 export async function embedOne(text) {
   const out = await embedBatch([text]);
   return out[0] || null;
+}
+
+/** 指定模型批量嵌入（内置小模型时用于按语言路由）。 */
+export async function embedBatchForModel(texts, modelName) {
+  const cfg = embeddingConfig();
+  if (cfg.provider === 'none' || !texts.length) return [];
+  if (cfg.provider !== 'embedded') return embedWithCfg(cfg, texts);
+  const def = resolveEmbedModel(modelName) || defaultEmbedModel();
+  return embedWithCfg({ ...cfg, model: def.id, dims: def.dims }, texts);
+}
+
+/**
+ * 内置多模型按语言路由：中文片段用中文模型、英文片段用英文模型；
+ * 没装对应语言模型时回退到已装的另一种。返回与输入等长的 vectors/models。
+ */
+export async function embedBatchByLanguage(texts) {
+  const cfg = embeddingConfig();
+  if (cfg.provider === 'none' || !texts.length) return { vectors: [], models: [] };
+  if (cfg.provider !== 'embedded') {
+    const vectors = await embedWithCfg(cfg, texts);
+    return { vectors, models: texts.map(() => cfg.model) };
+  }
+  const groups = new Map();
+  const models = texts.map((text, index) => {
+    const def = pickEmbedModelForLang(detectTextLang(text));
+    if (!def) {
+      throw new Error('内置嵌入模型未安装：请先在设置里下载中文或英文小模型');
+    }
+    if (!groups.has(def.id)) groups.set(def.id, { def, idx: [] });
+    groups.get(def.id).idx.push(index);
+    return def.id;
+  });
+  const vectors = new Array(texts.length).fill(null);
+  for (const { def, idx } of groups.values()) {
+    const out = await embedWithCfg({ ...cfg, model: def.id, dims: def.dims }, idx.map((i) => texts[i]));
+    idx.forEach((pos, j) => {
+      vectors[pos] = out[j];
+    });
+  }
+  return { vectors, models };
+}
+
+/** 查询侧按语言选模型嵌入；返回 { vector, model }（无可用模型时抛错）。 */
+export async function embedQueryForSearch(query) {
+  const cfg = embeddingConfig();
+  if (cfg.provider === 'none') return null;
+  if (cfg.provider !== 'embedded') {
+    const vectors = await embedWithCfg(cfg, [query]);
+    return vectors[0] ? { vector: vectors[0], model: cfg.model } : null;
+  }
+  const def = pickEmbedModelForLang(detectTextLang(query));
+  if (!def) throw new Error('内置嵌入模型未安装：请先在设置里下载中文或英文小模型');
+  const out = await embedWithCfg({ ...cfg, model: def.id, dims: def.dims }, [query]);
+  return out[0] ? { vector: out[0], model: def.id } : null;
+}
+
+/** 已安装的内置模型 id 列表（供索引 scope 与语言路由判断）。 */
+export function installedEmbedModelIds() {
+  return embedModelList()
+    .filter((d) => isEmbedModelInstalled(d))
+    .map((d) => d.id)
+    .sort();
 }

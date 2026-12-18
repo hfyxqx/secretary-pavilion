@@ -77,6 +77,37 @@ export function isEmbedModelInstalled(defOrName) {
   });
 }
 
+/** 粗略语言判别：中文字符占比 >= 12% 视为中文，否则英文；无字母时默认中文。 */
+export function detectTextLang(text) {
+  const s = String(text || '');
+  let cjk = 0;
+  let latin = 0;
+  for (const ch of s) {
+    const cp = ch.codePointAt(0);
+    if (
+      (cp >= 0x4e00 && cp <= 0x9fff) ||
+      (cp >= 0x3400 && cp <= 0x4dbf) ||
+      (cp >= 0x3040 && cp <= 0x30ff) ||
+      (cp >= 0xac00 && cp <= 0xd7af)
+    ) {
+      cjk += 1;
+    } else if ((cp >= 65 && cp <= 90) || (cp >= 97 && cp <= 122)) {
+      latin += 1;
+    }
+  }
+  if (cjk === 0) return latin > 0 ? 'en' : 'zh';
+  return cjk / (cjk + latin) >= 0.12 ? 'zh' : 'en';
+}
+
+/** 按语言选模型：目标语言模型已安装就优先用它，否则退回另一种已安装模型。 */
+export function pickEmbedModelForLang(lang) {
+  const want = lang === 'en' ? EMBED_MODELS.en : EMBED_MODELS.zh;
+  if (isEmbedModelInstalled(want)) return want;
+  const other = lang === 'en' ? EMBED_MODELS.zh : EMBED_MODELS.en;
+  if (isEmbedModelInstalled(other)) return other;
+  return null;
+}
+
 export function transformerEntryPath() {
   return path.join(EMBED_DIR, 'node_modules', '@huggingface', 'transformers', 'dist', 'transformers.node.mjs');
 }

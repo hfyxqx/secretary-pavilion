@@ -22,6 +22,7 @@ function scope() {
     provider: emb.provider,
     model: emb.model,
     dims: emb.dims,
+    ...(emb.provider === 'embedded' ? { embedModels: embedding.installedEmbedModelIds() } : {}),
     chunkTokens: CHUNK_TOKENS,
     chunkOverlap: CHUNK_OVERLAP,
     chunkingVersion: CHUNKING_VERSION,
@@ -76,6 +77,10 @@ function prepareStatements(h) {
     insertVecRow: h.prepare(
       'INSERT OR REPLACE INTO memory_index_chunks_vec_rowids (id, chunk_id, chunk_offset) VALUES (?, ?, 0)',
     ),
+    upsertChunkVector: h.prepare(
+      'INSERT OR REPLACE INTO memory_index_chunk_vectors (chunk_rowid, model, dims, embedding) VALUES (?, ?, ?, ?)',
+    ),
+    delChunkVector: h.prepare('DELETE FROM memory_index_chunk_vectors WHERE chunk_rowid = ?'),
     insertPathsFts: h.prepare('INSERT INTO memory_index_paths_fts (rowid, path, source) VALUES (?, ?, ?)'),
     upsertState: h.prepare(
       `INSERT INTO session_transcript_index_state (session_id, indexed_seq, needs_rebuild, active_event_count, updated_at)
@@ -103,7 +108,14 @@ export function deleteSourceChunks(h, sourceRow, stmtsIn = null) {
   const source = sourceRow.source || (String(sourceRow.path).startsWith('sessions:') ? 'sessions' : 'kb');
   const rows = stmts.selChunks.all(sourceRow.path, source);
   if (vec.vectorBackend() === 'vec0' && rows.length) vec.vecDeleteByChunkRowids(rows.map((r) => Number(r.rowid)));
-  for (const row of rows) stmts.delVecRowid.run(row.id);
+  for (const row of rows) {
+    stmts.delVecRowid.run(row.id);
+    try {
+      stmts.delChunkVector.run(row.rowid);
+    } catch {
+      // 旧库可能还没有 chunk_vectors 表
+    }
+  }
   stmts.delChunks.run(sourceRow.path, source);
   try {
     stmts.delPathsFts?.run(sourceRow.id);
@@ -116,7 +128,7 @@ export function deleteSourceChunks(h, sourceRow, stmtsIn = null) {
   }
 }
 
-function insertDoc(h, stmts, doc, pieces, vectors, model) {
+function insertDoc(h, stmts, doc, pieces, vectors, models, fallbackModel) {
   const ins = stmts.insertSource.run(doc.path, doc.source, doc.hash, doc.mtime || Date.now(), doc.size || doc.text.length);
   const sourceId = Number(ins.lastInsertRowid);
   pieces.forEach((piece, i) => {
@@ -125,13 +137,27 @@ function insertDoc(h, stmts, doc, pieces, vectors, model) {
     const lineEnd = doc.source === 'sessions' ? doc.seqByLine[piece.endLine - 1] ?? piece.endLine : piece.endLine;
     const id = sha256(`${doc.path}:${i}:${sha256(piece.text)}`).slice(0, 24);
     const f32 = vectors && vectors[i] ? vectors[i] : null;
+    const chunkModel = (models && models[i]) || fallbackModel || 'none';
     const blob = f32 ? Buffer.from(f32.buffer, f32.byteOffset, f32.byteLength) : Buffer.alloc(0);
-    const info = stmts.insertChunk.run(id, doc.path, doc.source, lineStart, lineEnd, sha256(piece.text), model, piece.text, blob, Date.now());
+    const info = stmts.insertChunk.run(
+      id,
+      doc.path,
+      doc.source,
+      lineStart,
+      lineEnd,
+      sha256(piece.text),
+      chunkModel,
+      piece.text,
+      blob,
+      Date.now(),
+    );
     const rowid = Number(info.lastInsertRowid);
-    stmts.insertFts.run(rowid, piece.text, id, doc.path, doc.source, model, lineStart, lineEnd);
+    stmts.insertFts.run(rowid, piece.text, id, doc.path, doc.source, chunkModel, lineStart, lineEnd);
     if (f32) {
       stmts.insertVecRow.run(id, rowid);
-      vec.vecUpsert(rowid, f32);
+      stmts.upsertChunkVector.run(rowid, chunkModel, f32.length, blob);
+      // 多语言索引时 vec0 表只收与当前默认维度一致的向量；检索走 chunk_vectors
+      if (f32.length === vec.vectorDims()) vec.vecUpsert(rowid, f32);
     }
   });
   stmts.insertPathsFts.run(sourceId, doc.path, doc.source);
@@ -148,6 +174,15 @@ export function purgeOrphanVectors() {
     h.prepare('DELETE FROM memory_index_chunks_vec_rowids WHERE id NOT IN (SELECT id FROM memory_index_chunks)').run()
       .changes || 0,
   );
+  try {
+    removed += Number(
+      h.prepare(
+        'DELETE FROM memory_index_chunk_vectors WHERE chunk_rowid NOT IN (SELECT chunk_rowid FROM memory_index_chunks)',
+      ).run().changes || 0,
+    );
+  } catch {
+    // 旧库可能还没有该表
+  }
   // paths_fts 的 rowid 与 sources.id 对齐；孤儿行会占用未来复用的 id（FTS5 主键冲突）
   try {
     removed += Number(
@@ -189,9 +224,17 @@ export function verifyCounts() {
   const vecRows = Number(h.prepare('SELECT COUNT(*) AS n FROM memory_index_chunks_vec_rowids').get().n);
   const pathsFts = Number(h.prepare('SELECT COUNT(*) AS n FROM memory_index_paths_fts').get().n);
   let vec0 = null;
+  let vec0Expected = vecExpected;
   if (vec.vectorBackend() === 'vec0') {
     try {
       vec0 = Number(h.prepare(`SELECT COUNT(*) AS n FROM ${vec.VEC_TABLE}`).get().n);
+      // 多语言索引下 vec0 只放与当前默认模型同维度的向量
+      const scopeModel = embedding.embeddingConfig().model;
+      vec0Expected = Number(
+        h
+          .prepare('SELECT COUNT(*) AS n FROM memory_index_chunks WHERE LENGTH(embedding) > 0 AND model = ?')
+          .get(scopeModel).n,
+      );
     } catch {
       vec0 = -1;
     }
@@ -199,9 +242,9 @@ export function verifyCounts() {
   const equal =
     chunks === fts &&
     vecRows === vecExpected &&
-    (vec0 === null || vec0 === vecExpected) &&
+    (vec0 === null || vec0 === vec0Expected) &&
     pathsFts === sources;
-  return { sources, chunks, fts, vecExpected, vecRows, vec0, pathsFts, equal, ready: true };
+  return { sources, chunks, fts, vecExpected, vecRows, vec0, vec0Expected, pathsFts, equal, ready: true };
 }
 
 export function indexStats() {
@@ -282,15 +325,25 @@ export async function rebuildIndex({ reason = 'manual', force = false } = {}) {
 
     const allTexts = changed.flatMap((item) => item.pieces.map((p) => p.text));
     let flatVectors = [];
+    let flatModels = [];
     let embedError = '';
     if (allTexts.length) {
       try {
-        flatVectors = await embedding.embedBatch(allTexts);
+        if (currentScope.provider === 'embedded') {
+          // 内置小模型：中文片段用中文模型、英文片段用英文模型（按需路由）
+          const routed = await embedding.embedBatchByLanguage(allTexts);
+          flatVectors = routed.vectors;
+          flatModels = routed.models;
+        } else {
+          flatVectors = await embedding.embedBatch(allTexts);
+          flatModels = allTexts.map(() => currentScope.model);
+        }
       } catch (e) {
         embedError = e.message;
       }
       if (!flatVectors.length || flatVectors.length !== allTexts.length) {
         flatVectors = allTexts.map(() => null);
+        flatModels = allTexts.map(() => currentScope.model);
       }
     }
     const hasVectors = flatVectors.some(Boolean);
@@ -308,6 +361,7 @@ export async function rebuildIndex({ reason = 'manual', force = false } = {}) {
       } else {
         // vec0 表重建放进事务：DDL 可回滚，避免“表已清空但事务失败”
         vec.resetVecTable(currentScope.dims);
+        h.exec('DELETE FROM memory_index_chunk_vectors');
         h.exec('DELETE FROM memory_index_chunks_vec_rowids');
         h.exec('DELETE FROM memory_index_paths_fts');
         h.exec('DELETE FROM memory_index_chunks');
@@ -315,8 +369,11 @@ export async function rebuildIndex({ reason = 'manual', force = false } = {}) {
       }
       for (const item of changed) {
         if (item.ex && !full) deleteSourceChunks(h, item.ex, stmts);
-        const vectors = item.pieces.map(() => flatVectors[offset++] || null);
-        insertDoc(h, stmts, item.doc, item.pieces, vectors, model);
+        const count = item.pieces.length;
+        const vectors = flatVectors.slice(offset, offset + count);
+        const models = flatModels.slice(offset, offset + count);
+        offset += count;
+        insertDoc(h, stmts, item.doc, item.pieces, vectors, models, model);
         inserted.push(item.doc.path);
       }
       writeMeta({
