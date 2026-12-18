@@ -239,7 +239,7 @@ async function openPushHelper(id: string, name: string, probe: EnvironmentProbe 
     const applyNote = res?.writeConfig
       ? res.applied
         ? ' · 已自动改好模型接口'
-        : ` · 自动改配置未成功：${res.applyError || '可稍后点「下发连接配置」重试'}`
+        : ` · 自动改配置未成功：${res.applyError || '可稍后点「下发远程配置」重试'}`
       : '';
     toast(
       `已推送远程助手（${res?.platformKey || platformKey}${res?.adapter ? ' · 自动改配置' : ' · 仅隧道'}）${applyNote}`,
@@ -341,7 +341,7 @@ function build(s: ProxyState, bridgeMap: Map<string, BridgeState>, onBridgeChang
       pushBtn.style.fontSize = '11.5px';
       pushBtn.style.padding = '2px 8px';
       actionCell.appendChild(pushBtn);
-      const applyBtn = button('下发连接配置', 'ghost', async () => {
+      const applyBtn = button('下发远程配置', 'ghost', async () => {
         setLoading(applyBtn, '下发中…');
         const r = await api<{ ok?: boolean; error?: string; result?: { ok?: boolean; path?: string; adapter?: string; error?: string } }>(
           '/v1/admin/mcp-hands/apply-connection',
@@ -351,9 +351,9 @@ function build(s: ProxyState, bridgeMap: Map<string, BridgeState>, onBridgeChang
         setLoading(applyBtn, null);
         const res = r.data?.result;
         if (r.ok && r.data?.ok && res?.ok !== false) {
-          toast(`已下发连接配置${res?.path ? `：${res.path}` : ''}`);
+          toast(`已下发远程配置${res?.path ? `：${res.path}` : ''}`);
         } else {
-          toast(res?.error || r.data?.error || r.error || '下发连接配置失败', { error: true });
+          toast(res?.error || r.data?.error || r.error || '下发远程配置失败', { error: true });
         }
       });
       applyBtn.style.fontSize = '11.5px';

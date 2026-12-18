@@ -313,7 +313,7 @@ async function coreGuide(endIdRaw, opts = {}) {
       ...helperNotes,
       '桥接重启后回到管理端设备行查看「手机助手」状态；首次登录可点「Tailscale 登录」打开 AUTH_URL。',
       adapter
-        ? '助手就绪后可在设备行点「下发连接配置」让代理改写该 agent 的模型配置。'
+        ? '助手就绪后可在设备行点「下发远程配置」让代理改写该 agent 的模型配置。'
         : '此版本不带自动改配置；需要切模型地址时交给 agent 的自适配脚本或手动填写。',
     ];
     prompt = [
