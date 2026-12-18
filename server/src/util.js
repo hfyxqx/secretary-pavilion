@@ -1,6 +1,32 @@
 import { promises as fs } from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import crypto from 'node:crypto';
+
+/** 从网卡列表里挑最可能被其它设备访问到的局域网 IPv4：优先 Wi-Fi/有线 + 私网段，排掉虚拟/隧道网卡。 */
+export function pickLanAddress(interfaces) {
+  const ranked = [];
+  for (const [name, list] of Object.entries(interfaces || {})) {
+    for (const n of list || []) {
+      if (!n || n.family !== 'IPv4' || n.internal || !n.address) continue;
+      if (/^169\.254\./.test(n.address) || /^100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\./.test(n.address)) continue;
+      let score = 0;
+      if (/^192\.168\./.test(n.address)) score += 4;
+      else if (/^10\./.test(n.address)) score += 3;
+      else if (/^172\.(1[6-9]|2\d|3[01])\./.test(n.address)) score += 2;
+      if (/wi-?fi|wlan|wireless|无线/i.test(name)) score += 5;
+      else if (/ethernet|以太网|^eth\d|^en\d|\ben0\b/i.test(name)) score += 4;
+      if (/vethernet|hyper-v|wsl|vmware|virtualbox|vbox|docker|tailscale|wireguard|tun\d|tap\d|sing-box|clash|mihomo|zerotier/i.test(name)) score -= 5;
+      ranked.push({ address: n.address, score });
+    }
+  }
+  ranked.sort((a, b) => b.score - a.score);
+  return ranked[0]?.address || '127.0.0.1';
+}
+
+export function lanAddress() {
+  return pickLanAddress(os.networkInterfaces());
+}
 
 export async function ensureDir(dir) {
   await fs.mkdir(dir, { recursive: true });

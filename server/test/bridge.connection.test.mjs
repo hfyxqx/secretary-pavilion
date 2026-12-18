@@ -210,6 +210,21 @@ test('install_remote_helper：从代理下载助手、落盘、更新并持久�
     assert.equal(saved.tsnetMobile.remoteHost, '100.64.1.2');
     assert.equal(saved.tsnetMobile.localPort, 18900);
     assert.equal(saved.connection.adapter, 'hermes');
+
+    // 仅隧道版（不传 adapter）不应清空已配好的自动改配置适配器
+    const res2 = await handleRpc({
+      jsonrpc: '2.0',
+      id: 2,
+      method: 'tools/call',
+      params: {
+        name: 'install_remote_helper',
+        arguments: { url, remoteHost: '100.64.1.2', remotePort: 18787, localPort: 18900, hostname: 'sp-phone', adapter: '' },
+      },
+    });
+    assert.ok(!res2.result.isError, JSON.stringify(res2));
+    const out2 = JSON.parse(res2.result.content[0].text);
+    assert.equal(out2.adapter, 'hermes');
+    assert.equal(JSON.parse(fs.readFileSync(configPath, 'utf8')).connection.adapter, 'hermes');
   } finally {
     tsnetMobile.stop();
     await new Promise((r) => src.close(r));

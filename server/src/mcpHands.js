@@ -20,6 +20,20 @@ function safeId(v) {
     .replace(/[^a-z0-9_-]/g, '-');
 }
 
+/** 桥接实际监听端口以已配置的桥接地址为准（agentTokens 分配可能因历史记录漂移）。 */
+function configuredBridgePort(id, fallback = 0) {
+  const list = Array.isArray(getConfig().mcpHands) ? getConfig().mcpHands : [];
+  const raw = list.find((x) => x && safeId(x.id) === id);
+  try {
+    const u = new URL(String(raw?.url || ''));
+    const p = Number(u.port);
+    if (Number.isInteger(p) && p >= 1024 && p <= 65535) return p;
+  } catch {
+    // ignore malformed url
+  }
+  return fallback;
+}
+
 function handUrl(raw) {
   const u = new URL(String(raw || ''));
   if (!u.pathname || u.pathname === '/') u.pathname = '/mcp';
@@ -192,7 +206,7 @@ export async function refreshBridgeHealths() {
       const h = hands.get(spec.id);
       if (!h || h.status !== 'connected') return;
       const health = await fetchBridgeHealth(spec, h.activeUrl || spec.url);
-      if (health) h.bridgeHealth = health;
+      h.bridgeHealth = health;
       if (spec.remoteUrl && h.activeUrl !== spec.remoteUrl && health?.tsnetMobile?.ready === true) {
         await connectHand(spec);
       }
@@ -259,6 +273,7 @@ export async function connectHand(spec) {
   cur.status = 'offline';
   cur.tools = [];
   cur.toolMap = new Map();
+  cur.bridgeHealth = null;
   cur.lastError = lastErr || '连接失败';
   log.warn(`MCP 手 ${id} 连接失败: ${cur.lastError}`);
   return { ok: false, error: cur.lastError };
@@ -428,7 +443,7 @@ export async function initMcpHs() {
           }
           if (spec.remoteUrl && cur.status === 'connected' && cur.activeUrl !== spec.remoteUrl) {
             const health = await fetchBridgeHealth(spec, cur.activeUrl);
-            if (health) cur.bridgeHealth = health;
+            cur.bridgeHealth = health;
             if (health?.tsnetMobile?.ready === true) await connectHand(spec);
           }
         }
@@ -545,7 +560,8 @@ export async function pushHelper(endId, { writeConfig = false } = {}) {
   const remotePort = Number(cfg.port) || 18787;
   const agentTokens = await import('./agentTokens.js');
   const rec = await agentTokens.ensureAgentToken({ id });
-  const { bridgePort, mobilePort, forwardPort } = await agentTokens.ensureAgentPorts(id);
+  const { bridgePort: allocatedBridgePort, mobilePort, forwardPort } = await agentTokens.ensureAgentPorts(id);
+  const bridgePort = configuredBridgePort(id, allocatedBridgePort);
   const lan = mcpSetup.lanAddress();
   const hostname = `sp-${id}`.slice(0, 63);
   const url = `http://${lan}:${remotePort}/v1/mcp-bridge/helper?end=${encodeURIComponent(id)}&token=${encodeURIComponent(rec.token)}&platform=${encodeURIComponent(platformKey)}`;
@@ -691,6 +707,7 @@ export async function callMcpTool(handId, toolName, args = {}, { timeoutMs } = {
     // 连接可能断了：标记离线，下次调用会重连
     if (/连接失败|连接超时|HTTP 401|HTTP 5\d\d|fetch failed|ECONNREFUSED/i.test(String(e.message))) {
       entry.status = 'offline';
+      entry.bridgeHealth = null;
       entry.lastError = e.message;
     }
     return { ok: false, error: e.message };

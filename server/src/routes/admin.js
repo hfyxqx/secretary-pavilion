@@ -1,5 +1,4 @@
 import crypto from 'node:crypto';
-import os from 'node:os';
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
 import * as access from '../access.js';
@@ -18,7 +17,7 @@ import * as prompt from '../prompt.js';
 import { getSetup, updateSetup } from '../setup.js';
 import { getAuthFails, getRegistry, getSession, listSessions } from '../store.js';
 import { listEndTools } from '../tools.js';
-import { estimateTokens, readJSON, sendError, sendJSON, sha256 } from '../util.js';
+import { estimateTokens, lanAddress, readJSON, sendError, sendJSON, sha256 } from '../util.js';
 import { createClientSSE } from '../sse.js';
 import * as sessionLifecycle from '../consciousness/sessionLifecycle.js';
 
@@ -39,16 +38,6 @@ const ALLOWED_CONFIG_KEYS = [
   'consolidateIntervalMs',
   'contextLimit',
 ];
-
-function lanAddress() {
-  const nets = os.networkInterfaces();
-  for (const list of Object.values(nets)) {
-    for (const n of list || []) {
-      if (n.family === 'IPv4' && !n.internal) return n.address;
-    }
-  }
-  return '127.0.0.1';
-}
 
 function filteredPatch(body) {
   const patch = {};

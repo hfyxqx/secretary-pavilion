@@ -1,12 +1,11 @@
 // MCP 桥接安装助手：为已接入的端生成教程、打包文件（zip）和给 agent 软件的安装提示词
 import path from 'node:path';
-import os from 'node:os';
 import { existsSync } from 'node:fs';
 import { promises as fs } from 'node:fs';
 import { deflateRawSync } from 'node:zlib';
 import { REPO_ROOT, getConfig } from './config.js';
 import { getRegistry } from './store.js';
-import { createLogger } from './util.js';
+import { createLogger, lanAddress } from './util.js';
 import { ensureAgentPorts, ensureAgentToken, findAgentByToken } from './agentTokens.js';
 
 const log = createLogger('mcp:setup');
@@ -58,14 +57,21 @@ function safeEndId(v) {
     .replace(/[^a-z0-9_-]/g, '-');
 }
 
-export function lanAddress() {
-  const nets = os.networkInterfaces();
-  for (const list of Object.values(nets)) {
-    for (const n of list || []) {
-      if (n.family === 'IPv4' && !n.internal) return n.address;
-    }
+export { lanAddress };
+
+/** 已配置的手沿用现有桥接地址里的端口，避免与 agentTokens 历史分配的端口漂移。 */
+function configuredBridgePort(endId) {
+  const list = Array.isArray(getConfig().mcpHands) ? getConfig().mcpHands : [];
+  const rec = list.find((x) => x && safeEndId(x.id) === endId);
+  if (!rec) return 0;
+  try {
+    const u = new URL(String(rec.url || ''));
+    const p = Number(u.port);
+    if (Number.isInteger(p) && p >= 1024 && p <= 65535) return p;
+  } catch {
+    // ignore malformed url
   }
-  return '127.0.0.1';
+  return 0;
 }
 
 /** 与普通连接共用同一个 per-agent 专属口令：一个 agent 只有一个口令。 */
@@ -211,7 +217,8 @@ async function coreGuide(endIdRaw, opts = {}) {
   const agent = guessAgent(endId, name);
   const defs = agentDefaults(agent);
   const token = await ensureBridgeToken(endId);
-  const { bridgePort, mobilePort } = await ensureAgentPorts(endId);
+  const { bridgePort: allocatedBridgePort, mobilePort } = await ensureAgentPorts(endId);
+  const bridgePort = configuredBridgePort(endId) || allocatedBridgePort;
   const wave = opts.wave === 'helper' ? 'helper' : 'mcp';
   const platform = String(opts.platform || 'linux-arm64');
   const platformInfo = helperPlatformInfo(platform);

@@ -1020,10 +1020,18 @@ export function createBridgeServer(overrides = {}, runtime = {}) {
       localPort: Math.max(1, Number(args.localPort) || Number(tm.localPort) || 18787),
       hostname: String(args.hostname || tm.hostname || '').trim(),
     });
-    if (typeof args.adapter === 'string') cfg.connection.adapter = args.adapter.trim().toLowerCase();
+    const adapterArg = typeof args.adapter === 'string' ? args.adapter.trim().toLowerCase() : '';
+    // 仅隧道版不传 adapter，不清空之前配好的自动改配置适配器
+    if (adapterArg) cfg.connection.adapter = adapterArg;
     if (runtime.configPath) {
       try {
         const raw = JSON.parse(await fs.readFile(runtime.configPath, 'utf8'));
+        // agent 自适配时可能已改盘上 config.json（如 custom command），空值不覆盖盘上内容
+        const merged = { ...(raw.connection && typeof raw.connection === 'object' ? raw.connection : {}) };
+        for (const [k, v] of Object.entries(cfg.connection || {})) {
+          if (v !== '' && v !== undefined && v !== null) merged[k] = v;
+        }
+        cfg.connection = merged;
         raw.tsnetMobile = {
           ...(raw.tsnetMobile && typeof raw.tsnetMobile === 'object' ? raw.tsnetMobile : {}),
           enabled: true,
@@ -1032,10 +1040,7 @@ export function createBridgeServer(overrides = {}, runtime = {}) {
           localPort: tm.localPort,
           hostname: tm.hostname,
         };
-        raw.connection = {
-          ...(raw.connection && typeof raw.connection === 'object' ? raw.connection : {}),
-          adapter: cfg.connection.adapter,
-        };
+        raw.connection = merged;
         await atomicWriteFile(runtime.configPath, `${JSON.stringify(raw, null, 2)}
 `);
       } catch {
