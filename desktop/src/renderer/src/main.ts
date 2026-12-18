@@ -7,6 +7,7 @@ import { mountTopbar } from './topbar.js';
 import { renderWizard } from './wizard/index.js';
 import { stopPoll } from './wizard/run.js';
 import { openTestbench } from './testbench.js';
+import { playPageWarp } from './pageWarp.js';
 // 副作用导入：在任何页面渲染之前先按已存偏好上好明暗与主题色。
 import './theme.js';
 
@@ -100,6 +101,10 @@ function navigate(key: PageKey, opts?: PageOpts, navOrigin?: NavOrigin): void {
     wrap.style.setProperty('--nav-origin-y', `${oy}px`);
 
     void renderPage(key, wrap, opts);
+    if (!reduce) {
+      const contentHeight = Math.max(wrap.scrollHeight || 0, window.innerHeight - 100, 420);
+      playPageWarp(wrap, oy / contentHeight);
+    }
   };
 
   if (old && old.classList.contains('page-enter') && !reduce) {
