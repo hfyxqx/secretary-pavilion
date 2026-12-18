@@ -11,7 +11,6 @@ import {
   drawer,
   emptyState,
   field,
-  injectBar,
   modal,
   note,
   pageHeader,
@@ -910,9 +909,6 @@ export async function renderMemory(host: HTMLElement, opts: { file?: string } = 
   const root = el('div');
   root.appendChild(pageHeader('它记得什么', '找东西、看每日记忆、手动记一条'));
 
-  const barHost = el('div');
-  root.appendChild(barHost);
-
   const body = el('div');
   let longFile: LongFile = startFile;
   const drafts = new Map<LongFile, Draft>();
@@ -928,29 +924,6 @@ export async function renderMemory(host: HTMLElement, opts: { file?: string } = 
     }
     return false;
   });
-
-  const paintBar = (): void => {
-    barHost.replaceChildren(
-      injectBar(longFile, (file) => {
-        if (file === 'USER.md' || file === 'MEMORY.md') {
-          longFile = file;
-          paintBar();
-          tabs.set('long');
-          void renderLong(
-            body,
-            file,
-            (f) => {
-              longFile = f;
-              paintBar();
-            },
-            drafts,
-          );
-        } else {
-          jump({ page: 'identity', file });
-        }
-      }),
-    );
-  };
 
   const tabs = segmented(
     [
@@ -978,7 +951,6 @@ export async function renderMemory(host: HTMLElement, opts: { file?: string } = 
         longFile,
         (f) => {
           longFile = f;
-          paintBar();
         },
         drafts,
       );
@@ -986,7 +958,6 @@ export async function renderMemory(host: HTMLElement, opts: { file?: string } = 
     return renderProjects(body);
   }
 
-  paintBar();
   body.replaceChildren(skeleton('detail', 6));
   await paint(startTab);
 }

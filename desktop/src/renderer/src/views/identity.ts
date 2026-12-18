@@ -8,7 +8,6 @@ import {
   button,
   card,
   emptyState,
-  injectBar,
   modal,
   note,
   pageHeader,
@@ -28,9 +27,6 @@ const DOCS: Array<{ file: string; label: string }> = [
 
 /** 整理日志由整理流程维护，保存时不会触发统一提示词重整。 */
 const DREAMS_FILE = 'DREAMS.md';
-/** 本页不负责的两份文档：点击注入顺序条时跳到「它记得什么」。 */
-const MEMORY_FILES = ['USER.md', 'MEMORY.md'];
-
 interface DocStat {
   file: string;
   chars?: number;
@@ -118,8 +114,6 @@ interface DirtyGuard {
 }
 
 interface PageHooks {
-  /** 当前打开的文档变了（用来同步注入顺序条的高亮）。 */
-  onFile?: (file: string) => void;
   /** 这次渲染的身份：过期了就一个节点都别碰。 */
   run: RunGate;
   /** 页面级的未保存修改守卫。 */
@@ -443,7 +437,6 @@ async function renderDocs(body: HTMLElement, initialFile: string | undefined, ho
     // 走页面级守卫：与注入顺序条跳转、分段切换是同一个判断、同一个确认弹窗
     if (!(await hooks.guard.confirm(`换到「${docByFile(file).label}」`))) return;
     current = file;
-    hooks.onFile?.(current);
     paintSide();
     paintEditor();
   }
@@ -525,7 +518,6 @@ async function renderDocs(body: HTMLElement, initialFile: string | undefined, ho
     paintEditor();
   }
 
-  hooks.onFile?.(current);
   paintSide();
   paintEditor();
 }
@@ -819,11 +811,11 @@ async function renderUnified(body: HTMLElement, hooks: PageHooks): Promise<void>
 }
 
 export async function renderIdentity(host: HTMLElement, opts: { file?: string } = {}): Promise<void> {
-  const root = el('div');
-  root.appendChild(pageHeader('它是谁', '人格、身份、做事准则，以及它对外说的话'));
-  const barHost = el('div');
-  root.appendChild(barHost);
-  const body = el('div');
+  host.classList.add('doc-page-host');
+  const root = el('div', { class: 'doc-page' });
+  const tabsHost = el('div');
+  root.appendChild(pageHeader('它是谁', '人格、身份、做事准则，以及它对外说的话', [tabsHost]));
+  const body = el('div', { class: 'doc-body-host' });
   root.appendChild(body);
 
   // 同一次渲染里只认最后一次请求的结果，避免来回切换时旧结果盖掉新结果
@@ -858,14 +850,6 @@ export async function renderIdentity(host: HTMLElement, opts: { file?: string } 
   // 探针只在编辑器还挂在文档里时才可能报脏——页面被换掉后一律报干净。
   setDirtyProbe(() => dirtyProbe?.() === true);
 
-  const paintBar = (active: string): void => {
-    barHost.replaceChildren(
-      injectBar(active, (file) => {
-        jump(file);
-      }),
-    );
-  };
-
   let activeTab = 'docs';
   let navBusy = false;
 
@@ -892,21 +876,6 @@ export async function renderIdentity(host: HTMLElement, opts: { file?: string } 
     }
   };
 
-  const jump = (file: string): void => {
-    const label = MEMORY_FILES.includes(file) ? file : docByFile(file).label;
-    void guarded(`换到「${label}」`, () => {
-      if (MEMORY_FILES.includes(file)) {
-        window.dispatchEvent(new CustomEvent('secretary-pavilion:navigate', { detail: { page: 'memory', file } }));
-        return;
-      }
-      activeTab = 'docs';
-      tabs.set('docs');
-      const run = startRun();
-      body.replaceChildren(skeleton('detail', 6));
-      fire(() => renderDocs(body, file, { onFile: paintBar, run, guard }), body, run.stale);
-    });
-  };
-
   const tabs = segmented(
     [
       { key: 'docs', label: '核心文档' },
@@ -920,19 +889,19 @@ export async function renderIdentity(host: HTMLElement, opts: { file?: string } 
         const run = startRun();
         body.replaceChildren(skeleton('detail', 6));
         if (key === 'docs') {
-          fire(() => renderDocs(body, undefined, { onFile: paintBar, run, guard }), body, run.stale);
+          fire(() => renderDocs(body, undefined, { run, guard }), body, run.stale);
         } else {
           fire(() => renderUnified(body, { run, guard }), body, run.stale);
         }
       });
     },
   );
-  root.insertBefore(tabs.root, body);
+  tabs.root.style.marginBottom = '0';
+  tabsHost.appendChild(tabs.root);
   host.replaceChildren(root);
 
   const initial = DOCS.some((d) => d.file === opts.file) ? (opts.file as string) : DOCS[0].file;
-  paintBar(initial);
   const first = startRun();
   body.replaceChildren(skeleton('detail', 6));
-  fire(() => renderDocs(body, initial, { onFile: paintBar, run: first, guard }), body, first.stale);
+  fire(() => renderDocs(body, initial, { run: first, guard }), body, first.stale);
 }

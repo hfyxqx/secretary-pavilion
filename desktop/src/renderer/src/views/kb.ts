@@ -222,13 +222,12 @@ async function renderBrowse(host: HTMLElement, initialFile?: string): Promise<vo
   browseCard.appendChild(
     note('知识库本体是 data/wiki 下的纯 Markdown 镜像层；选一层再选文件就能看原文（保留 frontmatter）。'),
   );
-  const layerRow = el('div', { class: 'chip-row', style: 'margin-top:10px' });
-  browseCard.appendChild(layerRow);
-  const split = el('div', { class: 'split', style: 'margin-top:10px' });
+  const split = el('div', { class: 'split kb-split' });
+  const layerRow = el('div', { class: 'kb-layers' });
   const side = el('div', { class: 'side list' });
   const view = el('div', { class: 'pre', style: 'min-height:180px;max-height:520px' });
   view.textContent = '先选一层，再选文件';
-  split.append(side, view);
+  split.append(layerRow, side, view);
   browseCard.appendChild(split);
   host.appendChild(browseCard);
 
@@ -326,8 +325,10 @@ async function renderBrowse(host: HTMLElement, initialFile?: string): Promise<vo
     return;
   }
   for (const layer of layers) {
-    const b = el('button', { type: 'button', class: 'chip' }, `${esc(layer.name)} · ${layer.count}`);
+    const b = el('button', { type: 'button', class: 'chip' });
     b.dataset.layer = layer.name;
+    b.appendChild(el('span', { class: 'kb-layer-name' }, esc(layer.name)));
+    b.appendChild(el('span', { class: 'kb-layer-count' }, String(layer.count)));
     b.addEventListener('click', () => void paintLayerFiles(layer.name));
     layerRow.appendChild(b);
   }

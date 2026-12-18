@@ -310,22 +310,6 @@ export function kvList(pairs: Array<[string, string]>): HTMLElement {
   return root;
 }
 
-export function injectBar(active: string, onJump: (file: string) => void): HTMLElement {
-  const root = el('div', { class: 'inject-bar' }, '每轮注入顺序：');
-  const order: Array<[string, string]> = [
-    ['SOUL.md', '人格'],
-    ['AGENTS.md', '做事准则'],
-    ['USER.md', '关于你'],
-    ['MEMORY.md', '长期记忆'],
-  ];
-  for (const [file, label] of order) {
-    const b = el('button', { class: file === active ? 'active' : '' }, esc(label));
-    b.addEventListener('click', () => onJump(file));
-    root.appendChild(b);
-  }
-  return root;
-}
-
 /** 弹窗内可以接住 Tab 的元素：按钮、链接、表单控件，以及自己声明了可聚焦的非 -1 tabindex。 */
 const FOCUSABLE = 'button, [href], input, select, textarea, [tabindex]:not([tabindex="-1"])';
 
