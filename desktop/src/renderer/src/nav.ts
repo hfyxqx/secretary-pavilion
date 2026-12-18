@@ -96,6 +96,55 @@ interface GliderPos {
 /** 上一次高亮条的位置与高亮项：侧栏每次重绘后从这里滑到新位置。 */
 let lastGlider: GliderPos | null = null;
 let lastActive: PageKey | null = null;
+let gliderRaf = 0;
+
+function animateGlider(
+  glider: HTMLElement,
+  from: GliderPos,
+  to: GliderPos,
+  durationMs: number,
+): void {
+  if (gliderRaf) window.cancelAnimationFrame(gliderRaf);
+  const D = to.top - from.top;
+  const farMove = Math.abs(D) >= 100;
+  const overshoot = D === 0 ? 0 : Math.sign(D) * Math.min(Math.abs(D) * 0.11, 18);
+  const start = performance.now();
+  const apply = (top: number, height: number): void => {
+    glider.style.top = `${top}px`;
+    glider.style.height = `${height}px`;
+  };
+  const step = (now: number): void => {
+    if (!glider.isConnected) {
+      gliderRaf = 0;
+      return;
+    }
+    const t = Math.min(1, (now - start) / durationMs);
+    let moved: number;
+    if (t <= 0.42) {
+      const u = t / 0.42;
+      moved = D * 0.6 * u * u;
+    } else if (t <= 0.72) {
+      const v = (t - 0.42) / 0.3;
+      const rest = D + overshoot - D * 0.6;
+      moved = D * 0.6 + rest * (1 - (1 - v) * (1 - v));
+    } else {
+      const v = (t - 0.72) / 0.28;
+      if (farMove) {
+        // 远距离：惯性摆动两次，幅度逐次衰减
+        const wave = Math.pow(1 - v, 1.6) * Math.cos(v * Math.PI * 2.5);
+        moved = D + overshoot * wave;
+      } else {
+        const settle = v * v * (3 - 2 * v);
+        moved = D + overshoot * (1 - settle);
+      }
+    }
+    const hs = t * t * (3 - 2 * t);
+    apply(from.top + moved, from.height + (to.height - from.height) * hs);
+    if (t < 1) gliderRaf = window.requestAnimationFrame(step);
+    else gliderRaf = 0;
+  };
+  gliderRaf = window.requestAnimationFrame(step);
+}
 
 export function renderNav(host: HTMLElement, current: PageKey, onSelect: (k: PageKey, origin?: { x: number; y: number }) => void): void {
   const prev = lastGlider;
@@ -143,10 +192,7 @@ export function renderNav(host: HTMLElement, current: PageKey, onSelect: (k: Pag
   };
   if (prev && changed && prev.height > 0) {
     place(prev.top, prev.height);
-    void glider.offsetHeight;
-    glider.classList.add('gliding');
-    requestAnimationFrame(() => place(targetTop, targetH));
-    window.setTimeout(() => glider.classList.remove('gliding'), 900);
+    animateGlider(glider, prev, { top: targetTop, height: targetH }, 500);
   } else {
     place(targetTop, targetH);
   }

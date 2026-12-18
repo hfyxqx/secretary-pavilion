@@ -1,23 +1,30 @@
 /**
- * 换页局部弯曲：用内联 SVG feDisplacementMap 把左侧上下内容朝点击位置轻轻拉弯再拉直。
- * 只在左侧约半屏内生效，往右衰减为 0（中右侧完全不变形）。
+ * 换页内容形变：初始整个页面被形变成“左边缘内凹”的形状——
+ * 左端上下边角形变最强，上下不对称地跟随点击项高度分布；
+ * 随后形变按远近不同速度回弹衰减，页面展开为完整矩形。
+ * Electron 35 需要 filterUnits=userSpaceOnUse 的 feImage 才可渲染。
  */
 
 const SVG_NS = 'http://www.w3.org/2000/svg';
 const XLINK_NS = 'http://www.w3.org/1999/xlink';
-const FILTER_ID = 'sp-page-warp';
-const MAP_RES = 96;
-const MAX_SCALE = 140;
+const FILTER_ID = 'sp-page-shape';
+const MAP_RES = 128;
+const FILTER_PAD = 40;
+const MAX_SCALE = 190;
 
 let svgHost: SVGSVGElement | null = null;
 let feMap: SVGFEImageElement | null = null;
 let feDisp: SVGFEDisplacementMapElement | null = null;
+let svgFilter: SVGFilterElement | null = null;
 let rafId = 0;
 let activeWrap: HTMLElement | null = null;
-let lastMapKey = '';
+
+function clamp(v: number, min: number, max: number): number {
+  return Math.max(min, Math.min(max, v));
+}
 
 function ensureFilter(): boolean {
-  if (svgHost && svgHost.isConnected && feMap && feDisp) return true;
+  if (svgHost && svgHost.isConnected && feMap && feDisp && svgFilter) return true;
   const svg = document.createElementNS(SVG_NS, 'svg');
   svg.setAttribute('width', '0');
   svg.setAttribute('height', '0');
@@ -26,28 +33,25 @@ function ensureFilter(): boolean {
   const defs = document.createElementNS(SVG_NS, 'defs');
   const filter = document.createElementNS(SVG_NS, 'filter');
   filter.setAttribute('id', FILTER_ID);
-  filter.setAttribute('filterUnits', 'objectBoundingBox');
-  filter.setAttribute('x', '0%');
-  filter.setAttribute('y', '0%');
-  filter.setAttribute('width', '100%');
-  filter.setAttribute('height', '100%');
+  filter.setAttribute('filterUnits', 'userSpaceOnUse');
+  filter.setAttribute('x', `-${FILTER_PAD}`);
+  filter.setAttribute('y', `-${FILTER_PAD}`);
+  filter.setAttribute('width', '100');
+  filter.setAttribute('height', '100');
   filter.setAttribute('color-interpolation-filters', 'sRGB');
-
   const map = document.createElementNS(SVG_NS, 'feImage');
-  map.setAttribute('result', 'warpMap');
-  map.setAttribute('x', '0');
-  map.setAttribute('y', '0');
-  map.setAttribute('width', '100%');
-  map.setAttribute('height', '100%');
+  map.setAttribute('result', 'shapeMap');
+  map.setAttribute('x', `-${FILTER_PAD}`);
+  map.setAttribute('y', `-${FILTER_PAD}`);
+  map.setAttribute('width', '100');
+  map.setAttribute('height', '100');
   map.setAttribute('preserveAspectRatio', 'none');
-
   const disp = document.createElementNS(SVG_NS, 'feDisplacementMap');
   disp.setAttribute('in', 'SourceGraphic');
-  disp.setAttribute('in2', 'warpMap');
+  disp.setAttribute('in2', 'shapeMap');
   disp.setAttribute('xChannelSelector', 'R');
   disp.setAttribute('yChannelSelector', 'G');
   disp.setAttribute('scale', '0');
-
   filter.append(map, disp);
   defs.appendChild(filter);
   svg.appendChild(defs);
@@ -55,47 +59,11 @@ function ensureFilter(): boolean {
   svgHost = svg;
   feMap = map;
   feDisp = disp;
+  svgFilter = filter;
   return true;
 }
 
-function clamp(v: number, min: number, max: number): number {
-  return Math.max(min, Math.min(max, v));
-}
-
-/** 生成位移贴图：R 通道 = 水平（正→内容向左），G 通道 = 垂直（上负下正→内容向点击高度收拢） */
-function buildMapUrl(centerY: number): string {
-  const key = centerY.toFixed(3);
-  if (key === lastMapKey) return (feMap?.getAttribute('href') || '') as string;
-  const size = MAP_RES;
-  const canvas = document.createElement('canvas');
-  canvas.width = size;
-  canvas.height = size;
-  const ctx = canvas.getContext('2d');
-  if (!ctx) return '';
-  const img = ctx.createImageData(size, size);
-  const data = img.data;
-  for (let py = 0; py < size; py += 1) {
-    const v = (py + 0.5) / size;
-    for (let px = 0; px < size; px += 1) {
-      const u = (px + 0.5) / size;
-      // 左侧最强，到内容宽度约 55% 时衰减为 0，中右侧完全不变形
-      const fx = u < 0.55 ? Math.pow(1 - u / 0.55, 1.5) : 0;
-      const dx = clamp(fx * 0.2, -1, 1);
-      const dy = clamp((v - centerY) * 2.6 * fx, -1, 1);
-      const o = (py * size + px) * 4;
-      data[o] = Math.round(128 + 127 * dx);
-      data[o + 1] = Math.round(128 + 127 * dy);
-      data[o + 2] = 128;
-      data[o + 3] = 255;
-    }
-  }
-  ctx.putImageData(img, 0, 0);
-  const url = canvas.toDataURL('image/png');
-  lastMapKey = key;
-  return url;
-}
-
-function cancelWarp(): void {
+function cancel(): void {
   if (rafId) window.cancelAnimationFrame(rafId);
   rafId = 0;
   if (activeWrap) {
@@ -104,26 +72,99 @@ function cancelWarp(): void {
   }
 }
 
-/** 在 wrap 上播放一次左侧局部弯曲（约 0.9s 缓动拉直）。 */
-export function playPageWarp(wrap: HTMLElement, centerRatio: number, durationMs = 1050): void {
-  cancelWarp();
-  if (!ensureFilter() || !feMap || !feDisp) return;
-  const centerY = clamp(centerRatio, 0.12, 0.88);
-  const url = buildMapUrl(centerY);
-  if (!url) return;
-  feMap.setAttribute('href', url);
-  feMap.setAttributeNS(XLINK_NS, 'xlink:href', url);
+function springAt(t: number): number {
+  if (t <= 0) return 1;
+  if (t >= 1) return 0;
+  // 三次平滑曲线补集：两端速度连续归零，收尾减速更柔和，不会突然刹住
+  const s = t * t * (3 - 2 * t);
+  return 1 - s;
+}
+
+export function playPageWarp(wrap: HTMLElement, originY: number, durationMs = 560): void {
+  cancel();
+  if (!ensureFilter() || !feMap || !feDisp || !svgFilter) return;
+  const width = Math.max(wrap.offsetWidth || 0, 320);
+  const height = Math.max(wrap.scrollHeight || 0, wrap.offsetHeight || 0, window.innerHeight - 100, 480);
+  const centerY = clamp(originY, 0, height);
+  const regionW = width + FILTER_PAD * 2;
+  const regionH = height + FILTER_PAD * 2;
+  svgFilter.setAttribute('width', String(regionW));
+  svgFilter.setAttribute('height', String(regionH));
+  feMap.setAttribute('width', String(regionW));
+  feMap.setAttribute('height', String(regionH));
+
+  const canvas = document.createElement('canvas');
+  canvas.width = MAP_RES;
+  canvas.height = MAP_RES;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return;
+  const img = ctx.createImageData(MAP_RES, MAP_RES);
+  const data = img.data;
+
+  const reachX = width * 0.42;
+  const topDist = Math.max(1, centerY);
+  const bottomDist = Math.max(1, height - centerY);
+  // 按每一侧自身跨度决定幅度：短侧按比例收小保证梯度平滑，长侧幅度缓慢减小（越长越平缓）
+  const ampFor = (span: number): number => {
+    const r = clamp(span / height, 0.04, 1);
+    return r <= 0.5 ? clamp(r / 0.5, 0.04, 1) : clamp(1 - 0.5 * ((r - 0.5) / 0.5), 0.5, 1);
+  };
+  const topAmp = ampFor(topDist);
+  const bottomAmp = ampFor(bottomDist);
+  const weights = new Float32Array(MAP_RES * MAP_RES);
+  const topSide = new Uint8Array(MAP_RES);
+  for (let py = 0; py < MAP_RES; py += 1) {
+    const y = ((py + 0.5) / MAP_RES) * regionH - FILTER_PAD;
+    topSide[py] = y < centerY ? 1 : 0;
+    // 以点击高度为分界：上下两侧分别按各自跨度非线性衰减，边角最强
+    const isTop = y < centerY;
+    const ny = isTop ? (centerY - y) / topDist : (y - centerY) / bottomDist;
+    const gy = Math.pow(clamp(ny, 0, 1), 2.2) * (isTop ? topAmp : bottomAmp);
+    for (let px = 0; px < MAP_RES; px += 1) {
+      const x = ((px + 0.5) / MAP_RES) * regionW - FILTER_PAD;
+      const fx = x < reachX ? Math.pow(1 - clamp(Math.max(0, x) / reachX, 0, 1), 1.4) : 0;
+      weights[py * MAP_RES + px] = clamp(-fx * gy, -1, 1);
+    }
+  }
+  for (let i = 0; i < MAP_RES * MAP_RES; i += 1) {
+    const o = i * 4;
+    data[o + 1] = 128;
+    data[o + 2] = 128;
+    data[o + 3] = 255;
+  }
+
+  const paint = (topFactor: number, bottomFactor: number): void => {
+    for (let py = 0; py < MAP_RES; py += 1) {
+      const factor = topSide[py] ? topFactor : bottomFactor;
+      const row = py * MAP_RES;
+      for (let px = 0; px < MAP_RES; px += 1) {
+        const offX = clamp(weights[row + px] * factor, -1, 1);
+        data[(row + px) * 4] = Math.round(128 - 127 * offX);
+      }
+    }
+    ctx.putImageData(img, 0, 0);
+    const url = canvas.toDataURL('image/png');
+    feMap!.setAttribute('href', url);
+    feMap!.setAttributeNS(XLINK_NS, 'xlink:href', url);
+  };
+
+  // 逻辑统一：两侧都按各自跨度占比决定速度，跨度长则更慢、跨度短则更快
+  const topDur = Math.max(1, durationMs * (0.85 + 0.3 * clamp(topDist / height, 0, 1)));
+  const bottomDur = Math.max(1, durationMs * (0.85 + 0.3 * clamp(bottomDist / height, 0, 1)));
+  const total = Math.max(topDur, bottomDur);
+
+  paint(1, 1);
   feDisp.setAttribute('scale', String(MAX_SCALE));
   wrap.style.filter = `url(#${FILTER_ID})`;
   activeWrap = wrap;
   const start = performance.now();
   const step = (now: number): void => {
     if (activeWrap !== wrap) return;
-    const t = Math.min(1, (now - start) / durationMs);
-    // smoothstep：前段保持弯曲态，后段再慢慢拉直
-    const eased = t * t * (3 - 2 * t);
-    feDisp!.setAttribute('scale', (MAX_SCALE * (1 - eased)).toFixed(2));
-    if (t < 1) {
+    const elapsed = now - start;
+    const topFactor = springAt(elapsed / topDur);
+    const bottomFactor = springAt(elapsed / bottomDur);
+    paint(topFactor, bottomFactor);
+    if (elapsed < total) {
       rafId = window.requestAnimationFrame(step);
     } else {
       wrap.style.filter = '';

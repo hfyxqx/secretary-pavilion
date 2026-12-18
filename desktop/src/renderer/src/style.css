@@ -77,6 +77,13 @@
 
 * {
   box-sizing: border-box;
+  scrollbar-width: none;
+}
+
+*::-webkit-scrollbar {
+  width: 0;
+  height: 0;
+  display: none;
 }
 
 html,
@@ -165,13 +172,17 @@ body::after {
   height: 34px;
   flex: 0 0 34px;
   border-radius: 10px;
-  background: linear-gradient(135deg, var(--accent), color-mix(in srgb, var(--accent) 80%, white));
+  background: linear-gradient(140deg, color-mix(in srgb, var(--accent) 88%, white), var(--accent) 58%, color-mix(in srgb, var(--accent) 82%, black));
   display: flex;
   align-items: center;
   justify-content: center;
-  font-weight: 700;
-  font-size: 16px;
   color: var(--on-ink);
+  box-shadow: 0 3px 9px rgba(var(--accent-rgb), 0.26), inset 0 1px 0 rgba(255, 255, 255, 0.28);
+}
+.logo svg {
+  width: 25px;
+  height: 25px;
+  display: block;
 }
 
 .brand-name {
@@ -202,9 +213,6 @@ body::after {
   background: var(--accent-soft);
   box-shadow: inset 3px 0 0 var(--accent), 0 4px 12px rgba(var(--accent-rgb), 0.14);
   pointer-events: none;
-}
-.nav-glider.gliding {
-  transition: top 600ms cubic-bezier(0.25, 1.08, 0.4, 1), height 420ms cubic-bezier(0.25, 1, 0.5, 1);
 }
 
 .nav-group-label {
@@ -245,11 +253,11 @@ body::after {
 }
 
 #nav button.nav-arrived .ico {
-  animation: navIconPop 640ms var(--ease) both;
+  animation: navIconPop 500ms var(--ease) both;
 }
 
 #nav button.nav-arrived .nav-label {
-  animation: navLabelIn 440ms var(--ease) both;
+  animation: navLabelIn 380ms var(--ease) both;
 }
 
 @keyframes navIconPop {
@@ -1985,19 +1993,15 @@ html[data-theme='dark'] {
 
 /* ---------- 页面进入动效与配图位 ---------- */
 @keyframes pageEmanate {
-  0% { opacity: 0.82; transform: translateX(-22px); }
-  25% { opacity: 1; }
-  100% { opacity: 1; transform: translateX(0); }
+  0% { opacity: 0; transform: scale(0.02); }
+  45% { opacity: 1; transform: scale(1.004); }
+  70% { transform: scale(0.9985); }
+  86% { transform: scale(1.001); }
+  100% { opacity: 1; transform: scale(1); }
 }
 
 @keyframes pageLeave {
-  0% { opacity: 1; transform: none; }
-  100% { opacity: 0; transform: scale(0.992) translateX(-6px); }
-}
-
-@keyframes originFlare {
-  0% { opacity: 0; }
-  22% { opacity: 0.9; }
+  0% { opacity: 1; }
   100% { opacity: 0; }
 }
 
@@ -2006,36 +2010,35 @@ html[data-theme='dark'] {
   --nav-origin-y: 120px;
   max-width: 1080px;
   position: relative;
+  transform-origin: var(--nav-origin-x) var(--nav-origin-y);
+  isolation: isolate;
+}
+.page-enter.is-entering .ph {
+  position: static;
+}
+/* 标题比小字少一点收尾减速：大字先稳住，小字多滑一点再收 */
+@keyframes headSettle {
+  from { transform: translateX(-6px); }
+  to { transform: none; }
+}
+@keyframes subSettle {
+  from { transform: translateX(-11px); }
+  to { transform: none; }
+}
+.page-enter.is-entering .ph-title {
+  animation: headSettle 480ms cubic-bezier(0.3, 0.4, 0.42, 1) both;
+}
+.page-enter.is-entering .ph-sub {
+  animation: subSettle 540ms cubic-bezier(0.16, 0.84, 0.28, 1) both;
 }
 .page-enter.is-entering {
-  animation: pageEmanate 980ms cubic-bezier(0.22, 0.61, 0.36, 1) both;
+  animation: pageEmanate 500ms cubic-bezier(0.2, 0.7, 0.3, 1) both;
 }
 .page-enter.page-leaving {
   pointer-events: none;
-  animation: pageLeave 160ms ease-in both;
+  animation: pageLeave 100ms ease-in both;
 }
 
-/* 新页从点击的侧栏项位置微微展开；该处同时晕开一团淡墨青柔光再消散 */
-.page-enter::before {
-  content: '';
-  position: absolute;
-  inset: 0;
-  pointer-events: none;
-  border-radius: var(--radius);
-  background: radial-gradient(
-    ellipse 560px 460px at var(--nav-origin-x) var(--nav-origin-y),
-    color-mix(in srgb, var(--accent) 24%, transparent),
-    color-mix(in srgb, var(--accent) 8%, transparent) 38%,
-    transparent 70%
-  );
-  opacity: 0;
-  z-index: 6;
-  animation: originFlare 900ms cubic-bezier(0.22, 0.61, 0.36, 1) both;
-}
-.page-enter.page-leaving::before {
-  animation: none;
-  opacity: 0;
-}
 .page-enter > * { max-width: none; }
 .ico { display: inline-flex; width: 16px; height: 16px; flex: 0 0 16px; }
 .ico svg { width: 100%; height: 100%; }

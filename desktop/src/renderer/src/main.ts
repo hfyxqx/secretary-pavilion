@@ -3,11 +3,11 @@ import { renderNav, pageByKey, isPageKey, type PageKey, type PageOpts } from './
 import { renderProxyDown, renderNeedToken } from './errors.js';
 import { startPolling, stopPolling } from './state.js';
 import { clearDirtyProbe, confirmDiscard, isDirty } from './dirty.js';
+import { playPageWarp } from './pageWarp.js';
 import { mountTopbar } from './topbar.js';
 import { renderWizard } from './wizard/index.js';
 import { stopPoll } from './wizard/run.js';
 import { openTestbench } from './testbench.js';
-import { playPageWarp } from './pageWarp.js';
 // 副作用导入：在任何页面渲染之前先按已存偏好上好明暗与主题色。
 import './theme.js';
 
@@ -80,7 +80,7 @@ function navigate(key: PageKey, opts?: PageOpts, navOrigin?: NavOrigin): void {
     const wrap = document.createElement('div');
     wrap.className = 'page-enter is-entering';
     host.replaceChildren(wrap);
-    window.setTimeout(() => wrap.classList.remove('is-entering'), 1150);
+    window.setTimeout(() => wrap.classList.remove('is-entering'), 570);
 
     // 展开原点 = 点击的侧栏项（程序跳转时取当前侧栏高亮项），相对页面左上角
     let origin = navOrigin;
@@ -101,16 +101,13 @@ function navigate(key: PageKey, opts?: PageOpts, navOrigin?: NavOrigin): void {
     wrap.style.setProperty('--nav-origin-y', `${oy}px`);
 
     void renderPage(key, wrap, opts);
-    if (!reduce) {
-      const contentHeight = Math.max(wrap.scrollHeight || 0, window.innerHeight - 100, 420);
-      playPageWarp(wrap, oy / contentHeight);
-    }
+    if (!reduce) playPageWarp(wrap, oy, 570);
   };
 
   if (old && old.classList.contains('page-enter') && !reduce) {
     // 旧页先轻轻退场（140ms），再挂新页；不把空白画布直接露出来
     old.classList.add('page-leaving');
-    window.setTimeout(mount, 160);
+    window.setTimeout(mount, 100);
   } else {
     mount();
   }

@@ -270,6 +270,7 @@ function createWindow(): void {
     minWidth: 960,
     minHeight: 640,
     title: '秘书阁 · 管理端',
+    icon: nativeImage.createFromDataURL(TRAY_ICON_DATA_URL),
     autoHideMenuBar: true,
     backgroundColor: initial.background,
     titleBarStyle: 'hidden',

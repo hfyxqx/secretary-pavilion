@@ -18,7 +18,7 @@ $sc = $ws.CreateShortcut((Join-Path $desktop $name))
 $sc.TargetPath = Join-Path $env:WINDIR 'System32\wscript.exe'
 $sc.Arguments = '"' + (Join-Path $repo 'scripts\start-all-hidden.vbs') + '"'
 $sc.WorkingDirectory = $repo
-$sc.IconLocation = (Join-Path $repo 'desktop\node_modules\electron\dist\electron.exe') + ',0'
+$sc.IconLocation = Join-Path $repo 'desktop\resources\icon.ico'
 $sc.Description = 'Start Secretary Pavilion + admin app'
 $sc.Save()
 
