@@ -1984,17 +1984,17 @@ html[data-theme='dark'] {
 }
 
 /* ---------- 页面进入动效与配图位 ---------- */
-@keyframes pageEmanate {
-  0% {
-    opacity: 0.15;
-    /* 从点击的侧栏项为圆心，像扇面/树冠一样沿弧面向上、向下、向右散开 */
-    clip-path: ellipse(0% 0% at var(--nav-origin-x) var(--nav-origin-y));
-  }
-  20% { opacity: 1; }
-  100% {
-    opacity: 1;
-    clip-path: ellipse(175% 175% at var(--nav-origin-x) var(--nav-origin-y));
-  }
+/* 横向从点击项位置拉出 */
+@keyframes pageUnfoldX {
+  0% { opacity: 0; transform: scaleX(0.55); }
+  25% { opacity: 1; }
+  100% { opacity: 1; transform: scaleX(1); }
+}
+
+/* 纵向从点击项位置上下撑开；两轴速度曲线不同 → 外侧文字沿弧线散开再拉直 */
+@keyframes pageUnfoldY {
+  0% { transform: scaleY(0.42); }
+  100% { transform: scaleY(1); }
 }
 
 @keyframes pageLeave {
@@ -2016,7 +2016,11 @@ html[data-theme='dark'] {
   transform-origin: var(--nav-origin-x) var(--nav-origin-y);
 }
 .page-enter.is-entering {
-  animation: pageEmanate 980ms cubic-bezier(0.3, 0.1, 0.25, 1) both;
+  animation: pageUnfoldX 900ms cubic-bezier(0.25, 0.46, 0.45, 0.94) both;
+}
+.page-enter.is-entering > * {
+  transform-origin: var(--nav-origin-x) var(--nav-origin-y);
+  animation: pageUnfoldY 1040ms cubic-bezier(0.19, 0.7, 0.32, 1) both;
 }
 .page-enter.page-leaving {
   pointer-events: none;
