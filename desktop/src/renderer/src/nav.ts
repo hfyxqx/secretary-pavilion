@@ -88,8 +88,32 @@ const NAV_ICONS: Record<PageKey, IconName> = {
   settings: 'settings',
 };
 
+/** 页面在侧栏里的顺序（用于决定换页滑入方向）。 */
+export function pageIndex(key: PageKey): number {
+  let i = 0;
+  for (const group of GROUPS) {
+    for (const key2 of group.pages) {
+      if (key2 === key) return i;
+      i += 1;
+    }
+  }
+  return 0;
+}
+
+interface GliderPos {
+  top: number;
+  height: number;
+}
+
+/** 上一次高亮条的位置与高亮项：侧栏每次重绘后从这里滑到新位置。 */
+let lastGlider: GliderPos | null = null;
+let lastActive: PageKey | null = null;
+
 export function renderNav(host: HTMLElement, current: PageKey, onSelect: (k: PageKey) => void): void {
+  const prev = lastGlider;
+  const changed = lastActive !== null && lastActive !== current;
   host.replaceChildren();
+  let activeBtn: HTMLButtonElement | null = null;
   for (const group of GROUPS) {
     host.appendChild(el('div', { class: 'nav-group-label' }, esc(group.label)));
     for (const key of group.pages) {
@@ -99,10 +123,42 @@ export function renderNav(host: HTMLElement, current: PageKey, onSelect: (k: Pag
       btn.appendChild(el('span', { class: 'nav-label' }, esc(def.label)));
       if (key === current) {
         btn.classList.add('active');
+        if (changed) btn.classList.add('nav-arrived');
         btn.setAttribute('aria-current', 'page');
+        activeBtn = btn;
       }
       btn.addEventListener('click', () => onSelect(key));
       host.appendChild(btn);
     }
   }
+  if (!activeBtn) {
+    lastGlider = null;
+    lastActive = current;
+    return;
+  }
+  const targetTop = activeBtn.offsetTop;
+  const targetH = activeBtn.offsetHeight;
+  // 侧栏在引导模式下隐藏时量不到高度：不记位置，等真正显示时再落位
+  if (!targetH) {
+    lastGlider = null;
+    lastActive = current;
+    return;
+  }
+  const glider = el('span', { class: 'nav-glider', 'aria-hidden': 'true' });
+  host.appendChild(glider);
+  const place = (top: number, height: number): void => {
+    glider.style.top = `${top}px`;
+    glider.style.height = `${height}px`;
+  };
+  if (prev && changed && prev.height > 0) {
+    place(prev.top, prev.height);
+    void glider.offsetHeight;
+    glider.classList.add('gliding');
+    requestAnimationFrame(() => place(targetTop, targetH));
+    window.setTimeout(() => glider.classList.remove('gliding'), 560);
+  } else {
+    place(targetTop, targetH);
+  }
+  lastGlider = { top: targetTop, height: targetH };
+  lastActive = current;
 }

@@ -1,5 +1,5 @@
 import { api } from './shared.js';
-import { renderNav, pageByKey, isPageKey, type PageKey, type PageOpts } from './nav.js';
+import { renderNav, pageByKey, pageIndex, isPageKey, type PageKey, type PageOpts } from './nav.js';
 import { renderProxyDown, renderNeedToken } from './errors.js';
 import { startPolling, stopPolling } from './state.js';
 import { clearDirtyProbe, confirmDiscard, isDirty } from './dirty.js';
@@ -59,14 +59,16 @@ function navigate(key: PageKey, opts?: PageOpts): void {
   // 探针必须在新页面开始渲染之前清掉：新页面的 render 会在第一个 await 之前
   // 同步登记自己的探针，放到渲染之后清会把新探针一起抹掉。
   clearDirtyProbe();
+  const dir = pageIndex(key) >= pageIndex(current) ? 'flow-down' : 'flow-up';
   current = key;
   document.body.classList.remove('wizard-mode');
   renderNav(navHost(), current, (k) => go(k));
   const host = mainHost();
+  host.scrollTop = 0;
   // 每页包一层 .page-enter：换页动画挂在这层上，页面自己拿到的 host 也是它。
   // 引导、代理未启动、口令不对和开机加载屏仍直接用 #main，不套这一层。
   const wrap = document.createElement('div');
-  wrap.className = 'page-enter';
+  wrap.className = `page-enter ${dir}`;
   host.replaceChildren(wrap);
   void renderPage(key, wrap, opts);
 }
