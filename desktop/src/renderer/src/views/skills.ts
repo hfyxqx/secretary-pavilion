@@ -88,6 +88,24 @@ function gotoPage(page: string): void {
   window.dispatchEvent(new CustomEvent('secretary-pavilion:navigate', { detail: { page } }));
 }
 
+const SHELF_VIEW_KEY = 'secretary-pavilion.skillsView';
+
+function readShelfView(): 'card' | 'list' {
+  try {
+    return localStorage.getItem(SHELF_VIEW_KEY) === 'list' ? 'list' : 'card';
+  } catch {
+    return 'card';
+  }
+}
+
+function saveShelfView(view: 'card' | 'list'): void {
+  try {
+    localStorage.setItem(SHELF_VIEW_KEY, view);
+  } catch {
+    // ignore storage failures
+  }
+}
+
 function fileToBase64(file: File): Promise<string> {
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
@@ -291,6 +309,7 @@ export async function renderSkills(host: HTMLElement, opts?: { file?: string; se
   let shelfQuery = '';
   let shelfCategory = '';
   let shelfSort = 'default';
+  let shelfView: 'card' | 'list' = readShelfView();
 
   const paint = (data: ShelfPayload): void => {
     body.replaceChildren();
@@ -368,6 +387,19 @@ export async function renderSkills(host: HTMLElement, opts?: { file?: string; se
     for (const [v, label] of SORT_OPTIONS) sortSel.appendChild(el('option', { value: v }, label));
     sortSel.value = shelfSort;
     filtersRow.appendChild(sortSel);
+    const viewSwitch = el('div', { class: 'view-switch', role: 'group', 'aria-label': '显示方式' });
+    const viewBtns = new Map<'card' | 'list', HTMLButtonElement>();
+    for (const [value, label] of [['card', '卡片'], ['list', '列表']] as Array<['card' | 'list', string]>) {
+      const vb = el('button', { type: 'button' }, label) as HTMLButtonElement;
+      vb.addEventListener('click', () => {
+        shelfView = value;
+        saveShelfView(value);
+        renderShelf();
+      });
+      viewBtns.set(value, vb);
+      viewSwitch.appendChild(vb);
+    }
+    filtersRow.appendChild(viewSwitch);
     const clearBtn = button('清空筛选', 'ghost');
     clearBtn.style.fontSize = '11.5px';
     filtersRow.appendChild(clearBtn);
@@ -392,8 +424,93 @@ export async function renderSkills(host: HTMLElement, opts?: { file?: string; se
     const shelfList = el('div');
     shelfCard.appendChild(shelfList);
 
+    const deliveryTarget = (last: DeliveryInfo): string => {
+      const errBit = last.status === 'failed' && last.error ? ` · ${last.error}` : '';
+      const viaBit = last.status === 'done' && last.via === 'mcp' ? ' · 已写入技能目录' : '';
+      return `→ ${last.endName || last.end}${viaBit}${errBit}`;
+    };
+
+    const buildListRow = (s: ShelfSkill): HTMLElement => {
+      const row = el('div', {
+        class: 'list-item',
+        style: 'cursor:default;display:flex;align-items:center;justify-content:space-between;gap:12px',
+      });
+      const left = el('div', { style: 'min-width:0;flex:1' });
+      const titleLine = el('div', { class: 'row', style: 'align-items:center;gap:6px;flex-wrap:wrap' });
+      titleLine.appendChild(el('span', { style: 'font-weight:600;font-size:13px' }, esc(s.displayName || s.name)));
+      titleLine.appendChild(pill(s.category || '其他', 'off'));
+      left.appendChild(titleLine);
+      left.appendChild(
+        el('div', { style: 'font-size:12.5px;line-height:1.6;margin-top:3px;color:var(--text-2);word-break:break-word' }, esc(s.description || s.descriptionOriginal || '（没有描述）')),
+      );
+      const from = s.source?.label || s.source?.app || '';
+      const meta = [
+        `${s.files} 个文件`,
+        fmtBytes(s.bytes),
+        from ? `来自 ${from}` : '',
+        s.addedAt ? `放入 ${fmtWhen(s.addedAt)}` : '',
+      ].filter(Boolean);
+      left.appendChild(el('div', { class: 'muted', style: 'font-size:11.5px;margin-top:4px' }, esc(meta.join(' · '))));
+      const last = latestBySkill.get(s.name);
+      if (last) {
+        const sm = STATUS_META[last.status] || { label: last.status, tone: 'off' as Tone };
+        const lastLine = el('div', { class: 'row', style: 'align-items:center;gap:6px;margin-top:4px;flex-wrap:wrap' });
+        const lastLabel = last.status === 'done' && last.via === 'mcp' ? '已安装' : sm.label;
+        lastLine.appendChild(pill(`最近：${lastLabel}`, sm.tone));
+        lastLine.appendChild(
+          el('span', { class: 'muted', style: 'font-size:11.5px' }, esc(deliveryTarget(last))),
+        );
+        left.appendChild(lastLine);
+      }
+      row.appendChild(left);
+      const sendBtn = button('传送…', 'ghost', () => void pickEnd(s, ends));
+      sendBtn.style.flexShrink = '0';
+      row.appendChild(sendBtn);
+      return row;
+    };
+
+    const buildCard = (s: ShelfSkill): HTMLElement => {
+      const box = el('div', { class: 'skill-card' });
+      const top = el('div', { class: 'skill-card-top' });
+      const titleText = s.displayName || s.name;
+      top.appendChild(el('div', { class: 'skill-card-title', title: titleText }, esc(titleText)));
+      top.appendChild(pill(s.category || '其他', 'off'));
+      box.appendChild(top);
+
+      const descText = s.description || s.descriptionOriginal || '（没有描述）';
+      box.appendChild(el('div', { class: 'skill-card-desc', title: descText }, esc(descText)));
+
+      const last = latestBySkill.get(s.name);
+      if (last) {
+        const sm = STATUS_META[last.status] || { label: last.status, tone: 'off' as Tone };
+        const lastLabel = last.status === 'done' && last.via === 'mcp' ? '已安装' : sm.label;
+        const statusRow = el('div', { class: 'skill-card-status' });
+        statusRow.appendChild(pill(`最近：${lastLabel}`, sm.tone));
+        statusRow.appendChild(el('span', { class: 'skill-card-target', title: deliveryTarget(last) }, esc(deliveryTarget(last))));
+        box.appendChild(statusRow);
+      } else {
+        box.appendChild(el('div', { class: 'skill-card-status muted' }, '还没传送过'));
+      }
+
+      const foot = el('div', { class: 'skill-card-foot' });
+      const from = s.source?.label || s.source?.app || '';
+      const metaText = [`${s.files} 个文件`, fmtBytes(s.bytes), from ? `来自 ${from}` : '', s.addedAt ? `放入 ${fmtWhen(s.addedAt)}` : '']
+        .filter(Boolean)
+        .join(' · ');
+      foot.appendChild(el('span', { class: 'skill-card-meta', title: metaText }, esc(metaText)));
+      const sendBtn = button('传送…', 'ghost', () => void pickEnd(s, ends));
+      sendBtn.classList.add('skill-card-send');
+      foot.appendChild(sendBtn);
+      box.appendChild(foot);
+      return box;
+    };
+
     const renderShelf = (): void => {
       for (const [value, chip] of chipEls) chip.classList.toggle('active', (shelfCategory || '') === value);
+      for (const [value, vb] of viewBtns) {
+        vb.classList.toggle('active', shelfView === value);
+        vb.setAttribute('aria-pressed', String(shelfView === value));
+      }
       const q = shelfQuery.trim().toLowerCase();
       const list = skills.filter((s) => {
         if (shelfCategory && (s.category || '其他') !== shelfCategory) return false;
@@ -416,8 +533,10 @@ export async function renderSkills(host: HTMLElement, opts?: { file?: string; se
       else if (shelfSort === 'added-asc') list.sort((a, b) => cmpAdded(a, b) || cmpName(a, b));
       else list.sort(cmpName);
       shelfTitle.textContent = `书架里的技能（${list.length}${list.length === skills.length ? '' : ` / ${skills.length}`} 个）`;
+      shelfList.classList.toggle('skill-grid', shelfView === 'card');
       shelfList.replaceChildren();
       if (!skills.length) {
+        shelfList.classList.remove('skill-grid');
         shelfList.appendChild(
           emptyState('书架还是空的', {
             label: '去迁移页挑技能',
@@ -427,54 +546,14 @@ export async function renderSkills(host: HTMLElement, opts?: { file?: string; se
         return;
       }
       if (!list.length) {
+        shelfList.classList.remove('skill-grid');
         shelfList.appendChild(
           el('div', { class: 'muted', style: 'font-size:12.5px;padding:8px 0' }, '没有匹配当前搜索/分类的技能，换个关键词或点「清空筛选」。'),
         );
         return;
       }
       for (const s of list) {
-        const row = el('div', {
-          class: 'list-item',
-          style: 'cursor:default;display:flex;align-items:center;justify-content:space-between;gap:12px',
-        });
-        const left = el('div', { style: 'min-width:0;flex:1' });
-        const titleLine = el('div', { class: 'row', style: 'align-items:center;gap:6px;flex-wrap:wrap' });
-        titleLine.appendChild(el('span', { style: 'font-weight:600;font-size:13px' }, esc(s.displayName || s.name)));
-        titleLine.appendChild(pill(s.category || '其他', 'off'));
-        left.appendChild(titleLine);
-        left.appendChild(
-          el('div', { style: 'font-size:12.5px;line-height:1.6;margin-top:3px;color:var(--text-2);word-break:break-word' }, esc(s.description || s.descriptionOriginal || '（没有描述）')),
-        );
-        const from = s.source?.label || s.source?.app || '';
-        const meta = [
-          `${s.files} 个文件`,
-          fmtBytes(s.bytes),
-          from ? `来自 ${from}` : '',
-          s.addedAt ? `放入 ${fmtWhen(s.addedAt)}` : '',
-        ].filter(Boolean);
-        left.appendChild(el('div', { class: 'muted', style: 'font-size:11.5px;margin-top:4px' }, esc(meta.join(' · '))));
-        const last = latestBySkill.get(s.name);
-        if (last) {
-          const sm = STATUS_META[last.status] || { label: last.status, tone: 'off' as Tone };
-          const lastLine = el('div', { class: 'row', style: 'align-items:center;gap:6px;margin-top:4px;flex-wrap:wrap' });
-          const lastLabel = last.status === 'done' && last.via === 'mcp' ? '已安装' : sm.label;
-          lastLine.appendChild(pill(`最近：${lastLabel}`, sm.tone));
-          const errBit = last.status === 'failed' && last.error ? ` · ${last.error}` : '';
-          const viaBit = last.status === 'done' && last.via === 'mcp' ? ' · 已写入技能目录' : '';
-          lastLine.appendChild(
-            el(
-              'span',
-              { class: 'muted', style: 'font-size:11.5px' },
-              esc(`→ ${last.endName || last.end}${viaBit}${errBit}`),
-            ),
-          );
-          left.appendChild(lastLine);
-        }
-        row.appendChild(left);
-        const sendBtn = button('传送…', 'ghost', () => void pickEnd(s, ends));
-        sendBtn.style.flexShrink = '0';
-        row.appendChild(sendBtn);
-        shelfList.appendChild(row);
+        shelfList.appendChild(shelfView === 'card' ? buildCard(s) : buildListRow(s));
       }
     };
     searchInput.addEventListener('input', () => {
