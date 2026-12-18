@@ -198,7 +198,7 @@ async function currentHandBlock(endId, handCtx = null, clientToolNames = []) {
     );
   }
   lines.push(
-    '- 要在两只手之间传送文件（例如把电脑文件发到手机）时，用代理工具 `proxy__transfer_file`（传 fromEnd/fromPath/toEnd/toPath，内部按块搬运并校验 sha256），不要自己写分块脚本或受限于工具输出大小。',
+    '- 要在两只手之间传送文件（例如把电脑文件发到手机）时，用代理工具 `proxy__transfer_file`（传 fromEnd/fromPath/toEnd/toPath，内部流式搬运并校验 sha256）；它会立刻返回 jobId，大文件处于 pending 时用 `proxy__transfer_status` 循环查进度（每次最多等 20 秒）直到 done，不要自己写分块脚本或受限于工具输出大小。',
   );
   lines.push(
     '- 如果当前客户端提示词/已激活包提供本地工具（包括 `包名:工具名` 形式，如 `Automatic_ui_base:list_windows`）或 XML 调用约定，它们属于当前这只手的本地工具：用正文里的 XML `<tool name="…">` 让客户端执行，不要发成原生 tool_calls。',
