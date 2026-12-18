@@ -227,6 +227,27 @@ test('桥接程序 + 秘书阁 MCP client：工具调用走桥接、技能经 in
     assert.ok(phoneEnd, JSON.stringify(shelfJson.ends));
     assert.equal(phoneEnd.mcpConnected, true);
     assert.equal(phoneEnd.mcpConfigured, true);
+
+    // 离线期间排的技能传送停在 pending；重连成功后自动补发
+    const skill2Dir = path.join(cstore.consciousnessRoot(), 'skills', '补发技能');
+    fs.mkdirSync(skill2Dir, { recursive: true });
+    fs.writeFileSync(path.join(skill2Dir, 'SKILL.md'), '# 补发技能\n\n补发\n');
+    mcpMod.stopMcpHs();
+    const out2 = await deliverMod.createDelivery({ skill: '补发技能', end: 'phone' });
+    assert.equal(out2.delivery.status, 'pending', '手离线时应停在待领取');
+    await mcpMod.initMcpHs();
+    let autoDone = false;
+    for (let i = 0; i < 40; i += 1) {
+      const list = await deliverMod.listDeliveries(20);
+      const rec = list.find((d) => d.id === out2.delivery.id);
+      if (rec?.status === 'done') {
+        autoDone = true;
+        break;
+      }
+      await new Promise((r) => setTimeout(r, 100));
+    }
+    assert.equal(autoDone, true, '重连后应自动补发 pending 技能传送');
+    assert.ok(fs.existsSync(path.join(phoneSkills, '补发技能', 'SKILL.md')));
   } finally {
     mcpMod.stopMcpHs();
     await new Promise((resolve) => bridge.server.close(resolve));

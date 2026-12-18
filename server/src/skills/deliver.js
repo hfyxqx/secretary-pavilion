@@ -91,16 +91,26 @@ async function tryMcpDelivery(delivery, existing) {
   return { delivery: updated, existing };
 }
 
-/** 已连接的 MCP 手上如果还压着 pending 技能传送，自动补发一次。 */
+let drainInFlight = null;
+
+/** 已连接的 MCP 手上如果还压着 pending 技能传送，自动补发一次（并发触发合并为同一轮）。 */
 export async function drainPendingDeliveries() {
-  const store = await loadStore();
-  const pending = store.deliveries.filter((d) => d.status === 'pending' && isMcpConfigured(d.end) && isMcpHand(d.end));
-  const out = [];
-  for (const d of pending) {
-    const r = await tryMcpDelivery(d, true);
-    out.push({ id: d.id, skill: d.skill, end: d.end, status: r.delivery?.status, error: r.delivery?.error || '' });
+  if (drainInFlight) return drainInFlight;
+  drainInFlight = (async () => {
+    const store = await loadStore();
+    const pending = store.deliveries.filter((d) => d.status === 'pending' && isMcpConfigured(d.end) && isMcpHand(d.end));
+    const out = [];
+    for (const d of pending) {
+      const r = await tryMcpDelivery(d, true);
+      out.push({ id: d.id, skill: d.skill, end: d.end, status: r.delivery?.status, error: r.delivery?.error || '' });
+    }
+    return out;
+  })();
+  try {
+    return await drainInFlight;
+  } finally {
+    drainInFlight = null;
   }
-  return out;
 }
 
 /** 管理端排一条传送：把书架上的某个技能交给某个已接入的端（agent 软件）来领。 */

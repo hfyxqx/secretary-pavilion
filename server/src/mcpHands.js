@@ -12,6 +12,7 @@ const hands = new Map();
 let rpcSeq = 1;
 let retryTimer = null;
 let retryRunning = false;
+const applying = new Set();
 
 function safeId(v) {
   return String(v || '')
@@ -76,6 +77,8 @@ function configuredHands() {
       remoteUrl,
       token: String(raw.token || ''),
       timeoutMs: Math.max(1000, Number(raw.timeoutMs) || 0),
+      autoApply: raw.autoApply === true,
+      lastAutoApply: raw.lastAutoApply && typeof raw.lastAutoApply === 'object' ? raw.lastAutoApply : null,
     });
   }
   return out;
@@ -210,6 +213,9 @@ export async function refreshBridgeHealths() {
       if (spec.remoteUrl && h.activeUrl !== spec.remoteUrl && health?.tsnetMobile?.ready === true) {
         await connectHand(spec);
       }
+      if (health?.tsnetMobile?.ready === true) {
+        void maybeAutoApply(spec.id).catch(() => {});
+      }
     }),
   );
 }
@@ -251,6 +257,8 @@ export async function connectHand(spec) {
     cur.connectedAt = Date.now();
     cur.lastError = '';
     log.info(`MCP 手 ${id} 已连接（${tools.length} 个工具）${cur.serverInfo?.name ? ` · ${cur.serverInfo.name}` : ''}`);
+    // 离线期间积压的技能传送，连上后自动补发
+    void import('./skills/deliver.js').then((d) => d.drainPendingDeliveries()).catch(() => {});
     return { ok: true, tools: tools.length };
   };
 
@@ -429,6 +437,7 @@ export async function autoDiscoverHands({ force = false } = {}) {
 export async function initMcpHs() {
   const specs = configuredHands();
   await Promise.all(specs.map((spec) => connectHand(spec)));
+  for (const spec of specs) void maybeAutoApply(spec.id).catch(() => {});
   // 掉线的端每 30 秒后台重连一次；已连接的由调用时失败再退化重连
   if (!retryTimer) {
     retryTimer = setInterval(() => {
@@ -439,13 +448,12 @@ export async function initMcpHs() {
           const cur = hands.get(spec.id);
           if (!cur || cur.status === 'offline') {
             await connectHand(spec);
-            continue;
-          }
-          if (spec.remoteUrl && cur.status === 'connected' && cur.activeUrl !== spec.remoteUrl) {
+          } else if (spec.remoteUrl && cur.status === 'connected' && cur.activeUrl !== spec.remoteUrl) {
             const health = await fetchBridgeHealth(spec, cur.activeUrl);
             cur.bridgeHealth = health;
             if (health?.tsnetMobile?.ready === true) await connectHand(spec);
           }
+          await maybeAutoApply(spec.id).catch(() => {});
         }
         if ([...hands.values()].some((h) => h.status !== 'connected')) {
           await autoDiscoverHands({ force: true }).catch(() => {});
@@ -464,6 +472,7 @@ export async function initMcpHs() {
 export async function refreshMcpHs() {
   const specs = configuredHands();
   for (const spec of specs) await connectHand(spec);
+  for (const spec of specs) void maybeAutoApply(spec.id).catch(() => {});
   return getMcpHandsStatus();
 }
 
@@ -489,6 +498,8 @@ export function getMcpHandsStatus() {
       bridgeHealth: h?.bridgeHealth || null,
       tsnetMobile: h?.bridgeHealth?.tsnetMobile || null,
       probe: h?.probe || null,
+      autoApply: spec.autoApply,
+      lastAutoApply: spec.lastAutoApply,
       lastError: h?.lastError || '',
       connectedAt: h?.connectedAt || null,
     };
@@ -573,13 +584,12 @@ export async function pushHelper(endId, { writeConfig = false } = {}) {
   );
   if (!call.ok) return call;
   await saveTailnetForward(id, { hostname, bridgePort, forwardPort });
-  let applied = false;
-  let applyError = '';
-  if (writeConfig && adapter) {
-    const applyCall = await applyConnectionViaMcp(id).catch((e) => ({ ok: false, error: e?.message || String(e) }));
-    if (applyCall?.ok && applyCall.result?.ok !== false) applied = true;
-    else applyError = applyCall?.result?.error || applyCall?.error || '自动改模型配置失败';
-  }
+  // 带自动改配置版：登记待下发，等 Tailscale 登录就绪后由 maybeAutoApply 执行，避免刚改完地址还没登录就断联
+  const applyPending = Boolean(writeConfig && adapter);
+  await patchHandConfig(id, {
+    autoApply: applyPending,
+    ...(applyPending ? { lastAutoApply: null } : {}),
+  }).catch(() => {});
   return {
     ...call,
     result: {
@@ -589,10 +599,20 @@ export async function pushHelper(endId, { writeConfig = false } = {}) {
       writeConfig: Boolean(adapter),
       localPort: mobilePort,
       forwardPort,
-      applied,
-      applyError,
+      applied: false,
+      applyPending,
+      applyError: '',
     },
   };
+}
+
+async function patchHandConfig(id, patch) {
+  const list = Array.isArray(getConfig().mcpHands) ? getConfig().mcpHands.slice() : [];
+  const idx = list.findIndex((x) => x && safeId(x.id) === id);
+  if (idx < 0) return null;
+  list[idx] = { ...list[idx], ...patch };
+  await updateConfig({ mcpHands: list });
+  return list[idx];
 }
 
 /** 记录该手的 tailnet 反向转发信息，并同步到电脑侧 tsnet 助手的转发表。 */
@@ -732,6 +752,44 @@ export async function applyConnectionViaMcp(endId) {
     return { ok: false, error: `MCP 手 ${id} 的桥接不支持 apply_connection（请重新生成并更新桥接包）` };
   }
   return callMcpTool(id, 'apply_connection', {}, { timeoutMs: 15000 });
+}
+
+/** 下发模型配置并记录结果：清掉挂起的自动下发标记，结果写回手配置供管理端展示。 */
+export async function applyConnectionWithTracking(endId) {
+  const id = safeId(endId);
+  if (applying.has(id)) return { ok: false, error: '这只手正在下发配置，请稍后再试' };
+  applying.add(id);
+  try {
+    const out = await applyConnectionViaMcp(id);
+    const ok = Boolean(out?.ok && out.result?.ok !== false);
+    const error = ok ? '' : String(out?.result?.error || out?.error || '自动改模型配置失败');
+    await patchHandConfig(id, {
+      autoApply: false,
+      lastAutoApply: {
+        ok,
+        error,
+        at: Date.now(),
+        ...(ok && out?.result?.baseUrl ? { baseUrl: out.result.baseUrl } : {}),
+      },
+    }).catch(() => {});
+    return out;
+  } finally {
+    applying.delete(id);
+  }
+}
+
+/** 推送时登记的自动下发：等 Tailscale 登录就绪（tsnetMobile.ready）后执行一次。 */
+export async function maybeAutoApply(endId) {
+  const id = safeId(endId);
+  const raw = (Array.isArray(getConfig().mcpHands) ? getConfig().mcpHands : []).find((x) => x && safeId(x.id) === id);
+  if (!raw || raw.autoApply !== true) return { attempted: false };
+  const h = hands.get(id);
+  if (!h || h.status !== 'connected' || h.bridgeHealth?.tsnetMobile?.ready !== true) return { attempted: false, pending: true };
+  if (applying.has(id)) return { attempted: false, pending: true };
+  const out = await applyConnectionWithTracking(id);
+  const ok = Boolean(out?.ok && out.result?.ok !== false);
+  log.info(`自动下发模型配置 ${id}${ok ? '完成' : `失败: ${out?.result?.error || out?.error || '未知原因'}`}`);
+  return { attempted: true, ok };
 }
 
 /** 经桥接的 HTTP 控制端点（不走 MCP 工具，桥接部件卸载后仍可用）。 */

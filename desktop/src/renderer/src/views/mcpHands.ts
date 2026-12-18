@@ -28,6 +28,13 @@ export interface EnvironmentProbe {
   recommendedAdapter?: string;
 }
 
+export interface LastAutoApply {
+  ok?: boolean;
+  error?: string;
+  at?: number;
+  baseUrl?: string;
+}
+
 export interface EndBrief {
   id: string;
   name?: string;
@@ -37,6 +44,8 @@ export interface EndBrief {
   mcpRemoteOnly?: boolean;
   tsnetMobile?: TsnetMobileStatus | null;
   probe?: EnvironmentProbe | null;
+  autoApply?: boolean;
+  lastAutoApply?: LastAutoApply | null;
 }
 
 interface AgentConnection {

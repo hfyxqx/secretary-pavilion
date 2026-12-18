@@ -19,7 +19,7 @@ import {
   toast,
 } from '../ui.js';
 import { subscribe, type ProxyState } from '../state.js';
-import { BRIDGE_TIP_TEXT, openBridgeGuide, renderMcpHandsCard, type EndBrief, type EnvironmentProbe, type TsnetMobileStatus } from './mcpHands.js';
+import { BRIDGE_TIP_TEXT, openBridgeGuide, renderMcpHandsCard, type EndBrief, type EnvironmentProbe, type LastAutoApply, type TsnetMobileStatus } from './mcpHands.js';
 import { openTailscaleLoginQr } from './authQr.js';
 
 /**
@@ -38,6 +38,8 @@ interface BridgeState {
   remoteOnly: boolean;
   tsnetMobile?: TsnetMobileStatus | null;
   probe?: EnvironmentProbe | null;
+  autoApply?: boolean;
+  lastAutoApply?: LastAutoApply | null;
 }
 
 interface ToolInfo {
@@ -85,8 +87,12 @@ function stateKey(s: ProxyState, bridgeMap: Map<string, BridgeState>): string {
       bridgeMap.get(id)?.remoteOnly || false,
       bridgeMap.get(id)?.tsnetMobile?.state || '',
       bridgeMap.get(id)?.tsnetMobile?.authUrl || '',
+      bridgeMap.get(id)?.tsnetMobile?.ready || false,
       bridgeMap.get(id)?.probe?.platformKey || '',
       bridgeMap.get(id)?.probe?.recommendedAdapter || '',
+      bridgeMap.get(id)?.autoApply || false,
+      bridgeMap.get(id)?.lastAutoApply?.at || 0,
+      bridgeMap.get(id)?.lastAutoApply?.ok ?? null,
     ]),
     toolsMapOf(s),
   ]);
@@ -165,28 +171,56 @@ function openLastRequest(id: string, name: string): void {
 interface PushHelperResult {
   ok?: boolean;
   error?: string;
-  result?: { ok?: boolean; platformKey?: string; adapter?: string; writeConfig?: boolean; localPort?: number; binaryBytes?: number; error?: string; applied?: boolean; applyError?: string };
+  result?: {
+    ok?: boolean;
+    platformKey?: string;
+    adapter?: string;
+    writeConfig?: boolean;
+    localPort?: number;
+    binaryBytes?: number;
+    error?: string;
+    applied?: boolean;
+    applyPending?: boolean;
+    applyError?: string;
+  };
 }
 
 const authQrShown = new Set<string>();
 
-/** 推送助手后等它启动；一旦进入待登录就自动弹出二维码，手机扫码授权。 */
-async function watchForAuthQr(endId: string, name: string): Promise<void> {
-  for (let i = 0; i < 20; i += 1) {
+/** 推送助手后等它启动；一旦进入待登录就自动弹出二维码，手机扫码授权；带自动改配置时等就绪后下发结果。 */
+async function watchForAuthQr(endId: string, name: string, opts: { expectAutoApply?: boolean } = {}): Promise<void> {
+  const rounds = opts.expectAutoApply ? 40 : 20;
+  for (let i = 0; i < rounds; i += 1) {
     await new Promise((resolve) => setTimeout(resolve, 1500));
-    const r = await api<{ ok?: boolean; hands?: Array<{ id?: string; tsnetMobile?: { state?: string; authUrl?: string; ready?: boolean } | null }> }>(
-      '/v1/admin/mcp-hands',
-    );
+    const r = await api<{
+      ok?: boolean;
+      hands?: Array<{
+        id?: string;
+        tsnetMobile?: { state?: string; authUrl?: string; ready?: boolean } | null;
+        autoApply?: boolean;
+        lastAutoApply?: LastAutoApply | null;
+      }>;
+    }>('/v1/admin/mcp-hands');
     if (!r.ok) continue;
     const hand = (r.data?.hands || []).find((h) => String(h.id || '').toLowerCase() === endId.toLowerCase());
     const tm = hand?.tsnetMobile;
-    if (tm?.ready) return;
+    if (tm?.ready) {
+      if (!opts.expectAutoApply) return;
+      if (hand?.autoApply) continue;
+      const last = hand?.lastAutoApply;
+      if (last && last.ok) {
+        toast(`已自动下发模型配置${last.baseUrl ? `：${last.baseUrl}` : ''}`);
+      } else if (last && last.ok === false) {
+        toast(`自动下发模型配置失败：${last.error || '未知原因'}，可稍后点「下发远程配置」重试`, { error: true });
+      }
+      return;
+    }
     if (tm?.state === 'auth_required' && tm.authUrl) {
       if (!authQrShown.has(tm.authUrl)) {
         authQrShown.add(tm.authUrl);
         openTailscaleLoginQr(name, tm.authUrl);
       }
-      return;
+      continue;
     }
   }
 }
@@ -236,17 +270,20 @@ async function openPushHelper(id: string, name: string, probe: EnvironmentProbe 
   const r = await api<PushHelperResult>('/v1/admin/mcp-hands/push-helper', 'POST', { endId: id, writeConfig });
   if (r.ok && r.data?.ok && r.data.result?.ok !== false) {
     const res = r.data.result;
-    const applyNote = res?.writeConfig
-      ? res.applied
-        ? ' · 已自动改好模型接口'
-        : ` · 自动改配置未成功：${res.applyError || '可稍后点「下发远程配置」重试'}`
-      : '';
+    let applyNote = '';
+    if (res?.writeConfig) {
+      applyNote = res.applyPending
+        ? ' · Tailscale 登录完成后自动下发模型配置'
+        : res.applied
+          ? ' · 已自动改好模型接口'
+          : ` · 自动改配置未成功：${res.applyError || '可稍后点「下发远程配置」重试'}`;
+    }
     toast(
       `已推送远程助手（${res?.platformKey || platformKey}${res?.adapter ? ' · 自动改配置' : ' · 仅隧道'}）${applyNote}`,
-      { error: Boolean(res?.writeConfig && !res.applied) },
+      { error: Boolean(res?.writeConfig && !res.applied && !res.applyPending) },
     );
     onDone?.();
-    void watchForAuthQr(id, name);
+    void watchForAuthQr(id, name, { expectAutoApply: Boolean(res?.applyPending) });
   } else {
     toast(r.data?.result?.error || r.data?.error || r.error || '推送助手失败', { error: true });
   }
@@ -317,6 +354,16 @@ function build(s: ProxyState, bridgeMap: Map<string, BridgeState>, onBridgeChang
         loginBtn.style.fontSize = '11.5px';
         loginBtn.style.padding = '2px 8px';
         bridgeCell.appendChild(loginBtn);
+      }
+      if (b?.autoApply) {
+        const pendingPill = pill(tm.ready ? '正在下发模型配置' : '待自动下发模型配置', 'warn');
+        pendingPill.title = 'Tailscale 登录就绪后会自动改写模型接口配置';
+        bridgeCell.appendChild(pendingPill);
+      } else if (b?.lastAutoApply && tm.ready && Date.now() - (Number(b.lastAutoApply.at) || 0) < 10 * 60 * 1000) {
+        const la = b.lastAutoApply;
+        const applyPill = pill(la.ok ? '模型配置已自动下发' : '模型配置自动下发失败', la.ok ? 'ok' : 'err');
+        applyPill.title = la.ok ? la.baseUrl || '' : la.error || '';
+        bridgeCell.appendChild(applyPill);
       }
     }
     const btn = button(
@@ -484,6 +531,8 @@ export async function renderDevices(host: HTMLElement, opts?: { file?: string; s
         remoteOnly: Boolean(e.mcpRemoteOnly),
         tsnetMobile: e.tsnetMobile || null,
         probe: e.probe || null,
+        autoApply: e.autoApply === true,
+        lastAutoApply: e.lastAutoApply || null,
       });
     }
     bridgeMap = next;

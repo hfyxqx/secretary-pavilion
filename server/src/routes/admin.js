@@ -232,6 +232,8 @@ export async function adminRoutes(req, res, url) {
       mcpRemoteOnly: statusById.get(id)?.bridgeHealth?.remoteOnly === true,
       tsnetMobile: statusById.get(id)?.tsnetMobile || null,
       probe: statusById.get(id)?.probe || null,
+      autoApply: statusById.get(id)?.autoApply === true,
+      lastAutoApply: statusById.get(id)?.lastAutoApply || null,
     }));
     sendJSON(res, 200, { ok: true, hands, ends });
     return true;
@@ -375,7 +377,7 @@ export async function adminRoutes(req, res, url) {
     }
     try {
       const mcp = await import('../mcpHands.js');
-      const out = await mcp.applyConnectionViaMcp(endId);
+      const out = await mcp.applyConnectionWithTracking(endId);
       sendJSON(res, 200, out);
     } catch (e) {
       sendJSON(res, 200, { ok: false, error: e instanceof Error ? e.message : String(e) });
