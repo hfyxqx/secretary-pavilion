@@ -6,6 +6,7 @@ import { StringDecoder } from 'node:string_decoder';
 import { vaultRoot } from './consciousness/store.js';
 import { atomicWrite, createLogger, ensureDir, sha256 } from './util.js';
 import { streamHandAttachmentToTemp } from './kbAttachStream.js';
+import { buildZip } from './skills/zip.js';
 import {
   FILE_PART_TYPES,
   firstString,
@@ -525,5 +526,49 @@ export async function uploadHtmlShelfFiles(files = []) {
     }
   }
   return { ok: saved.length > 0 || (failed.length === 0 && list.length === 0), saved, failed };
+}
+
+/** 把所选 HTML 书架条目（连同存在的同名 .md 讲解稿）打成 zip 供另存导出。 */
+function zipStamp() {
+  const d = new Date();
+  const p = (n) => String(n).padStart(2, '0');
+  return d.getFullYear() + p(d.getMonth() + 1) + p(d.getDate()) + '-' + p(d.getHours()) + p(d.getMinutes()) + p(d.getSeconds());
+}
+
+export async function exportHtmlShelfZip(names = []) {
+  const dir = path.resolve(htmlKnowledgeDir());
+  const rootLower = process.platform === 'win32' ? dir.toLowerCase() : dir;
+  const list = Array.isArray(names) ? names.slice(0, 500) : [];
+  const entries = [];
+  const seen = new Set();
+  for (const raw of list) {
+    try {
+      let rel = String(raw || '').trim().split(String.fromCharCode(92)).join('/');
+      const prefix = HTML_KNOWLEDGE_SUBDIR + '/';
+      if (rel.startsWith(prefix)) rel = rel.slice(prefix.length);
+      if (!rel || rel.startsWith('/') || rel.split('/').some((seg) => !seg || seg === '.' || seg === '..')) continue;
+      const abs = path.resolve(dir, ...rel.split('/'));
+      const check = process.platform === 'win32' ? abs.toLowerCase() : abs;
+      if (!check.startsWith(rootLower + path.sep)) continue;
+      if (!/[.]html?$/i.test(abs)) continue;
+      const st = await fs.stat(abs).catch(() => null);
+      if (!st || !st.isFile()) continue;
+      if (!seen.has(rel)) {
+        entries.push({ name: rel, data: await fs.readFile(abs) });
+        seen.add(rel);
+      }
+      const mdRel = rel.replace(/[.]html?$/i, '.md');
+      const mdAbs = path.resolve(dir, ...mdRel.split('/'));
+      if (!seen.has(mdRel) && (await fs.stat(mdAbs).then((s) => s.isFile()).catch(() => false))) {
+        entries.push({ name: mdRel, data: await fs.readFile(mdAbs) });
+        seen.add(mdRel);
+      }
+    } catch {
+      // skip bad entry
+    }
+  }
+  if (!entries.length) return null;
+  const filename = 'html-shelf-' + zipStamp() + '.zip';
+  return { filename, buffer: buildZip(entries), count: entries.length };
 }
 

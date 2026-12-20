@@ -1,5 +1,7 @@
 import { getRegistry } from '../store.js';
-import { deleteShelfSkill, importShelfSkillZip, scanShelf } from '../skills/shelf.js';
+import { promises as fs } from 'node:fs';
+import { deleteShelfSkill, importShelfSkillZip, resolveShelfSkillZip, scanShelf } from '../skills/shelf.js';
+import { buildZip } from '../skills/zip.js';
 import { createDelivery, listDeliveries, removePendingDeliveriesForSkill } from '../skills/deliver.js';
 import * as mcpHands from '../mcpHands.js';
 import { readJSON, sendError, sendJSON } from '../util.js';
@@ -104,6 +106,88 @@ export async function skillsRoutes(req, res, url) {
       }
     }
     sendJSON(res, 200, { ok: failed.length === 0 || deleted.length > 0, deleted, failed });
+    return true;
+  }
+
+  if (url.pathname === '/v1/admin/skills/deliver-batch' && req.method === 'POST') {
+    const body = await readJSON(req).catch(() => ({}));
+    const end = String(body.end || '').trim();
+    const skills = Array.isArray(body.skills)
+      ? [...new Set(body.skills.map((s) => String(s || '').trim()).filter(Boolean))].slice(0, 200)
+      : [];
+    if (!end || !skills.length) {
+      sendError(res, 400, '缺少 skills 或 end', 'invalid_request_error');
+      return true;
+    }
+    const results = [];
+    for (const skill of skills) {
+      try {
+        const out = await createDelivery({ skill, end });
+        const d = out?.delivery || null;
+        results.push({
+          skill,
+          ok: true,
+          existing: Boolean(out?.existing),
+          status: d?.status || '',
+          delivery: d
+            ? {
+                id: d.id,
+                skill: d.skill,
+                displayName: d.displayName,
+                end: d.end,
+                endName: d.endName,
+                status: d.status,
+                via: d.via || '',
+                installedDir: d.installedDir || '',
+                error: d.error || '',
+              }
+            : null,
+        });
+      } catch (e) {
+        results.push({ skill, ok: false, error: e instanceof Error ? e.message : String(e) });
+      }
+    }
+    sendJSON(res, 200, { ok: results.some((r) => r.ok), results });
+    return true;
+  }
+
+  if (url.pathname === '/v1/admin/skills/export' && req.method === 'POST') {
+    const body = await readJSON(req).catch(() => ({}));
+    const names = Array.isArray(body.names)
+      ? [...new Set(body.names.map((n) => String(n || '').trim()).filter(Boolean))].slice(0, 200)
+      : [];
+    if (!names.length) {
+      sendError(res, 400, '缺少要导出的技能', 'invalid_request_error');
+      return true;
+    }
+    const entries = [];
+    for (const name of names) {
+      const zipPath = resolveShelfSkillZip(name);
+      if (!zipPath) continue;
+      try {
+        const st = await fs.stat(zipPath);
+        if (!st.isFile()) continue;
+        entries.push({ name: `${name}.zip`, data: await fs.readFile(zipPath) });
+      } catch {
+        // skip missing
+      }
+    }
+    if (!entries.length) {
+      sendError(res, 404, '没有可导出的技能', 'not_found');
+      return true;
+    }
+    const buffer = buildZip(entries);
+    const d = new Date();
+    const p = (n) => String(n).padStart(2, '0');
+    const stamp = `${d.getFullYear()}${p(d.getMonth() + 1)}${p(d.getDate())}-${p(d.getHours())}${p(d.getMinutes())}${p(d.getSeconds())}`;
+    const filename = `skill-shelf-${stamp}.zip`;
+    res.writeHead(200, {
+      'Content-Type': 'application/zip',
+      'Content-Disposition': `attachment; filename="${filename}"`,
+      'Content-Length': buffer.length,
+      'Cache-Control': 'no-store',
+    });
+    res.end(buffer);
     return true;
   }
 

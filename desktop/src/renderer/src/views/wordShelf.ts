@@ -8,6 +8,8 @@ export async function renderWordShelf(host: HTMLElement, opts?: { embedded?: boo
     endpoint: '/v1/admin/consciousness/kb/word',
     deleteEndpoint: '/v1/admin/consciousness/kb/word/delete',
     uploadEndpoint: '/v1/admin/consciousness/kb/word/upload',
+    exportEndpoint: '/v1/admin/consciousness/kb/word/export',
+    exportBaseName: 'doc-shelf',
     accept: '.docx,.doc,.rtf,.wps,.pdf,.txt',
     pageTitle: '文档书架',
     pageSub: '收着单发的 Word / PDF / TXT 等文档；点一张卡片就用系统默认软件打开',

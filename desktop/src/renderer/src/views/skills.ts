@@ -1,4 +1,4 @@
-import { api, el, esc, fmtBytes, fmtTime } from '../shared.js';
+import { api, el, esc, exportShelfZip, exportZipName, fmtBytes, fmtTime } from '../shared.js';
 import { errorState } from '../errors.js';
 import {
   button,
@@ -194,20 +194,27 @@ export async function renderSkills(host: HTMLElement, opts?: { file?: string; se
     paint(r.data || {});
   };
 
-  const pickEnd = async (skill: ShelfSkill, ends: EndInfo[]): Promise<void> => {
+  const pickEndForSkills = async (targetSkills: ShelfSkill[], ends: EndInfo[]): Promise<void> => {
+    if (!targetSkills.length) return;
     if (!ends.length) {
       toast('还没有 agent 软件接入代理，先接入一个 agent', { error: true });
       return;
     }
+    const multi = targetSkills.length > 1;
+    const skill = targetSkills[0];
     let picked = (ends.find((e) => e.mcpConnected) || ends.find((e) => e.online) || ends[0]).id;
     const box = el('div');
     const lead = el('div', { style: 'margin-bottom:10px' });
-    lead.appendChild(el('div', {}, `把「${esc(skill.displayName)}」传给哪个 agent？`));
+    lead.appendChild(el('div', {}, multi ? `把所选 ${targetSkills.length} 个技能传给哪个 agent？` : `把「${esc(skill.displayName)}」传给哪个 agent？`));
+    const totalBytes = targetSkills.reduce((sum, s) => sum + (Number(s.bytes) || 0), 0);
+    const totalFiles = targetSkills.reduce((sum, s) => sum + (Number(s.files) || 0), 0);
     lead.appendChild(
       el(
         'div',
         { class: 'muted', style: 'font-size:12px;margin-top:4px' },
-        `${skill.files} 个文件 · ${fmtBytes(skill.bytes)}。桥接已连接的端会直接送达；走端协议的端会等它来领取，这里都能看到进度。`,
+        multi
+          ? `${targetSkills.length} 个技能 · ${fmtBytes(totalBytes)}（共 ${totalFiles} 个文件）。桥接已连接的端会直接送达；走端协议的端会等它来领取，这里都能看到进度。`
+          : `${skill.files} 个文件 · ${fmtBytes(skill.bytes)}。桥接已连接的端会直接送达；走端协议的端会等它来领取，这里都能看到进度。`,
       ),
     );
     box.appendChild(lead);
@@ -267,11 +274,42 @@ export async function renderSkills(host: HTMLElement, opts?: { file?: string; se
     syncHint();
 
     const confirmed = await modal({
-      title: '传送技能',
+      title: multi ? `批量推送 ${targetSkills.length} 个技能` : '传送技能',
       body: box,
-      confirmLabel: '传送',
+      confirmLabel: multi ? `推送 ${targetSkills.length} 个` : '传送',
     });
     if (!confirmed) return;
+    if (multi) {
+      const r = await api<{
+        ok?: boolean;
+        error?: string;
+        results?: Array<{ skill: string; ok: boolean; existing?: boolean; status?: string; error?: string; delivery?: DeliveryInfo | null }>;
+      }>('/v1/admin/skills/deliver-batch', 'POST', { skills: targetSkills.map((s) => s.name), end: picked });
+      if (!r.ok || !r.data) {
+        toast(r.data?.error || r.error || '批量推送失败', { error: true });
+        return;
+      }
+      const results = r.data.results || [];
+      if (!results.length) {
+        toast(r.data?.error || '没有推送结果', { error: true });
+        return;
+      }
+      const okN = results.filter((x) => x.ok).length;
+      const doneN = results.filter((x) => x.ok && x.delivery?.status === 'done').length;
+      const pendingN = results.filter((x) => x.ok && x.delivery?.status !== 'done' && x.delivery?.status !== 'failed').length;
+      const failedN = results.length - doneN - pendingN;
+      const target = ends.find((e) => e.id === picked)?.name || picked;
+      if (!okN) {
+        toast(`批量推送失败：${results.find((x) => !x.ok)?.error || '未知原因'}`, { error: true });
+      } else {
+        toast(
+          `已推送到 ${target}：已送达 ${doneN} 个${pendingN ? `、待领取 ${pendingN} 个` : ''}${failedN ? `、失败 ${failedN} 个` : ''}`,
+          failedN ? { error: true } : undefined,
+        );
+      }
+      await load(false);
+      return;
+    }
     const r = await api<{ ok?: boolean; existing?: boolean; delivery?: DeliveryInfo }>('/v1/admin/skills/deliver', 'POST', {
       skill: skill.name,
       end: picked,
@@ -301,6 +339,8 @@ export async function renderSkills(host: HTMLElement, opts?: { file?: string; se
     }
     await load(false);
   };
+
+  const pickEnd = (skill: ShelfSkill, ends: EndInfo[]): Promise<void> => pickEndForSkills([skill], ends);
 
   const removeSkill = async (skill: ShelfSkill): Promise<void> => {
     const confirmed = await modal({
@@ -866,6 +906,34 @@ export async function renderSkills(host: HTMLElement, opts?: { file?: string; se
           delSel.classList.add('sm');
           delSel.disabled = shelfSelected.size === 0;
           delSel.addEventListener('click', () => void removeSkills([...shelfSelected]));
+          const pushSel = button(`批量推送…（${shelfSelected.size}）`, 'ghost');
+          pushSel.classList.add('sm');
+          pushSel.disabled = shelfSelected.size === 0 || ends.length === 0;
+          if (!ends.length) pushSel.title = '还没有 agent 软件接入代理';
+          pushSel.addEventListener('click', () => {
+            const chosen = skills.filter((s) => shelfSelected.has(s.name));
+            void pickEndForSkills(chosen, ends);
+          });
+          const expSel = button(`导出所选（${shelfSelected.size}）`, 'ghost');
+          expSel.classList.add('sm');
+          expSel.disabled = shelfSelected.size === 0;
+          expSel.addEventListener('click', async () => {
+            const names = [...shelfSelected];
+            if (!names.length) return;
+            setLoading(expSel, '准备导出…');
+            const r = await exportShelfZip({
+              path: '/v1/admin/skills/export',
+              body: { names },
+              suggestedName: exportZipName('skill-shelf'),
+            });
+            setLoading(expSel, null);
+            if (r?.canceled) return;
+            if (!r?.ok) {
+              toast(r?.error || '导出失败', { error: true });
+              return;
+            }
+            toast(`已导出 ${names.length} 个技能到：${r.filePath || '所选位置'}`);
+          });
           const exit = button('退出批量', 'ghost');
           exit.classList.add('sm');
           exit.addEventListener('click', () => {
@@ -873,7 +941,7 @@ export async function renderSkills(host: HTMLElement, opts?: { file?: string; se
             shelfSelected.clear();
             renderShelf();
           });
-          shelfHeadRight.append(selAll, delSel, exit);
+          shelfHeadRight.append(selAll, pushSel, expSel, delSel, exit);
         }
       }
       if (opts?.embedded) shelfHeadRight.appendChild(refreshBtn);

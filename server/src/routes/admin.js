@@ -840,6 +840,28 @@ export async function adminRoutes(req, res, url) {
     sendJSON(res, 200, await kbHtml.uploadHtmlShelfFiles(files));
     return true;
   }
+  if (url.pathname === '/v1/admin/consciousness/kb/html/export' && req.method === 'POST') {
+    const body = await readJSON(req).catch(() => ({}));
+    const names = Array.isArray(body.names) ? body.names.map((n) => String(n || '')).slice(0, 500) : [];
+    if (!names.length) {
+      sendError(res, 400, '缺少要导出的文件', 'invalid_request_error');
+      return true;
+    }
+    const kbHtml = await import('../kbHtml.js');
+    const out = await kbHtml.exportHtmlShelfZip(names);
+    if (!out) {
+      sendError(res, 404, '没有可导出的文件', 'not_found');
+      return true;
+    }
+    res.writeHead(200, {
+      'Content-Type': 'application/zip',
+      'Content-Disposition': `attachment; filename="${out.filename}"`,
+      'Content-Length': out.buffer.length,
+      'Cache-Control': 'no-store',
+    });
+    res.end(out.buffer);
+    return true;
+  }
   if (url.pathname === '/v1/admin/consciousness/kb/word/delete' && req.method === 'POST') {
     const body = await readJSON(req).catch(() => ({}));
     const names = Array.isArray(body.names) ? body.names.map((n) => String(n || '')).slice(0, 500) : [];
@@ -864,6 +886,28 @@ export async function adminRoutes(req, res, url) {
     }
     const kbWord = await import('../kbWord.js');
     sendJSON(res, 200, await kbWord.uploadWordShelfFiles(files));
+    return true;
+  }
+  if (url.pathname === '/v1/admin/consciousness/kb/word/export' && req.method === 'POST') {
+    const body = await readJSON(req).catch(() => ({}));
+    const names = Array.isArray(body.names) ? body.names.map((n) => String(n || '')).slice(0, 500) : [];
+    if (!names.length) {
+      sendError(res, 400, '缺少要导出的文件', 'invalid_request_error');
+      return true;
+    }
+    const kbWord = await import('../kbWord.js');
+    const out = await kbWord.exportWordShelfZip(names);
+    if (!out) {
+      sendError(res, 404, '没有可导出的文件', 'not_found');
+      return true;
+    }
+    res.writeHead(200, {
+      'Content-Type': 'application/zip',
+      'Content-Disposition': `attachment; filename="${out.filename}"`,
+      'Content-Length': out.buffer.length,
+      'Cache-Control': 'no-store',
+    });
+    res.end(out.buffer);
     return true;
   }
   if (url.pathname === '/v1/admin/consciousness/kb/file' && req.method === 'GET') {

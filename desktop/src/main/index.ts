@@ -1,4 +1,4 @@
-import { app, BrowserWindow, ipcMain, Menu, nativeImage, nativeTheme, shell, Tray } from 'electron';
+import { app, BrowserWindow, dialog, ipcMain, Menu, nativeImage, nativeTheme, shell, Tray } from 'electron';
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -562,6 +562,42 @@ app.whenReady().then(() => {
       return { ok: false, error: err instanceof Error ? err.message : String(err) };
     }
   });
+
+  // 三书架批量导出：先弹系统「另存为」选地址，再向代理请求 zip 写入所选文件
+  ipcMain.handle(
+    'export:save-download',
+    async (e, opts: { baseUrl?: string; token?: string; path?: string; body?: unknown; suggestedName?: string }) => {
+      if (!trustedSender(e)) return { ok: false, error: '请求来源不可信' };
+      const p = String(opts?.path || '');
+      if (!/^\/v1\/admin\/(?:skills\/export|consciousness\/kb\/(?:html|word)\/export)(?:\?|$)/.test(p)) {
+        return { ok: false, error: '不允许导出的路径' };
+      }
+      try {
+        const suggested = String(opts?.suggestedName || 'export.zip').replace(/[\\/:*?"<>|]/g, '-');
+        const defaultPath = path.join(app.getPath('downloads'), suggested);
+        const options = { title: '导出另存为', defaultPath, filters: [{ name: 'ZIP 压缩包', extensions: ['zip'] }] };
+        const win = mainWindow;
+        const picked = win ? await dialog.showSaveDialog(win, options) : await dialog.showSaveDialog(options);
+        if (picked.canceled || !picked.filePath) return { ok: false, canceled: true };
+        const base = normalizeBase(String(opts?.baseUrl || ''));
+        const res = await fetch(`${base}${p}`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', ...authHeaders(opts?.token) },
+          body: JSON.stringify(opts?.body ?? {}),
+          signal: AbortSignal.timeout(300000),
+        });
+        if (!res.ok) {
+          const text = await res.text().catch(() => '');
+          return { ok: false, status: res.status, error: `HTTP ${res.status} ${text.slice(0, 200)}` };
+        }
+        const data = Buffer.from(await res.arrayBuffer());
+        fs.writeFileSync(picked.filePath, data);
+        return { ok: true, filePath: picked.filePath, bytes: data.length };
+      } catch (err) {
+        return { ok: false, error: err instanceof Error ? err.message : String(err) };
+      }
+    },
+  );
 
   // 渲染端没法自己判断「目录到底开没开」：window.open 被 setWindowOpenHandler 一律 deny，
   // 返回值永远是 null。这里直接让系统文件管理器打开，并把真实结果回给渲染端——
