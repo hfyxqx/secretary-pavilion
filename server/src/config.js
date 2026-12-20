@@ -32,7 +32,7 @@ export const DEFAULTS = {
   defaultUpstreamId: '',
   // MCP 手（无对话通道）：[{ id:'operit', name:'Operit', url:'http://手机:8765/mcp', token:'...', enabled:true }]
   mcpHands: [],
-  maxRounds: 12,
+  maxRounds: 32,
   toolTimeoutMs: 60000,
   pollWaitSec: 55,
   toolResultMaxChars: 8000,
@@ -288,6 +288,27 @@ function normalizeConsciousness() {
   return changed;
 }
 
+const LEGACY_DEFAULT_MAX_ROUNDS = 12;
+
+function normalizeLimits() {
+  let changed = false;
+  const n = Number(config.maxRounds);
+  if (!Number.isFinite(n) || n < 1) {
+    config.maxRounds = DEFAULTS.maxRounds;
+    changed = true;
+  } else if (Math.floor(n) === LEGACY_DEFAULT_MAX_ROUNDS) {
+    config.maxRounds = DEFAULTS.maxRounds;
+    changed = true;
+    console.warn(
+      `[config] maxRounds 旧默认 ${LEGACY_DEFAULT_MAX_ROUNDS} 已自动提升为 ${DEFAULTS.maxRounds}（复杂工具任务需要更多轮；可在 config.json 调整）`,
+    );
+  } else if (n !== Math.floor(n)) {
+    config.maxRounds = Math.floor(n);
+    changed = true;
+  }
+  return changed;
+}
+
 export async function loadConfig() {
   const text = await readFileIfExists(CONFIG_FILE);
   if (text) {
@@ -298,7 +319,7 @@ export async function loadConfig() {
     }
   }
   const upstreamChanged = normalizeUpstreams();
-  if (normalizeConsciousness() || upstreamChanged) {
+  if (normalizeConsciousness() || upstreamChanged || normalizeLimits()) {
     await atomicWrite(CONFIG_FILE, JSON.stringify(config, null, 2));
   }
   return config;

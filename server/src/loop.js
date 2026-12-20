@@ -885,7 +885,11 @@ export async function handleChat(req, res, body) {
   let lastCleanContent = '';
   let pendingClientCalls = null;
   let pendingClientContent = '';
-  const maxRounds = cfg.maxRounds || 12;
+  const maxRounds = Math.max(1, Number(cfg.maxRounds) || 32);
+  // 复杂任务（例如通过桥接连续改文件、验证页面）会自然超过软上限：只要上一轮确实执行了工具并取得结果，
+  // 就允许继续到硬上限；停滞（没真正执行任何工具）时越过软上限即停。
+  const hardMaxRounds = Math.min(128, maxRounds + 32);
+  let idleRounds = 0;
   const guard = createLoopGuard();
 
   try {
@@ -904,9 +908,9 @@ export async function handleChat(req, res, body) {
 
     for (let round = 1; ; round += 1) {
       if (aborted) throw new Error('客户端已断开');
-      if (round > maxRounds) {
+      if (round > hardMaxRounds || (round > maxRounds && idleRounds >= 1)) {
         turnStatus = 'max_rounds';
-        const note = '\n[已达到工具循环上限，本轮结束]';
+        const note = '\n[已达到工具循环上限，本轮结束；回复“继续”即可接着做]';
         finalContent += note;
         if (sse) sse.data(chunkFrame({ id: requestId, model, created, delta: { content: note } }));
         store.addMessage(session, { role: 'assistant', content: note });
@@ -1245,6 +1249,10 @@ export async function handleChat(req, res, body) {
         const g = guard.record(call.function.name, call.function.arguments, result);
         if (g.stop && !guardStop) guardStop = g.reason;
       }
+      const executedCount = runnableCalls.filter(
+        (call) => !preErrors.has(call.id) && !guardHits.has(call.id) && resultById.has(call.id),
+      ).length;
+      idleRounds = executedCount > 0 ? 0 : idleRounds + 1;
       for (const call of runnableCalls) {
         const result = resultById.get(call.id) ?? { ok: false, error: 'unrouted' };
         store.addMessage(session, {

@@ -370,6 +370,61 @@ test('客户端中途断开：本轮快速中止并记录 aborted', async () => 
   }
 });
 
+test('长工具任务：超过软上限但仍在持续推进时继续执行，不提前截断', async () => {
+  const identity = await import('../src/identity.js');
+  await identity.ensureIdentity();
+  const longDoc = Array.from({ length: 80 }, (_, i) => `line-${i}-${'x'.repeat(40)}`).join('\n');
+  await identity.writeDoc('MEMORY.md', longDoc, 'replace');
+
+  const before = cfg.maxRounds;
+  cfg.maxRounds = 3;
+  let calls = 0;
+  const mock = await startMockServer(async (req, res) => {
+    calls += 1;
+    res.writeHead(200, { 'Content-Type': 'text/event-stream; charset=utf-8' });
+    if (calls <= 6) {
+      sseFrame(
+        res,
+        {
+          tool_calls: [
+            {
+              index: 0,
+              id: `call_long_${calls}`,
+              type: 'function',
+              function: {
+                name: 'proxy__core_read',
+                arguments: JSON.stringify({ file: 'MEMORY.md', offset: calls * 200, limit: 200 }),
+              },
+            },
+          ],
+        },
+        'tool_calls',
+      );
+      res.write('data: [DONE]\n\n');
+      res.end();
+      return;
+    }
+    sseFrame(res, { content: '长任务做完了' });
+    sseEnd(res);
+  });
+  cfg.upstream.baseUrl = mock.url;
+  try {
+    const res = fakeRes();
+    const sid = await handleChat({ method: 'POST', headers: { 'x-end-id': 'operit' } }, res, {
+      model: 'mock-model',
+      stream: false,
+      messages: [{ role: 'user', content: '做一个需要很多步工具的长任务' }],
+    });
+    assert.equal(calls, 7, '软上限 3 轮后仍应继续，直到模型给出最终正文');
+    const s = await store.getSession(sid);
+    assert.ok(!JSON.stringify(s.messages).includes('工具循环上限'), '有进展时不应提前截断');
+    assert.ok(res.body.includes('长任务做完了'));
+  } finally {
+    cfg.maxRounds = before;
+    await mock.close();
+  }
+});
+
 test('上下文裁剪按工具轮成组、修复孤儿，并兼容旧多模态 JSON 字符串', async () => {
   const { composeMessages } = await import('../src/context.js');
   const prevLimit = cfg.contextLimit;
