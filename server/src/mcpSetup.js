@@ -302,6 +302,7 @@ async function coreGuide(endIdRaw, opts = {}) {
       `桥接跑起来后，连接地址用 ${suggestedUrl}（和代理同一台电脑就用 ${localhostUrl}），令牌已经在压缩包的 config.json 里。`,
       '回到本页点这个 agent 行的「安装桥接…」，看完教程点「好了，已装好桥接」（相当于保存地址并连接）：显示「桥接已连接」就能直接派工具和发技能了。',
       '桥接连上后代理会通过 MCP 只读探测宿主系统与配置可写性，再在设备行里按结果选择推送第二波远程连接助手（不同平台 / 带不带自动改配置）。',
+      '桥接连上后会自动把 Skill 书架里的「讲解HTML」技能装进这只手（走 install_skill；已装过或书架上没有就跳过），不用再手动去书架点传送。',
     ];
     const step2 = `2) 默认把桥接注册为当前客户端自己的 MCP server（如果有 MCP 配置入口，填 command: node，args: ["<安装目录>/bridge.mjs", "--config", "<安装目录>/config.json", "--stdio"]，随客户端启动/退出）；如果客户端没有自动启动入口，也只在客户端运行期间用 --stdio 启动。config.json 里的 skillsDir/roots/cwd 是代理预填的默认值，路径不存在或不符合当前环境时按实际改成可用目录（改后告诉我）。`;
     const downloadNote = '下载地址是电脑的局域网地址，仅当前设备与电脑在同一局域网时可直接下载';

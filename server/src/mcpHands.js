@@ -259,8 +259,17 @@ export async function connectHand(spec) {
     cur.connectedAt = Date.now();
     cur.lastError = '';
     log.info(`MCP 手 ${id} 已连接（${tools.length} 个工具）${cur.serverInfo?.name ? ` · ${cur.serverInfo.name}` : ''}`);
-    // 离线期间积压的技能传送，连上后自动补发
-    void import('./skills/deliver.js').then((d) => d.drainPendingDeliveries()).catch(() => {});
+    // 桥接连上后：先自动装默认技能（书架里有的，走 install_skill 通道），再补发离线期间积压的技能传送
+    void import('./skills/deliver.js')
+      .then(async (d) => {
+        const auto = await d.autoInstallDefaultSkills(id).catch(() => []);
+        for (const a of auto) {
+          if (a.status === 'done') log.info(`默认技能已随桥接连上自动安装 ${id}/${a.skill}`);
+          else if (a.status !== 'pending') log.warn(`默认技能自动安装未成功 ${id}/${a.skill}: ${a.error || a.status}`);
+        }
+        await d.drainPendingDeliveries().catch(() => []);
+      })
+      .catch(() => {});
     return { ok: true, tools: tools.length };
   };
 

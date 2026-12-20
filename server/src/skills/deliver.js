@@ -210,6 +210,31 @@ export async function listInstalledForEnd(endId) {
   return Array.from(bySkill.values());
 }
 
+/** 桥接连上后默认随桥接一起装的技能（书架上存在才会装，已装过就跳过）。 */
+export const DEFAULT_BRIDGE_SKILLS = ['讲解HTML'];
+
+/** 给刚连上的手自动补装默认技能：走正常传送/install_skill 通道，已收到或正在传送的跳过。 */
+export async function autoInstallDefaultSkills(endId) {
+  const id = String(endId || '').toLowerCase();
+  if (!id) return [];
+  const out = [];
+  for (const skill of DEFAULT_BRIDGE_SKILLS) {
+    const info = await readShelfSkillInfo(skill).catch(() => null);
+    if (!info) continue;
+    const store = await loadStore();
+    const mine = store.deliveries.filter((d) => d.skill === skill && String(d.end || '').toLowerCase() === id);
+    if (mine.some((d) => d.status === 'done' || ACTIVE.has(d.status))) continue;
+    if (!getRegistry().ends?.[id]) continue;
+    try {
+      const r = await createDelivery({ skill, end: id });
+      out.push({ skill, status: r.delivery?.status || 'pending', error: r.delivery?.error || '' });
+    } catch (e) {
+      out.push({ skill, status: 'failed', error: String(e?.message || e) });
+    }
+  }
+  return out;
+}
+
 export async function openManifest(id, endId) {
   return withStoreLock(async () => {
     const store = await loadStore();
