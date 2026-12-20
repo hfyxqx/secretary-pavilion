@@ -1,6 +1,19 @@
 import { api, el, esc, openLocalPath } from '../shared.js';
 import { errorState } from '../errors.js';
-import { button, card, emptyState, modal, note, pageHeader, skeleton, toast } from '../ui.js';
+import { button, card, emptyState, modal, note, pageHeader, setLoading, skeleton, toast } from '../ui.js';
+
+function fileToBase64(file: File): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onerror = () => reject(reader.error || new Error('读取文件失败'));
+    reader.onload = () => {
+      const text = String(reader.result || '');
+      const idx = text.indexOf(',');
+      resolve(idx >= 0 ? text.slice(idx + 1) : text);
+    };
+    reader.readAsDataURL(file);
+  });
+}
 
 export interface ShelfFileItem {
   name: string;
@@ -29,6 +42,8 @@ export interface FileShelfConfig {
   embedded?: boolean;
   endpoint: string;
   deleteEndpoint: string;
+  uploadEndpoint: string;
+  accept: string;
   pageTitle: string;
   pageSub: string;
   storageLabel: string;
@@ -45,6 +60,63 @@ export interface FileShelfConfig {
 export async function renderFileShelf(host: HTMLElement, cfg: FileShelfConfig): Promise<void> {
   const root = el('div');
   const refreshBtn = button('刷新', 'ghost', () => void load(true));
+  const uploadInput = el('input', { type: 'file', multiple: 'multiple', accept: cfg.accept }) as HTMLInputElement;
+  uploadInput.style.display = 'none';
+  const uploadBtn = button(`上传本地${cfg.itemLabel.trim()}`, 'ghost');
+  uploadBtn.classList.add('sm');
+  uploadBtn.addEventListener('click', () => uploadInput.click());
+  uploadInput.addEventListener('change', async () => {
+    const picked = Array.from(uploadInput.files || []);
+    uploadInput.value = '';
+    if (!picked.length) return;
+    const payload: Array<{ filename: string; dataBase64: string }> = [];
+    const failedLocal: Array<{ error: string }> = [];
+    for (const f of picked) {
+      if (f.size > 50 * 1024 * 1024) {
+        failedLocal.push({ error: `${f.name} 超过 50MB` });
+        continue;
+      }
+      try {
+        payload.push({ filename: f.name, dataBase64: await fileToBase64(f) });
+      } catch {
+        failedLocal.push({ error: `${f.name} 读取失败` });
+      }
+    }
+    if (!payload.length) {
+      toast(`没上传：${failedLocal[0]?.error || '读取文件失败'}`, { error: true });
+      return;
+    }
+    setLoading(uploadBtn, '上传中…');
+    const r = await api<{
+      ok?: boolean;
+      saved?: Array<{ relPath: string; replaced?: boolean; backup?: string; mdRelPath?: string }>;
+      failed?: Array<{ name?: string; error?: string }>;
+      error?: string;
+    }>(cfg.uploadEndpoint, 'POST', { files: payload }, { timeoutMs: 180000 });
+    setLoading(uploadBtn, null);
+    if (!r.ok || !r.data) {
+      toast(r.data?.error || r.error || '上传失败', { error: true });
+      return;
+    }
+    const saved = r.data.saved || [];
+    const failed = [...(r.data.failed || []), ...failedLocal];
+    if (saved.length) {
+      const replaced = saved.filter((s) => s.replaced).length;
+      const mds = saved.filter((s) => s.mdRelPath).length;
+      toast(
+        `已上传 ${saved.length} 个${cfg.itemLabel}${replaced ? `（${replaced} 个同名已先备份旧版再覆盖）` : ''}${mds ? `，并抽出 ${mds} 份 Markdown 建索引` : ''}`,
+      );
+    }
+    if (failed.length) {
+      toast(`${failed.length} 个没上传：${failed[0].error || '格式不支持'}${failed.length > 1 ? ` 等 ${failed.length} 个` : ''}`, {
+        error: true,
+      });
+    }
+    batchMode = false;
+    selected.clear();
+    await load(false);
+  });
+  root.appendChild(uploadInput);
   if (!cfg.embedded) root.appendChild(pageHeader(cfg.pageTitle, cfg.pageSub, [refreshBtn]));
   const body = el('div');
   root.appendChild(body);
@@ -72,6 +144,7 @@ export async function renderFileShelf(host: HTMLElement, cfg: FileShelfConfig): 
     });
     head.appendChild(el('h3', { style: 'margin:0;font-size:14px' }, esc(`书架里的${cfg.itemLabel}（${items.length} 个）`)));
     const tools = el('div', { class: 'row', style: 'gap:6px;flex-wrap:wrap;align-items:center' });
+    tools.appendChild(uploadBtn);
     if (items.length) {
       if (!batchMode) {
         const bm = button('批量管理', 'ghost', () => {

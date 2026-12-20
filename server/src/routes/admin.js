@@ -825,6 +825,21 @@ export async function adminRoutes(req, res, url) {
     sendJSON(res, 200, await kbHtml.deleteHtmlShelfItems(names));
     return true;
   }
+  if (url.pathname === '/v1/admin/consciousness/kb/html/upload' && req.method === 'POST') {
+    const body = await readJSON(req, 200 * 1024 * 1024).catch(() => null);
+    if (!body) {
+      sendError(res, 413, '上传内容过大或格式不正确', 'invalid_request_error');
+      return true;
+    }
+    const files = Array.isArray(body.files) ? body.files : [];
+    if (!files.length) {
+      sendError(res, 400, '缺少要上传的文件', 'invalid_request_error');
+      return true;
+    }
+    const kbHtml = await import('../kbHtml.js');
+    sendJSON(res, 200, await kbHtml.uploadHtmlShelfFiles(files));
+    return true;
+  }
   if (url.pathname === '/v1/admin/consciousness/kb/word/delete' && req.method === 'POST') {
     const body = await readJSON(req).catch(() => ({}));
     const names = Array.isArray(body.names) ? body.names.map((n) => String(n || '')).slice(0, 500) : [];
@@ -834,6 +849,21 @@ export async function adminRoutes(req, res, url) {
     }
     const kbWord = await import('../kbWord.js');
     sendJSON(res, 200, await kbWord.deleteWordShelfItems(names));
+    return true;
+  }
+  if (url.pathname === '/v1/admin/consciousness/kb/word/upload' && req.method === 'POST') {
+    const body = await readJSON(req, 200 * 1024 * 1024).catch(() => null);
+    if (!body) {
+      sendError(res, 413, '上传内容过大或格式不正确', 'invalid_request_error');
+      return true;
+    }
+    const files = Array.isArray(body.files) ? body.files : [];
+    if (!files.length) {
+      sendError(res, 400, '缺少要上传的文件', 'invalid_request_error');
+      return true;
+    }
+    const kbWord = await import('../kbWord.js');
+    sendJSON(res, 200, await kbWord.uploadWordShelfFiles(files));
     return true;
   }
   if (url.pathname === '/v1/admin/consciousness/kb/file' && req.method === 'GET') {

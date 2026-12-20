@@ -222,7 +222,9 @@
 | `POST /v1/admin/skills/import` | 手动导入技能 zip `{filename, dataBase64, overwrite?}`（路径安全校验、过滤密钥/垃圾文件、同名 409，覆盖先备份 `.backups/`） |
 | `POST /v1/admin/skills/delete` | 批量删除技能 `{names}`（先备份到 `.backups/`、清元数据并取消未送达传送；返回 deleted/failed） |
 | `POST /v1/admin/consciousness/kb/html/delete` | 批量删除 HTML 书架文件 `{names}`（先备份到 `40-知识/html书架/.backups/`；同名 `.md` 一起删并自动重建索引；拒绝越界路径） |
+| `POST /v1/admin/consciousness/kb/html/upload` | 本地上传 HTML 到 HTML 书架 `{files:[{filename,dataBase64}]}`（与单发入库同逻辑：按 `<title>` 命名、同名先备份旧版、抽 `.md` 建索引；仅 `.html/.htm`，单个≤50MB） |
 | `POST /v1/admin/consciousness/kb/word/delete` | 批量删除文档书架文件 `{names}`（先备份到 `文本/.backups/`；拒绝越界路径） |
+| `POST /v1/admin/consciousness/kb/word/upload` | 本地上传文档到文档书架 `{files:[{filename,dataBase64}]}`（按原文件名入库、同名先备份旧版；仅 `.docx/.doc/.rtf/.wps/.pdf/.txt`，单个≤50MB） |
 | `GET /v1/admin/embedding/status` | 内置/远端嵌入模型与运行态状态 |
 | `POST /v1/admin/embedding/install` | 触发内置嵌入模型下载安装 `{model?}` |
 | `POST /v1/admin/skills/deliver` | 把书架技能排给某个已接入端传送 `{skill, end}`（目标为已连接 MCP 手时直接经 `install_skill` 送达） |

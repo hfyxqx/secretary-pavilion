@@ -323,3 +323,35 @@ export async function deleteWordShelfItems(names = []) {
   return { ok: failed.length === 0 || deleted.length > 0, deleted, failed };
 }
 
+/** 本地手动上传文档到知识库根目录 文本/（与单发文档附件入库同一套命名/备份逻辑）。 */
+export async function uploadWordShelfFiles(files = []) {
+  const list = Array.isArray(files) ? files.slice(0, 50) : [];
+  const valid = [];
+  const failed = [];
+  for (const item of list) {
+    const rawName = String(item?.filename || '').trim();
+    const base = rawName.split(String.fromCharCode(92)).join('/').split('/').pop() || '';
+    try {
+      if (!base || !/[.](docx?|rtf|wps|pdf|txt)$/i.test(base)) throw new Error('只支持 .docx/.doc/.rtf/.wps/.pdf/.txt 文件');
+      let data = String(item?.dataBase64 || '').trim();
+      data = data.replace(/^data:[^,]*,/, '');
+      if (!data) throw new Error('文件内容为空');
+      const buf = Buffer.from(data, 'base64');
+      if (!buf.length) throw new Error('文件内容为空');
+      if (buf.length > 50 * 1024 * 1024) throw new Error('单个文件不能超过 50MB');
+      valid.push({ filename: base, buffer: buf });
+    } catch (e) {
+      failed.push({ name: rawName || '未命名文件', error: e?.message || String(e) });
+    }
+  }
+  let saved = [];
+  if (valid.length) {
+    try {
+      saved = await storeWordAttachments(valid);
+    } catch (e) {
+      for (const v of valid) failed.push({ name: v.filename, error: e?.message || String(e) });
+    }
+  }
+  return { ok: saved.length > 0 || (failed.length === 0 && list.length === 0), saved, failed };
+}
+

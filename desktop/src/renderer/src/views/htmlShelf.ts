@@ -7,6 +7,8 @@ export async function renderHtmlShelf(host: HTMLElement, opts?: { embedded?: boo
     embedded: opts?.embedded,
     endpoint: '/v1/admin/consciousness/kb/html',
     deleteEndpoint: '/v1/admin/consciousness/kb/html/delete',
+    uploadEndpoint: '/v1/admin/consciousness/kb/html/upload',
+    accept: '.html,.htm,text/html',
     pageTitle: 'HTML 书架',
     pageSub: '伴学攒下来的 HTML 学习页面；点一张卡片就用系统默认软件打开',
     storageLabel: '40-知识/html书架/',
