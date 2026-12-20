@@ -116,18 +116,12 @@ export async function renderSkills(host: HTMLElement, opts?: { file?: string; se
   const root = el('div');
   const refreshBtn = button('刷新', 'ghost', () => void load(false));
   const importBtn = button('导入 ZIP 技能', 'ghost');
+  importBtn.classList.add('sm');
+  refreshBtn.classList.add('sm');
   const fileInput = el('input', { type: 'file', accept: '.zip,application/zip' }) as HTMLInputElement;
   fileInput.style.display = 'none';
-  if (opts?.embedded) {
-    const bar = el('div', { class: 'row', style: 'justify-content:space-between;align-items:center;gap:8px;margin-bottom:10px;flex-wrap:wrap' });
-    bar.appendChild(note('收着你想留下的技能，也能传给接入的 agent 软件'));
-    const acts = el('div', { class: 'row', style: 'gap:8px' });
-    acts.appendChild(importBtn);
-    acts.appendChild(refreshBtn);
-    bar.appendChild(acts);
-    root.appendChild(bar);
-  } else {
-    root.appendChild(pageHeader('Skill 书架', '收着你想留下的技能，也能传给接入的 agent 软件', [importBtn, refreshBtn]));
+  if (!opts?.embedded) {
+    root.appendChild(pageHeader('Skill 书架', '收着你想留下的技能，也能传给接入的 agent 软件', [refreshBtn]));
   }
   root.appendChild(fileInput);
   const body = el('div');
@@ -403,6 +397,7 @@ export async function renderSkills(host: HTMLElement, opts?: { file?: string; se
     if (!deliveries.length) {
       deliveriesCard.appendChild(el('div', { class: 'muted', style: 'font-size:12.5px' }, '还没有传送记录。传送后会在这里显示已送达 / 待领取 / 失败原因。'));
     } else {
+      const deliveryRows: HTMLElement[] = [];
       for (const d of deliveries) {
         const meta = STATUS_META[d.status] || { label: d.status, tone: 'off' as Tone };
         const row = el('div', { class: 'list-item', style: 'cursor:default' });
@@ -422,7 +417,25 @@ export async function renderSkills(host: HTMLElement, opts?: { file?: string; se
         row.appendChild(
           el('div', { class: 'muted', style: 'font-size:11.5px;margin-top:4px' }, esc(detail.join(' · '))),
         );
+        deliveryRows.push(row);
         deliveriesCard.appendChild(row);
+      }
+      const COLLAPSED = 3;
+      if (deliveryRows.length > COLLAPSED) {
+        for (let i = COLLAPSED; i < deliveryRows.length; i += 1) deliveryRows[i].style.display = 'none';
+        let expanded = false;
+        const restCount = deliveryRows.length - COLLAPSED;
+        const toggle = button(`展开其余 ${restCount} 条`, 'ghost');
+        toggle.classList.add('sm');
+        toggle.style.marginTop = '8px';
+        toggle.addEventListener('click', () => {
+          expanded = !expanded;
+          for (let i = COLLAPSED; i < deliveryRows.length; i += 1) {
+            deliveryRows[i].style.display = expanded ? '' : 'none';
+          }
+          toggle.textContent = expanded ? '收起' : `展开其余 ${restCount} 条`;
+        });
+        deliveriesCard.appendChild(toggle);
       }
     }
     body.appendChild(deliveriesCard);
@@ -828,6 +841,7 @@ export async function renderSkills(host: HTMLElement, opts?: { file?: string; se
       else list.sort((a, b) => cmpAdded(b, a) || cmpName(a, b));
       shelfTitle.textContent = `书架里的技能（${list.length}${list.length === skills.length ? '' : ` / ${skills.length}`} 个）`;
       shelfHeadRight.replaceChildren();
+      shelfHeadRight.appendChild(importBtn);
       if (skills.length) {
         if (!shelfBatch) {
           const bm = button('批量管理', 'ghost');
@@ -862,6 +876,7 @@ export async function renderSkills(host: HTMLElement, opts?: { file?: string; se
           shelfHeadRight.append(selAll, delSel, exit);
         }
       }
+      if (opts?.embedded) shelfHeadRight.appendChild(refreshBtn);
       shelfList.classList.toggle('skill-grid', shelfView === 'card');
       shelfList.replaceChildren();
       if (!skills.length) {
