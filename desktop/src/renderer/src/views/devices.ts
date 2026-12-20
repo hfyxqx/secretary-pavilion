@@ -451,123 +451,147 @@ function build(
     box.appendChild(meta);
 
     const actions = el('div', { class: 'device-actions' });
-    const reqBtn = button('看它最近一次请求', 'ghost', () => openLastRequest(id, String(info.name || id)));
-    actions.appendChild(reqBtn);
-
-    const bridgeBtn = button(
-      status === 'connected' ? '重新安装桥接…' : b?.configured ? '检查桥接…' : '安装桥接…',
-      status === 'connected' ? 'ghost' : 'primary',
-      () => void openBridgeGuide({ id, name: info.name || id }, { onDone: onBridgeChanged }),
-    );
-    attachBridgeTip(bridgeBtn, BRIDGE_TIP_TEXT);
-    actions.appendChild(bridgeBtn);
-
-    if (status === 'connected' && !remoteOnly) {
-      const pushBtn = button('推送远程助手', 'ghost', () =>
-        void openPushHelper(id, String(info.name || id), b?.probe || null, onBridgeChanged),
-      );
-      actions.appendChild(pushBtn);
-      const probeBtn = button('重新探测', 'ghost', async () => {
-        setLoading(probeBtn, '探测中…');
-        const r = await api<{ ok?: boolean; error?: string }>('/v1/admin/mcp-hands/probe', 'POST', { endId: id });
-        setLoading(probeBtn, null);
-        if (r.ok && r.data?.ok !== false) {
-          toast('已重新探测该 agent 的环境与配置可写性');
-          onBridgeChanged();
-        } else {
-          toast(r.data?.error || r.error || '重新探测失败', { error: true });
-        }
-      });
-      actions.appendChild(probeBtn);
-      const applyBtn = button('下发远程配置', 'ghost', async () => {
-        setLoading(applyBtn, '下发中…');
-        const r = await api<{
-          ok?: boolean;
-          error?: string;
-          result?: { ok?: boolean; path?: string; adapter?: string; error?: string };
-        }>('/v1/admin/mcp-hands/apply-connection', 'POST', { endId: id });
-        setLoading(applyBtn, null);
-        const res = r.data?.result;
-        if (r.ok && r.data?.ok && res?.ok !== false) {
-          toast(`已下发远程配置${res?.path ? `：${res.path}` : ''}`);
-        } else {
-          toast(res?.error || r.data?.error || r.error || '下发远程配置失败', { error: true });
-        }
-      });
-      actions.appendChild(applyBtn);
-    }
-    if (b?.configured) {
-      const downloadHelperBtn = button('下载助手更新包', 'ghost', async () => {
-        const s = getSettings();
-        const platform = String(b?.probe?.platformKey || 'linux-arm64');
-        const adapter = String(b?.probe?.recommendedAdapter || '');
-        const path =
-          `/v1/admin/mcp-hands/helper-bundle?endId=${encodeURIComponent(id)}&platform=${encodeURIComponent(platform)}` +
-          `&writeConfig=${adapter ? 1 : 0}&adapter=${encodeURIComponent(adapter)}`;
-        setLoading(downloadHelperBtn, '下载中…');
-        const res = await window.secretaryPavilion.download({ baseUrl: s.baseUrl, token: s.token, path }).catch(() => null);
-        setLoading(downloadHelperBtn, null);
-        if (!res?.ok || !res.data) {
-          toast(`下载失败（${res?.error || '未知错误'}）`, { error: true });
-          return;
-        }
-        saveDownloadBlob(res.data, res.filename || `sp-helper-${id}.zip`);
-        toast(`助手更新包已下载（${platform}${adapter ? ' · 自动改配置版' : ' · 仅隧道版'}）`);
-      });
-      actions.appendChild(downloadHelperBtn);
-      const updateBridgeBtn = button('更新桥接部件', 'ghost', async () => {
-        setLoading(updateBridgeBtn, '更新中…');
-        const r = await api<{
-          ok?: boolean;
-          error?: string;
-          message?: string;
-          result?: {
-            updated?: boolean;
-            restartRequired?: boolean;
-            version?: string;
-            runningVersion?: string;
-          };
-        }>('/v1/admin/mcp-hands/update-bridge', 'POST', { endId: id });
-        setLoading(updateBridgeBtn, null);
-        if (r.ok && r.data?.ok) {
-          const restart = Boolean(r.data.result?.restartRequired);
-          const msg =
-            r.data.message ||
-            (restart
-              ? `更新成功：桥接部件已写入 v${r.data.result?.version || '?'}，重启桥接/客户端插件后生效`
-              : `更新成功：桥接部件已是 v${r.data.result?.version || '?'} 并已恢复工具`);
-          toast(msg, restart ? { sticky: true } : undefined);
-          onBridgeChanged();
-        } else {
-          toast(r.data?.error || r.error || '更新桥接部件失败', { error: true });
-        }
-      });
-      actions.appendChild(updateBridgeBtn);
-      if (!remoteOnly) {
-        const uninstallBridgeBtn = button('禁用桥接部件', 'ghost', async () => {
-          const ok = await modal({
-            title: `禁用 ${info.name || id} 的桥接部件？`,
-            body: '禁用后远程仅保留发消息与传文件；调用工具以及后续桥接功能不可用。以后随时可点「更新桥接部件」重新启用。',
-            confirmLabel: '禁用桥接部件',
-            cancelLabel: '取消',
-            danger: true,
-          });
-          if (!ok) return;
-          setLoading(uninstallBridgeBtn, '禁用中…');
-          const r = await api<{ ok?: boolean; error?: string }>('/v1/admin/mcp-hands/uninstall-bridge', 'POST', { endId: id });
-          setLoading(uninstallBridgeBtn, null);
-          if (r.ok && r.data?.ok) {
-            toast('已禁用桥接部件：远程仅保留消息与传文件');
-            onBridgeChanged();
-          } else {
-            toast(r.data?.error || r.error || '禁用桥接部件失败', { error: true });
-          }
-        });
-        actions.appendChild(uninstallBridgeBtn);
+    const moreBox = el('div', {
+      class: 'device-more',
+      style: 'display:none;flex-direction:column;gap:8px;margin-top:10px;padding-top:10px;border-top:1px solid rgba(127,127,127,0.18)',
+    });
+    const openGuide = (): void => void openBridgeGuide({ id, name: info.name || id }, { onDone: onBridgeChanged });
+    const probeHand = async (btn: HTMLButtonElement): Promise<void> => {
+      setLoading(btn, '探测中…');
+      const r = await api<{ ok?: boolean; error?: string }>('/v1/admin/mcp-hands/probe', 'POST', { endId: id });
+      setLoading(btn, null);
+      if (r.ok && r.data?.ok !== false) {
+        toast('已重新探测该 agent 的环境与配置可写性');
+        onBridgeChanged();
+      } else {
+        toast(r.data?.error || r.error || '重新探测失败', { error: true });
       }
+    };
+    const applyConnection = async (btn: HTMLButtonElement): Promise<void> => {
+      setLoading(btn, '下发中…');
+      const r = await api<{
+        ok?: boolean;
+        error?: string;
+        result?: { ok?: boolean; path?: string; adapter?: string; error?: string };
+      }>('/v1/admin/mcp-hands/apply-connection', 'POST', { endId: id });
+      setLoading(btn, null);
+      const res = r.data?.result;
+      if (r.ok && r.data?.ok && res?.ok !== false) {
+        toast(`已下发远程配置${res?.path ? `：${res.path}` : ''}`);
+      } else {
+        toast(res?.error || r.data?.error || r.error || '下发远程配置失败', { error: true });
+      }
+    };
+    const downloadHelper = async (btn: HTMLButtonElement): Promise<void> => {
+      const st = getSettings();
+      const platform = String(b?.probe?.platformKey || 'linux-arm64');
+      const adapter = String(b?.probe?.recommendedAdapter || '');
+      const path =
+        `/v1/admin/mcp-hands/helper-bundle?endId=${encodeURIComponent(id)}&platform=${encodeURIComponent(platform)}` +
+        `&writeConfig=${adapter ? 1 : 0}&adapter=${encodeURIComponent(adapter)}`;
+      setLoading(btn, '下载中…');
+      const res = await window.secretaryPavilion.download({ baseUrl: st.baseUrl, token: st.token, path }).catch(() => null);
+      setLoading(btn, null);
+      if (!res?.ok || !res.data) {
+        toast(`下载失败（${res?.error || '未知错误'}）`, { error: true });
+        return;
+      }
+      saveDownloadBlob(res.data, res.filename || `sp-helper-${id}.zip`);
+      toast(`助手更新包已下载（${platform}${adapter ? ' · 自动改配置版' : ' · 仅隧道版'}）`);
+    };
+    const updateBridge = async (btn: HTMLButtonElement): Promise<void> => {
+      setLoading(btn, '更新中…');
+      const r = await api<{
+        ok?: boolean;
+        error?: string;
+        message?: string;
+        result?: { updated?: boolean; restartRequired?: boolean; version?: string; runningVersion?: string };
+      }>('/v1/admin/mcp-hands/update-bridge', 'POST', { endId: id });
+      setLoading(btn, null);
+      if (r.ok && r.data?.ok) {
+        const restart = Boolean(r.data.result?.restartRequired);
+        const msg =
+          r.data.message ||
+          (restart
+            ? `更新成功：桥接部件已写入 v${r.data.result?.version || '?'}，重启桥接/客户端插件后生效`
+            : `更新成功：桥接部件已是 v${r.data.result?.version || '?'} 并已恢复工具`);
+        toast(msg, restart ? { sticky: true } : undefined);
+        onBridgeChanged();
+      } else {
+        toast(r.data?.error || r.error || '更新桥接部件失败', { error: true });
+      }
+    };
+    const disableBridge = async (btn: HTMLButtonElement): Promise<void> => {
+      const ok = await modal({
+        title: `禁用 ${info.name || id} 的桥接部件？`,
+        body: '禁用后远程仅保留发消息与传文件；调用工具以及后续桥接功能不可用。以后随时可在「更多 → 更新桥接部件」重新启用。',
+        confirmLabel: '禁用桥接部件',
+        cancelLabel: '取消',
+        danger: true,
+      });
+      if (!ok) return;
+      setLoading(btn, '禁用中…');
+      const r = await api<{ ok?: boolean; error?: string }>('/v1/admin/mcp-hands/uninstall-bridge', 'POST', { endId: id });
+      setLoading(btn, null);
+      if (r.ok && r.data?.ok) {
+        toast('已禁用桥接部件：远程仅保留消息与传文件');
+        onBridgeChanged();
+      } else {
+        toast(r.data?.error || r.error || '禁用桥接部件失败', { error: true });
+      }
+    };
+
+    // 主操作直接可见（最多 3 项），其余收进「更多」，每个都带一句说明
+    actions.appendChild(button('看它最近一次请求', 'ghost', () => openLastRequest(id, String(info.name || id))));
+    if (status === 'connected') {
+      if (!remoteOnly) {
+        actions.appendChild(
+          button('推送手机助手', 'primary', () =>
+            void openPushHelper(id, String(info.name || id), b?.probe || null, onBridgeChanged),
+          ),
+        );
+      }
+    } else {
+      const bridgeBtn = button(b?.configured ? '检查桥接…' : '安装桥接…', 'primary', openGuide);
+      attachBridgeTip(bridgeBtn, BRIDGE_TIP_TEXT);
+      actions.appendChild(bridgeBtn);
+    }
+
+    if (b?.configured || status === 'connected') {
+      const addMore = (label: string, desc: string, click: (btn: HTMLButtonElement) => void): void => {
+        const row = el('div', { class: 'row', style: 'align-items:flex-start;gap:8px;flex-wrap:nowrap' });
+        const btn = button(label, 'ghost');
+        btn.classList.add('sm');
+        btn.style.flexShrink = '0';
+        btn.addEventListener('click', () => click(btn));
+        row.appendChild(btn);
+        row.appendChild(el('div', { class: 'muted', style: 'font-size:11.5px;line-height:1.5' }, esc(desc)));
+        moreBox.appendChild(row);
+      };
+      if (status === 'connected' && !remoteOnly) {
+        addMore('重新探测', '让桥接只读探测宿主平台、架构与可写配置（不读密钥）', (btn) => void probeHand(btn));
+        addMore('下发远程配置', '把 agent 的模型接口切到本机隧道，原配置先备份', (btn) => void applyConnection(btn));
+      }
+      if (b?.configured) {
+        addMore('重新安装桥接…', '重新生成并核对桥接包（同一 agent 的专属口令不变）', openGuide);
+        addMore('下载助手更新包', '手动下载当前平台的手机助手覆盖包', (btn) => void downloadHelper(btn));
+        addMore('更新桥接部件', '把新版桥接部件写到设备上（通常需重启桥接后生效）', (btn) => void updateBridge(btn));
+        if (!remoteOnly) {
+          addMore('禁用桥接部件', '只保留发消息与传文件，停止调用工具', (btn) => void disableBridge(btn));
+        }
+      }
+      const moreBtn = button('更多 ▾', 'ghost');
+      moreBtn.classList.add('sm');
+      moreBtn.addEventListener('click', () => {
+        const open = moreBox.style.display === 'none';
+        moreBox.style.display = open ? 'flex' : 'none';
+        moreBtn.textContent = open ? '收起 ▴' : '更多 ▾';
+      });
+      actions.appendChild(moreBtn);
     }
     for (const ab of Array.from(actions.querySelectorAll('button'))) ab.classList.add('sm');
     box.appendChild(actions);
+    box.appendChild(moreBox);
     cards.appendChild(box);
   }
   wrap.appendChild(cards);
