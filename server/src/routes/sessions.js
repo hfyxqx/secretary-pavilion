@@ -1,28 +1,45 @@
 import { getRegistry, getSession, listSessions } from '../store.js';
-import { sendError, sendJSON } from '../util.js';
+import { sendError, sendJSON, sha256Equal } from '../util.js';
+import { getConfig } from '../config.js';
 import * as sessionNodes from '../consciousness/sessionNodes.js';
 
 export async function sessionRoutes(req, res, url) {
   if (url.pathname === '/v1/health' && req.method === 'GET') {
+    const base = { ok: true, uptime: process.uptime() };
+    const cfg = getConfig();
+    const auth = String(req.headers?.authorization || '');
+    const m = /^Bearer\s+(.+)$/i.exec(auth);
+    const authed = !cfg.authToken || Boolean(m && sha256Equal(m[1].trim(), cfg.authToken));
+    if (!authed) {
+      sendJSON(res, 200, base);
+      return true;
+    }
     const registry = getRegistry();
     const now = Date.now();
     const ends = {};
     for (const [id, e] of Object.entries(registry.ends || {})) {
       ends[id] = { name: e.name, lastSeen: e.lastSeen, online: now - (e.lastSeen || 0) < 90000 };
     }
-    sendJSON(res, 200, { ok: true, uptime: process.uptime(), ends });
+    sendJSON(res, 200, { ...base, ends });
     return true;
   }
 
+  const agentId = String(req.agentAuth || '');
   if (url.pathname === '/v1/sessions' && req.method === 'GET') {
-    const sessions = await listSessions();
-    for (const item of sessions) {
+    const all = await listSessions();
+    const sessions = [];
+    for (const item of all) {
       const node = sessionNodes.nodeBySessionId(item.id);
+      if (agentId) {
+        const ends = Array.isArray(item.ends) ? item.ends : Object.keys(item.ends || {});
+        if (!ends.includes(agentId) && node?.end_id !== agentId) continue;
+      }
       item.sessionKey = node?.session_key || null;
       item.archived = Boolean(node?.archived_at);
       item.pinned = Boolean(node?.pinned_at);
       item.lastActivityAt = node?.last_activity_at || item.updatedAt;
       item.kind = node?.kind || 'chat';
+      sessions.push(item);
     }
     sendJSON(res, 200, { sessions });
     return true;
@@ -36,6 +53,13 @@ export async function sessionRoutes(req, res, url) {
       return true;
     }
     const node = sessionNodes.nodeBySessionId(session.id);
+    if (agentId) {
+      const ends = Object.keys(session.ends || {});
+      if (!ends.includes(agentId) && node?.end_id !== agentId) {
+        sendError(res, 404, '会话不存在', 'not_found');
+        return true;
+      }
+    }
     sendJSON(res, 200, {
       session,
       meta: node

@@ -110,19 +110,19 @@ test('桥接安装助手：按已接入端生成教程/提示词/打包 zip，to
   // 没接入过的端生成失败
   await assert.rejects(() => setup.buildGuide('nobody'), /还没接入/);
 
-  // 公开下载：错 token 403，对 token 200 zip
+  // 公开下载：改为一次性短码；错码 403，对码 200 zip，同一码不能复用
   const bad = fakeRes();
-  await setup.handlePublicBundle({}, bad, new URL(`http://x/v1/mcp-bridge/bundle?end=hermes&token=wrong`));
+  await setup.handlePublicBundle({}, bad, new URL('http://x/v1/mcp-bridge/bundle?code=wrong'));
   assert.equal(bad.status, 403);
+  const bundleCode = setup.issueDownloadCode({ endId: 'hermes', wave: 'bundle' });
   const good = fakeRes();
-  await setup.handlePublicBundle(
-    {},
-    good,
-    new URL(`http://x/v1/mcp-bridge/bundle?end=${encodeURIComponent('hermes')}&token=${encodeURIComponent(guide.config.token)}`),
-  );
+  await setup.handlePublicBundle({}, good, new URL(`http://x/v1/mcp-bridge/bundle?code=${encodeURIComponent(bundleCode)}`));
   assert.equal(good.status, 200);
   assert.match(String(good.headers['Content-Type']), /application\/zip/);
   assert.equal(good.body.subarray(0, 4).toString('hex'), '504b0304');
+  const reuse = fakeRes();
+  await setup.handlePublicBundle({}, reuse, new URL(`http://x/v1/mcp-bridge/bundle?code=${encodeURIComponent(bundleCode)}`));
+  assert.equal(reuse.status, 403, '一次性短码用过即失效');
 
   // 管理端打包
   const adm = fakeRes();
@@ -215,15 +215,20 @@ test('两波拆分：第一波只带 MCP，第二波助手包按平台/带不带
     assert.ok(noRemote.guide.prompt.includes('Tailscale'));
     assert.ok(noRemote.guide.prompt.startsWith('[SP-BRIDGE-SETUP]'), '第二波安装提示词同样以桥接安装标记开头');
 
-    // 公开助手二进制下载（token 校验）+ 管理端第二波包下载
+    // 公开助手二进制下载（一次性短码，用途/平台绑定）+ 管理端第二波包下载
+    const helperCode = setup.issueDownloadCode({ endId: 'hermes', platform: 'linux-arm64', wave: 'helper' });
     const good = fakeRes();
-    await setup.handlePublicHelper({}, good, new URL(`http://x/v1/mcp-bridge/helper?end=hermes&token=${encodeURIComponent(wave1.config.token)}&platform=linux-arm64`));
+    await setup.handlePublicHelper({}, good, new URL(`http://x/v1/mcp-bridge/helper?code=${encodeURIComponent(helperCode)}`));
     assert.equal(good.status, 200);
     assert.match(String(good.headers['Content-Type']), /application\/octet-stream/);
     assert.equal(good.body.toString('utf8'), 'fake-mobile-tsnet-binary');
     const bad = fakeRes();
-    await setup.handlePublicHelper({}, bad, new URL('http://x/v1/mcp-bridge/helper?end=hermes&token=wrong&platform=linux-arm64'));
+    await setup.handlePublicHelper({}, bad, new URL('http://x/v1/mcp-bridge/helper?code=wrong'));
     assert.equal(bad.status, 403);
+    const wrongWave = fakeRes();
+    const bundleCode = setup.issueDownloadCode({ endId: 'hermes', wave: 'bundle' });
+    await setup.handlePublicHelper({}, wrongWave, new URL(`http://x/v1/mcp-bridge/helper?code=${encodeURIComponent(bundleCode)}`));
+    assert.equal(wrongWave.status, 403, 'bundle 短码不能用于下载助手');
     const adm = fakeRes();
     await setup.handleAdminHelperBundle({}, adm, new URL('http://x/v1/admin/mcp-hands/helper-bundle?endId=hermes&platform=linux-arm64&writeConfig=1&adapter=hermes'));
     assert.equal(adm.status, 200);

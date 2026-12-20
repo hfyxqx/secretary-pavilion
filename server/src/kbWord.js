@@ -246,10 +246,6 @@ export function extractWordAttachments(parts) {
   return null;
 }
 
-function shellQuote(s) {
-  return `'${String(s).replace(/'/g, "'\\''")}'`;
-}
-
 function verifyAttachmentBytes(buf, size, shaPrefix) {
   if (!buf || !buf.length) return false;
   if (Number.isFinite(size) && size > 0 && buf.length !== size) return false;
@@ -257,7 +253,7 @@ function verifyAttachmentBytes(buf, size, shaPrefix) {
   return hash.startsWith(String(shaPrefix || '').toLowerCase());
 }
 
-/** 通过当前手的 MCP 桥接读取本机文档附件内容（二进制按字节返回）。 */
+/** 通过当前手的 MCP 桥接读取本机文档附件内容（只用 fs_read_attachment，不再经 exec 读文件）。 */
 async function readRemoteAttachment(att, endId) {
   const id = String(endId || '').toLowerCase();
   if (!id || !att?.remotePath) return null;
@@ -265,34 +261,20 @@ async function readRemoteAttachment(att, endId) {
   if (!mcp?.callMcpTool) return null;
   const size = Number(att.size);
   if (!Number.isInteger(size) || size <= 0) return null;
-  if (size <= 8 * 1024 * 1024) {
-    const attArgs = { path: att.remotePath, size };
-    if (att.sha256Prefix) attArgs.sha256 = att.sha256Prefix;
-    const attRead = await mcp.callMcpTool(id, 'fs_read_attachment', attArgs).catch(() => null);
-    if (attRead?.ok && attRead.result) {
-      const r = attRead.result;
-      let buf = null;
-      if (typeof r.contentBase64 === 'string' && r.contentBase64) {
-        buf = Buffer.from(r.contentBase64, 'base64');
-      } else if (typeof r.content === 'string' && r.content && /\.(txt|rtf)$/i.test(att.filename || '')) {
-        buf = Buffer.from(r.content, 'utf8');
-      }
-      if (buf && verifyAttachmentBytes(buf, size, att.sha256Prefix)) return buf;
-    }
+  if (size > 8 * 1024 * 1024) return null;
+  if (!att.sha256Prefix) return null;
+  const attArgs = { path: att.remotePath, size, sha256: att.sha256Prefix };
+  const attRead = await mcp.callMcpTool(id, 'fs_read_attachment', attArgs).catch(() => null);
+  if (!attRead?.ok || !attRead.result) return null;
+  const r = attRead.result;
+  let buf = null;
+  if (typeof r.contentBase64 === 'string' && r.contentBase64) {
+    buf = Buffer.from(r.contentBase64, 'base64');
+  } else if (typeof r.content === 'string' && r.content && /\.(txt|rtf)$/i.test(att.filename || '')) {
+    buf = Buffer.from(r.content, 'utf8');
   }
-  const CHUNK = 45000;
-  const chunks = [];
-  for (let off = 0; off < size; off += CHUNK) {
-    const cmd = `dd if=${shellQuote(att.remotePath)} bs=${CHUNK} skip=${Math.floor(off / CHUNK)} count=1 2>/dev/null | base64 | tr -d '\\r\\n'`;
-    const r = await mcp.callMcpTool(id, 'exec', { command: cmd, timeoutMs: 20000 }).catch(() => null);
-    if (!r?.ok || !r.result || Number(r.result.code) !== 0) return null;
-    const b64 = String(r.result.stdout || '').replace(/\s+/g, '');
-    if (!b64) return null;
-    chunks.push(Buffer.from(b64, 'base64'));
-  }
-  const all = Buffer.concat(chunks);
-  if (!verifyAttachmentBytes(all, size, att.sha256Prefix)) return null;
-  return all;
+  if (buf && verifyAttachmentBytes(buf, size, att.sha256Prefix)) return buf;
+  return null;
 }
 
 function cleanupTempFiles(list) {

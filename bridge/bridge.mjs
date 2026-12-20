@@ -16,9 +16,15 @@ import { fileURLToPath } from 'node:url';
 import readline from 'node:readline';
 import net from 'node:net';
 
-const VERSION = '1.2.3';
+const VERSION = '1.3.0';
 const MAX_BODY_BYTES = 64 * 1024 * 1024;
 const MAX_EXEC_OUTPUT = 64 * 1024;
+
+function tokenEquals(a, b) {
+  const ha = crypto.createHash('sha256').update(String(a ?? '')).digest();
+  const hb = crypto.createHash('sha256').update(String(b ?? '')).digest();
+  return crypto.timingSafeEqual(ha, hb);
+}
 
 /** 读取请求体并按真实字节数限流，避免多字节字符绕过按 UTF-16 长度计算的上限。 */
 function readBody(req, maxBytes) {
@@ -70,6 +76,8 @@ const DEFAULTS = {
   // 客户端报出的附件路径若在桥接环境不可直接访问（虚拟路径/应用私有目录），由 agent 在这里填前缀映射：
   // [{ "from": "/client-virtual/prefix/", "to": "/real/local/dir/" }]；保持通用，不在代码里写死任何客户端。
   attachmentPathMap: [],
+  // 默认只允许在 roots 与 attachmentPathMap 目标目录内做 /fs/raw 读写与附件读取；显式设 true 才放开任意路径
+  allowArbitraryPaths: false,
   // 手机侧内置 tsnet 助手（用户态加入 tailnet，不需要安装 Tailscale App）；默认关闭，由安装引导的压缩包配置启用
   tsnetMobile: {
     enabled: false,
@@ -173,6 +181,7 @@ export function resolveConfig(overrides = {}, opts = {}) {
   cfg.execTimeoutMs = Math.max(1000, Number(cfg.execTimeoutMs) || 60000);
   cfg.allowExec = cfg.allowExec !== false;
   cfg.remoteOnly = cfg.remoteOnly === true;
+  cfg.allowArbitraryPaths = cfg.allowArbitraryPaths === true;
   return cfg;
 }
 
@@ -335,6 +344,33 @@ function safeRelPath(rel) {
   const segs = s.split('/');
   if (segs.some((seg) => !seg || seg === '.' || seg === '..')) return null;
   return segs;
+}
+
+function mapAttachmentPath(cfg, rawPath) {
+  const norm = String(rawPath || '').trim().replace(/\\/g, '/');
+  const out = [];
+  for (const m of cfg.attachmentPathMap || []) {
+    const from = String(m?.from || '').replace(/\\/g, '/').replace(/\/+$/, '');
+    const to = String(m?.to || '').replace(/\\/g, '/').replace(/\/+$/, '');
+    if (!from || !to) continue;
+    if (norm === from || norm.startsWith(`${from}/`)) {
+      const rest = norm.slice(from.length).replace(/^\/+/, '');
+      const segs = rest ? safeRelPath(rest) : null;
+      if (segs) out.push(path.resolve(to, ...segs));
+    }
+  }
+  return out;
+}
+
+function isRawPathAllowed(cfg, absPath) {
+  if (cfg.allowArbitraryPaths === true) return true;
+  const abs = path.resolve(String(absPath || ''));
+  if ((cfg.roots || []).some((r) => insideRoot(abs, r))) return true;
+  for (const m of cfg.attachmentPathMap || []) {
+    const to = String(m?.to || '').replace(/\\/g, '/');
+    if (to && insideRoot(abs, path.resolve(to))) return true;
+  }
+  return false;
 }
 
 async function atomicWriteFile(abs, data) {
@@ -623,18 +659,12 @@ export async function callTool(cfg, name, args = {}, runtime = {}) {
       if (expectSha && !/^[0-9a-f]{8,64}$/.test(expectSha)) return toolError('sha256 校验至少 8 位十六进制');
       if (!Number.isInteger(expectSize) || expectSize <= 0 || expectSize > 8 * 1024 * 1024) return toolError('size 不合法');
       if (!/\.(html?|xhtml|docx?|rtf|wps|pdf|txt)$/i.test(rawPath)) return toolError('只允许读取 HTML 或文档类附件');
-      // 原始绝对路径必须带 sha256 强校验；经 attachmentPathMap 映射的虚拟路径（agent 自配目录）可只凭 size 读取
-      const mapped = [];
-      for (const m of cfg.attachmentPathMap || []) {
-        const from = m.from.replace(/\\/g, '/').replace(/\/+$/, '');
-        const to = m.to.replace(/\\/g, '/').replace(/\/+$/, '');
-        if (rawPath === from || rawPath.startsWith(`${from}/`)) {
-          const rest = rawPath.slice(from.length).replace(/^\/+/, '');
-          if (rest) mapped.push(path.join(to, ...rest.split('/')));
-        }
-      }
-      if (!expectSha && !mapped.length) return toolError('缺少 sha256 校验（原始路径至少需 8 位十六进制）');
-      const candidates = [...mapped, rawPath];
+      // 一律需要 sha256 校验；路径必须经 attachmentPathMap 映射或落在 roots / 显式 allowArbitraryPaths 内
+      if (!expectSha) return toolError('缺少 sha256 校验（至少 8 位十六进制）');
+      const mapped = mapAttachmentPath(cfg, rawPath);
+      const candidates = [...mapped];
+      if (isRawPathAllowed(cfg, rawPath)) candidates.push(path.resolve(rawPath));
+      if (!candidates.length) return toolError('附件路径不在允许的目录内');
       let abs = '';
       let st = null;
       for (const cand of candidates) {
@@ -650,7 +680,7 @@ export async function callTool(cfg, name, args = {}, runtime = {}) {
       if (st.size !== expectSize) return toolError(`文件大小不符: ${st.size} != ${expectSize}`);
       const buf = await fs.readFile(abs);
       const hash = crypto.createHash('sha256').update(buf).digest('hex');
-      if (expectSha && !hash.startsWith(expectSha)) return toolError('sha256 校验失败');
+      if (!hash.startsWith(expectSha)) return toolError('sha256 校验失败');
       if (/\.(html?|xhtml)$/i.test(rawPath)) return toolOk({ path: abs, size: buf.length, sha256: hash, content: buf.toString('utf8') });
       return toolOk({ path: abs, size: buf.length, sha256: hash, contentBase64: buf.toString('base64') });
     }
@@ -761,18 +791,9 @@ function probeTcpPort(host, port, timeoutMs = 400) {
 
 /** 读取类 /fs/raw 路径候选：attachmentPathMap 映射优先，其次字面路径（与 fs_read_attachment 一致）。 */
 function rawReadCandidates(cfg, rawPath) {
-  const out = [];
-  const norm = String(rawPath || '').trim().replace(/\\/g, '/');
-  for (const m of cfg.attachmentPathMap || []) {
-    const from = String(m?.from || '').replace(/\\/g, '/').replace(/\/+$/, '');
-    const to = String(m?.to || '').replace(/\\/g, '/').replace(/\/+$/, '');
-    if (!from || !to) continue;
-    if (norm === from || norm.startsWith(`${from}/`)) {
-      const rest = norm.slice(from.length).replace(/^\/+/, '');
-      if (rest) out.push(path.join(to, ...rest.split('/')));
-    }
-  }
-  out.push(path.isAbsolute(rawPath) ? rawPath : path.resolve(cfg.cwd || process.cwd(), rawPath));
+  const out = mapAttachmentPath(cfg, rawPath);
+  const literal = path.isAbsolute(rawPath) ? path.resolve(rawPath) : path.resolve(cfg.cwd || process.cwd(), rawPath);
+  if (isRawPathAllowed(cfg, literal)) out.push(literal);
   return [...new Set(out)];
 }
 
@@ -1243,7 +1264,8 @@ export function createBridgeServer(overrides = {}, runtime = {}) {
       res.end(body);
     };
     const auth = String(req.headers.authorization || '');
-    if (auth !== `Bearer ${cfg.token}`) {
+    const authMatch = /^Bearer\s+(.+)$/i.exec(auth);
+    if (!authMatch || !tokenEquals(authMatch[1].trim(), cfg.token)) {
       sendJson(401, { error: 'unauthorized' });
       return;
     }
@@ -1314,9 +1336,16 @@ export function createBridgeServer(overrides = {}, runtime = {}) {
         sendJson(400, { error: 'missing path' });
         return;
       }
-      const literalPath = path.isAbsolute(rawPath) ? rawPath : path.resolve(cfg.cwd || process.cwd(), rawPath);
-      let targetPath = literalPath;
-      if (req.method !== 'PUT') {
+      const literalPath = path.isAbsolute(rawPath) ? path.resolve(rawPath) : path.resolve(cfg.cwd || process.cwd(), rawPath);
+      const mappedTargets = mapAttachmentPath(cfg, rawPath);
+      let targetPath = '';
+      if (req.method === 'PUT') {
+        targetPath = mappedTargets[0] || literalPath;
+        if (!isRawPathAllowed(cfg, targetPath)) {
+          sendJson(403, { error: 'path outside allowed roots' });
+          return;
+        }
+      } else {
         for (const cand of rawReadCandidates(cfg, rawPath)) {
           const s = await fs.stat(cand).catch(() => null);
           if (s && s.isFile()) {
@@ -1324,8 +1353,15 @@ export function createBridgeServer(overrides = {}, runtime = {}) {
             break;
           }
         }
+        if (!targetPath) {
+          if (cfg.allowArbitraryPaths !== true && !mappedTargets.length && !isRawPathAllowed(cfg, literalPath)) {
+            sendJson(403, { error: 'path outside allowed roots' });
+            return;
+          }
+          targetPath = mappedTargets[0] || literalPath;
+        }
       }
-      const partPath = `${literalPath}.sp-part`;
+      const partPath = `${targetPath}.sp-part`;
       if (req.method === 'HEAD') {
         try {
           const stFinal = await fs.stat(targetPath).catch(() => null);
@@ -1477,7 +1513,7 @@ export function createBridgeServer(overrides = {}, runtime = {}) {
       return;
     }
     if (url.pathname === '/health' && req.method === 'GET') {
-      sendJson(200, { ok: true, id: cfg.id, name: cfg.name, agent: cfg.agent, platform: process.platform, skillsDir: cfg.skillsDir, roots: cfg.roots, skillsDirWarning: cfg.skillsDirWarning || '', allowExec: cfg.allowExec, remoteOnly: cfg.remoteOnly === true, tools: toolDefs(cfg).map((d) => d.name), version: VERSION, tsnetMobile: tsnetMobile.status() });
+      sendJson(200, { ok: true, id: cfg.id, name: cfg.name, agent: cfg.agent, platform: process.platform, skillsDir: cfg.skillsDir, roots: cfg.roots, skillsDirWarning: cfg.skillsDirWarning || '', allowExec: cfg.allowExec, allowArbitraryPaths: cfg.allowArbitraryPaths === true, fsRawContained: true, remoteOnly: cfg.remoteOnly === true, tools: toolDefs(cfg).map((d) => d.name), version: VERSION, tsnetMobile: tsnetMobile.status() });
       return;
     }
     if (url.pathname.startsWith('/mcp') && req.method !== 'POST') {

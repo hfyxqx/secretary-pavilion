@@ -20,6 +20,8 @@ declare global {
       appVersion?: () => Promise<string>;
       startStream: (opts: { id: string; baseUrl: string; token?: string; path: string; method?: string; body?: unknown; headers?: Record<string, string> }) => Promise<unknown>;
       stopStream: (id: string) => Promise<unknown>;
+      openPath: (dir: string) => Promise<boolean>;
+      download: (opts: { baseUrl: string; token?: string; path: string }) => Promise<{ ok: boolean; status?: number; filename?: string; data?: Uint8Array; error?: string }>;
       onStreamEvent: (cb: (evt: any) => void) => () => void;
       setNativeTheme?: (theme: 'light' | 'dark') => void;
     };

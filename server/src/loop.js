@@ -759,18 +759,19 @@ export async function handleChat(req, res, body) {
     clientModel: body.model || '',
     stream: !!body.stream,
     systemCount: systemContents.length,
-    messages: incoming.slice(-8).map((m) => ({
-      role: m.role,
-      content:
-        typeof m.content === 'string'
-          ? m.content.slice(0, 4000)
-          : JSON.stringify(m.content ?? '').slice(0, 4000),
-      ...(m.name ? { name: String(m.name).slice(0, 80) } : {}),
-      ...(m.tool_call_id ? { tool_call_id: String(m.tool_call_id).slice(0, 80) } : {}),
-      ...(Array.isArray(m.tool_calls)
-        ? { tool_calls: m.tool_calls.map((tc) => ({ id: tc?.id || '', name: tc?.function?.name || '' })) }
-        : {}),
-    })),
+    messages: incoming.slice(-8).map((m) => {
+      const text = typeof m.content === 'string' ? m.content : JSON.stringify(m.content ?? '');
+      return {
+        role: m.role,
+        content: text.slice(0, 4000),
+        chars: text.length,
+        ...(m.name ? { name: String(m.name).slice(0, 80) } : {}),
+        ...(m.tool_call_id ? { tool_call_id: String(m.tool_call_id).slice(0, 80) } : {}),
+        ...(Array.isArray(m.tool_calls)
+          ? { tool_calls: m.tool_calls.map((tc) => ({ id: tc?.id || '', name: tc?.function?.name || '' })) }
+          : {}),
+      };
+    }),
   };
   if (!auxiliary) {
     store.touchClient(endId, snapshot);
@@ -913,7 +914,7 @@ export async function handleChat(req, res, body) {
       }
 
       const messages = composeMessages(systemParts, session);
-      const tools = auxiliary ? [] : [...buildToolDefs({ endId, allowedHands }), ...clientTools];
+      const tools = auxiliary ? [] : [...buildToolDefs({ endId, allowedHands, isAgent: Boolean(authAgent) }), ...clientTools];
       const payload = { model: upstreamModel, messages, ...(tools.length ? { tools } : {}) };
       if (emptyRetryPending) {
         // 上一轮上游没有给出正文（可能只有思考链）：临时追加一条系统提示重问一次，不写入会话历史
@@ -1171,7 +1172,7 @@ export async function handleChat(req, res, body) {
         if (sse) sse.commentEvent({ type: 'tool_start', callId: call.id, end: 'proxy', tool: call.function.name });
         let result;
         try {
-          result = await executeProxyTool(call.function.name, args, { endId, allowedHands: allowedHandSet });
+          result = await executeProxyTool(call.function.name, args, { endId, allowedHands: allowedHandSet, isAgent: Boolean(authAgent) });
         } catch (e) {
           result = { ok: false, error: e.message };
         }

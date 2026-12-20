@@ -19,7 +19,7 @@ test('桥接引导：已配置的手沿用现有桥接地址里的端口，不�
   const guide = await setup.buildGuide('hermes');
   assert.equal(guide.config.port, 8770);
   assert.ok(guide.suggestedUrl.endsWith(':8770/mcp'));
-  assert.ok(guide.publicBundleUrl.includes('/v1/mcp-bridge/bundle?end=hermes&token='));
+  assert.ok(guide.publicBundleUrl.includes('/v1/mcp-bridge/bundle?code='));
   // 第二波引导同样沿用实际端口
   const helper = await setup.buildGuide('hermes', { wave: 'helper', platform: 'linux-arm64' });
   assert.equal(helper.config.port, 8770);

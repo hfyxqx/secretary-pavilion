@@ -153,7 +153,7 @@ function openLastRequest(id: string, name: string): void {
       return;
     }
     const data = r.data || {};
-    const messages: Array<{ role?: string; content?: string }> = Array.isArray(data.messages) ? data.messages : [];
+    const messages: Array<{ role?: string; content?: string; chars?: number }> = Array.isArray(data.messages) ? data.messages : [];
     d.body.appendChild(
       kvList([
         ['端', `${name || id}（${id}）`],
@@ -169,7 +169,12 @@ function openLastRequest(id: string, name: string): void {
       const item = el('div', { class: 'card', style: 'margin-top:10px;padding:10px' });
       item.appendChild(el('div', { class: 'row', style: 'margin-bottom:6px' }, esc(String(m.role || 'message'))));
       const pre = el('div', { class: 'pre', style: 'white-space:pre-wrap;max-height:180px;font-size:11.5px' });
-      pre.textContent = String(m.content ?? '');
+      pre.textContent =
+        typeof m.content === 'string'
+          ? m.content
+          : m.chars
+            ? `（正文不落盘；上次请求共 ${m.chars} 字，重启后不再保留内容）`
+            : '';
       item.appendChild(pre);
       d.body.appendChild(item);
     }

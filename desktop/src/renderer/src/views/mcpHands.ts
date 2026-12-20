@@ -93,18 +93,23 @@ export const BRIDGE_TIP_TEXT =
 
 async function downloadBundle(g: BridgeGuide): Promise<void> {
   const s = getSettings();
-  const url = `${s.baseUrl.replace(/\/+$/, '')}${g.bundleUrl}`;
   try {
-    const res = await fetch(url, { headers: s.token ? { Authorization: `Bearer ${s.token}` } : {} });
-    if (!res.ok) {
-      toast(`下载失败（HTTP ${res.status}）`, { error: true });
+    const res = await window.secretaryPavilion.download({
+      baseUrl: s.baseUrl,
+      token: s.token,
+      path: g.bundleUrl,
+    });
+    if (!res?.ok || !res.data) {
+      toast(`下载失败（${res?.error || '未知错误'}）`, { error: true });
       return;
     }
-    const blob = await res.blob();
+    const bytes = res.data instanceof Uint8Array ? res.data : new Uint8Array(res.data);
+    const buf = bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer;
+    const blob = new Blob([buf], { type: 'application/zip' });
     const href = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = href;
-    a.download = g.bundleFilename || `sp-bridge-${g.endId}.zip`;
+    a.download = res.filename || g.bundleFilename || `sp-bridge-${g.endId}.zip`;
     document.body.appendChild(a);
     a.click();
     a.remove();

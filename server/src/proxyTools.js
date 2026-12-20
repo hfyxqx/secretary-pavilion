@@ -378,14 +378,21 @@ function schedulePersist(force = false) {
   void persistJobsNow();
 }
 
+function allowedHandsOf(ctx = {}) {
+  const raw = ctx?.allowedHands;
+  if (raw instanceof Set) return new Set([...raw].map((x) => String(x || '').toLowerCase()).filter(Boolean));
+  if (Array.isArray(raw)) return new Set(raw.map((x) => String(x || '').toLowerCase()).filter(Boolean));
+  return new Set();
+}
+
 function validateTransferArgs(args, ctx = {}) {
   const fromEnd = String(args?.fromEnd || '').trim().toLowerCase();
   const toEnd = String(args?.toEnd || '').trim().toLowerCase();
   const fromPath = String(args?.fromPath || '').trim();
   const toPath = String(args?.toPath || '').trim();
   if (!fromEnd || !toEnd || !fromPath || !toPath) return { ok: false, error: '缺少 fromEnd/fromPath/toEnd/toPath' };
-  const allowed = ctx?.allowedHands instanceof Set ? ctx.allowedHands : new Set(Array.isArray(ctx?.allowedHands) ? ctx.allowedHands : []);
-  if (allowed.size && (!allowed.has(fromEnd) || !allowed.has(toEnd))) {
+  const allowed = allowedHandsOf(ctx);
+  if (!allowed.size || !allowed.has(fromEnd) || !allowed.has(toEnd)) {
     return { ok: false, error: `本轮未授权跨手传文件：需要用户点名涉及的手（${fromEnd} / ${toEnd}）` };
   }
   return { ok: true, fromEnd, toEnd, fromPath, toPath };
@@ -592,13 +599,17 @@ async function transferFile(args, ctx = {}) {
   return formatTransferJob(job);
 }
 
-async function transferFileStatus(args = {}) {
+async function transferFileStatus(args = {}, ctx = {}) {
+  const allowed = allowedHandsOf(ctx);
+  const jobAllowed = (j) =>
+    allowed.has(String(j.fromEnd || '').toLowerCase()) && allowed.has(String(j.toEnd || '').toLowerCase());
+  if (!allowed.size) return { ok: false, error: '本轮未授权查看跨手传文件任务：需要用户点名涉及的手' };
   const jobId = String(args?.jobId || '').trim();
   if (!jobId) {
-    return { ok: true, jobs: [...transferJobs.values()].map(transferProgress) };
+    return { ok: true, jobs: [...transferJobs.values()].filter(jobAllowed).map(transferProgress) };
   }
   const job = transferJobs.get(jobId);
-  if (!job) return { ok: false, error: `找不到传输任务: ${jobId}` };
+  if (!job || !jobAllowed(job)) return { ok: false, error: `找不到传输任务: ${jobId}` };
   if (job.state === 'running') await waitJob(job, clampWaitMs(args?.waitSeconds, 20));
   return formatTransferJob(job);
 }
@@ -723,6 +734,9 @@ export async function executeProxyTool(name, args, ctx = {}) {
       return result;
     }
     case 'proxy__core_write': {
+      if (ctx?.isAgent && getConfig().agentCoreWrite !== true) {
+        return { ok: false, error: '普通连接口令不能写入核心文档（请让用户在管理端修改）' };
+      }
       const next = await identity.writeDoc(args?.file, args?.content ?? '', args?.mode === 'append' ? 'append' : 'replace');
       return { ok: true, file: args?.file, chars: next.length };
     }
@@ -737,7 +751,7 @@ export async function executeProxyTool(name, args, ctx = {}) {
     case 'proxy__transfer_file':
       return await transferFile(args, ctx);
     case 'proxy__transfer_status':
-      return await transferFileStatus(args);
+      return await transferFileStatus(args, ctx);
     default:
       return { ok: false, error: `未知代理工具: ${name}` };
   }

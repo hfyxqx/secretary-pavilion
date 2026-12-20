@@ -26,6 +26,17 @@ export async function loadRegistry() {
   registry.ends ||= {};
   registry.tools ||= {};
   registry.clients ||= {};
+  // 旧数据里 lastRequest 会带消息正文；载入时清掉正文只保留长度（内存里的新鲜快照仍供管理端查看）
+  for (const c of Object.values(registry.clients)) {
+    const msgs = c?.lastRequest?.messages;
+    if (!Array.isArray(msgs)) continue;
+    for (const m of msgs) {
+      if (m && typeof m === 'object' && 'content' in m) {
+        if (m.chars === undefined) m.chars = String(m.content ?? '').length;
+        delete m.content;
+      }
+    }
+  }
   // 兼容旧数据：只聊过天、没走过端执行器注册的客户端也补登成设备
   for (const [id, c] of Object.entries(registry.clients)) {
     if (!registry.ends[id]) {
@@ -41,7 +52,19 @@ export function getRegistry() {
 }
 
 async function saveRegistry() {
-  await atomicWrite(REGISTRY_FILE, JSON.stringify(registry, null, 2));
+  // 落盘副本不写最近请求的消息正文（只留 chars），避免 registry.json 泄露聊天内容
+  const persisted = JSON.parse(JSON.stringify(registry));
+  for (const c of Object.values(persisted.clients || {})) {
+    const msgs = c?.lastRequest?.messages;
+    if (!Array.isArray(msgs)) continue;
+    for (const m of msgs) {
+      if (m && typeof m === 'object' && 'content' in m) {
+        if (m.chars === undefined) m.chars = String(m.content ?? '').length;
+        delete m.content;
+      }
+    }
+  }
+  await atomicWrite(REGISTRY_FILE, JSON.stringify(persisted, null, 2));
 }
 
 let registryWriteTimer = null;

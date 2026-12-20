@@ -932,7 +932,7 @@ export async function generateReplacement(endId) {
   }
   if (!replacement) replacement = REPLACE_FALLBACK;
   try {
-    const backup = path.join(PROMPTS_DIR, `backup-${endId}-${new Date().toISOString().replace(/[:.]/g, '-')}.md`);
+    const backup = path.join(PROMPTS_DIR, `backup-${sanitizeEnd(endId)}-${new Date().toISOString().replace(/[:.]/g, '-')}.md`);
     await atomicWrite(backup, cap.content);
   } catch {
     // 备份失败不阻断

@@ -23,9 +23,14 @@ export async function streamHandAttachmentToTemp({
 }) {
   const id = String(endId || '').toLowerCase();
   if (!id || !remotePath) return null;
+  if (!/\.(html?|xhtml|docx?|rtf|wps|pdf|txt)$/i.test(String(remotePath))) return null;
   const mcp = await import('./mcpHands.js').catch(() => null);
   const ep = mcp?.getHandEndpoint?.(id);
   if (!ep?.url || !ep?.token) return null;
+  // 旧桥接的 /fs/raw 接受任意绝对路径且无附件校验：仅对 1.3.0+/声明 fsRawContained 的桥接走流式取回
+  const meta = mcp?.getHandBridgeMeta?.(id) || {};
+  const { versionGte } = await import('./util.js');
+  if (meta.fsRawContained !== true && !versionGte(meta.version, '1.3.0')) return null;
   let res;
   try {
     res = await fetch(rawUrl(ep, remotePath), {

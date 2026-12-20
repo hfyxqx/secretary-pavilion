@@ -17,9 +17,11 @@ contextBridge.exposeInMainWorld('secretaryPavilion', {
   appVersion: () => ipcRenderer.invoke('app:version'),
   startStream: (opts: RequestOptions & { id: string }) => ipcRenderer.invoke('proxy:stream:start', opts),
   stopStream: (id: string) => ipcRenderer.invoke('proxy:stream:stop', id),
-  // 用系统文件管理器打开一个目录；返回值是主进程那边「到底开没开」的真实结果
-  // （见 main/index.ts 的 `shell:open-path`）。
+  // 用系统文件管理器打开一个目录或文档；返回值是主进程那边「到底开没开」的真实结果
+  // （见 main/index.ts 的 `shell:open-path`，主进程只放行已知目录与文档类型）。
   openPath: (dir: string): Promise<boolean> => ipcRenderer.invoke('shell:open-path', dir),
+  // 管理端打包文件（桥接包 / 助手更新包）下载：在主进程请求并回传字节，渲染层不直接 fetch 代理
+  download: (opts: { baseUrl: string; token?: string; path: string }) => ipcRenderer.invoke('proxy:download', opts),
   // 渲染端解析出的主题交给主进程，让原生窗口底色与标题栏（caption 按钮）跟着换
   // （见 main/index.ts 的 `theme:native`）。
   setNativeTheme: (theme: 'light' | 'dark') => ipcRenderer.send('theme:native', theme),

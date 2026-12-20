@@ -1,5 +1,6 @@
 import http from 'node:http';
-import { resumeAccessOnBoot } from './access.js';
+import { accessHostInfo, resumeAccessOnBoot } from './access.js';
+import { evaluateRequestBoundary } from './httpGuard.js';
 import { getConfig, loadConfig } from './config.js';
 import { getRegistry, initData, loadRegistry, recordAuthFail, renameEnd } from './store.js';
 import { setCoreChangeListener } from './identity.js';
@@ -13,24 +14,27 @@ import { adminRoutes } from './routes/admin.js';
 import { chatRoutes } from './routes/chat.js';
 import { endRoutes } from './routes/end.js';
 import { sessionRoutes } from './routes/sessions.js';
-import { createLogger, sendError } from './util.js';
+import { createLogger, sendError, sha256 } from './util.js';
+import { createRateLimiter } from './rateLimit.js';
 
 const log = createLogger('server');
-
-function authorized(req, cfg) {
-  const token = cfg.authToken;
-  if (!token) return true;
-  const auth = req.headers.authorization || '';
-  const m = /^Bearer\s+(.+)$/i.exec(auth);
-  return Boolean(m && m[1] === token);
-}
+const authFailLimiter = createRateLimiter({ windowMs: 60000, max: 10 });
+const publicLimiter = createRateLimiter({ windowMs: 60000, max: 30 });
 
 const server = http.createServer(async (req, res) => {
   const cfg = getConfig();
-  res.setHeader('Access-Control-Allow-Origin', '*');
-  res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization, X-End-Id, X-Session-Id');
-  res.setHeader('Access-Control-Allow-Methods', 'GET, POST, PUT, DELETE, OPTIONS');
-  res.setHeader('Access-Control-Expose-Headers', 'X-Session-Id');
+  const boundary = evaluateRequestBoundary(req, { cfg, access: accessHostInfo() });
+  if (!boundary.ok) {
+    sendError(res, boundary.status, boundary.error, 'forbidden');
+    return;
+  }
+  if (boundary.corsOrigin) {
+    res.setHeader('Access-Control-Allow-Origin', boundary.corsOrigin);
+    res.setHeader('Vary', 'Origin');
+    res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization, X-End-Id, X-Session-Id');
+    res.setHeader('Access-Control-Allow-Methods', 'GET, POST, PUT, DELETE, OPTIONS');
+    res.setHeader('Access-Control-Expose-Headers', 'X-Session-Id');
+  }
   if (req.method === 'OPTIONS') {
     res.writeHead(204);
     res.end();
@@ -38,10 +42,20 @@ const server = http.createServer(async (req, res) => {
   }
 
   const url = new URL(req.url, `http://${req.headers.host || 'localhost'}`);
+  const clientIp = String(req.socket?.remoteAddress || 'unknown');
   try {
     if (url.pathname === '/v1/health' && req.method === 'GET') {
       await sessionRoutes(req, res, url);
       return;
+    }
+    if (url.pathname.startsWith('/v1/mcp-bridge/')) {
+      const gate = publicLimiter.check(clientIp);
+      if (!gate.allowed) {
+        res.setHeader('Retry-After', String(gate.retryAfterSec));
+        sendError(res, 429, '请求过于频繁，请稍后再试', 'rate_limited');
+        return;
+      }
+      publicLimiter.fail(clientIp);
     }
     if (url.pathname === '/v1/mcp-bridge/bundle' && req.method === 'GET') {
       const mcpSetup = await import('./mcpSetup.js');
@@ -53,6 +67,15 @@ const server = http.createServer(async (req, res) => {
       await mcpSetup.handlePublicHelper(req, res, url);
       return;
     }
+    const bearerMatch = /^Bearer\s+(.+)$/i.exec(String(req.headers.authorization || ''));
+    const bearer = bearerMatch ? bearerMatch[1].trim() : '';
+    const authKey = `${clientIp}|${bearer ? sha256(bearer).slice(0, 16) : 'none'}`;
+    const authGate = authFailLimiter.check(authKey);
+    if (!authGate.allowed) {
+      res.setHeader('Retry-After', String(authGate.retryAfterSec));
+      sendError(res, 429, '口令错误次数过多，请稍后再试', 'rate_limited');
+      return;
+    }
     const authz = await authorizeRequest(req, cfg, url);
     if (!authz.ok) {
       const endHeader = String(req.headers['x-end-id'] || '').toLowerCase();
@@ -61,11 +84,13 @@ const server = http.createServer(async (req, res) => {
         sendError(res, 403, authz.error, 'permission_error');
         return;
       }
+      authFailLimiter.fail(authKey);
       recordAuthFail(endHeader);
       log.warn(`401 ${req.method} ${url.pathname} end=${endHeader || '-'}`);
       sendError(res, 401, `鉴权失败：${authz.error || '缺少或错误的 Bearer token'}`, 'authentication_error');
       return;
     }
+    authFailLimiter.reset(authKey);
     req.agentAuth = authz.agentId || '';
     const endHeader = String(req.headers['x-end-id'] || '').toLowerCase();
     const inferredEnd = authz.agentId || endHeader || prompt.endIdForSoftware(prompt.guessSoftware(req.headers['user-agent'], [])) || '-';

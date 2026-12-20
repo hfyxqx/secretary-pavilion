@@ -2,7 +2,7 @@
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { DATA_DIR } from './config.js';
-import { atomicWrite, readFileIfExists } from './util.js';
+import { atomicWrite, readFileIfExists, sha256Equal } from './util.js';
 
 const TOKENS_FILE = () => path.join(DATA_DIR, 'agent-tokens.json');
 let chain = Promise.resolve();
@@ -134,10 +134,11 @@ export async function findAgentByToken(token) {
   const t = String(token || '').trim();
   if (!t) return null;
   const map = await loadAgentTokens();
+  let matched = null;
   for (const rec of Object.values(map)) {
-    if (rec?.token && rec.token === t) return { ...rec };
+    if (rec?.token && sha256Equal(rec.token, t)) matched = { ...rec };
   }
-  return null;
+  return matched;
 }
 
 export async function removeAgentToken(id) {

@@ -124,6 +124,32 @@ export function sha256(text) {
   return crypto.createHash('sha256').update(text ?? '').digest('hex');
 }
 
+/** 常量时间比较两个口令/令牌（先哈希到定长再比较，避免长度与内容时序差异）。 */
+export function sha256Equal(a, b) {
+  const ha = crypto.createHash('sha256').update(String(a ?? '')).digest();
+  const hb = crypto.createHash('sha256').update(String(b ?? '')).digest();
+  return crypto.timingSafeEqual(ha, hb);
+}
+
+export function compareVersions(a, b) {
+  const pa = String(a || '')
+    .split('.')
+    .map((n) => parseInt(n, 10) || 0);
+  const pb = String(b || '')
+    .split('.')
+    .map((n) => parseInt(n, 10) || 0);
+  for (let i = 0; i < Math.max(pa.length, pb.length); i += 1) {
+    const x = pa[i] || 0;
+    const y = pb[i] || 0;
+    if (x !== y) return x > y ? 1 : -1;
+  }
+  return 0;
+}
+
+export function versionGte(a, b) {
+  return compareVersions(a, b) >= 0;
+}
+
 const CJK_RE = /[\u2e80-\u9fff\uff00-\uffef\u3000-\u303f]/;
 
 export function estimateTokens(text) {

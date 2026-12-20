@@ -2,6 +2,7 @@
   "host": "0.0.0.0",
   "port": 18787,
   "authToken": "",
+  "allowedHosts": [],
   "upstream": {
     "baseUrl": "http://127.0.0.1:19901/v1",
     "apiKeyEnv": "UPSTREAM_API_KEY",

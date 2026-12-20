@@ -287,7 +287,7 @@ test('自定义配置适配器：agent 自备脚本，probe 推荐 custom 且 ap
   assert.equal(written.env.baseUrl, 'http://127.0.0.1:18888/v1');
 });
 
-test('fs_read_attachment：校验字节数与 sha256 后读取附件目录外文件，且不列入 tools/list', async () => {
+test('fs_read_attachment：默认拒绝 roots 外绝对路径；allowArbitraryPaths 开启后校验字节数与 sha256', async () => {
   const { resolveConfig, callTool, toolDefs } = await import('../../bridge/bridge.mjs');
   const dir = tempDir('attachments');
   const file = path.join(dir, 'lesson.html');
@@ -295,10 +295,14 @@ test('fs_read_attachment：校验字节数与 sha256 后读取附件目录外文
   fs.writeFileSync(file, html, 'utf8');
   const sha = crypto.createHash('sha256').update(Buffer.from(html, 'utf8')).digest('hex');
   const size = Buffer.byteLength(html);
-  const cfg = resolveConfig(
-    { id: 'weird', token: 't', agent: 'weird', roots: [path.join(dir, 'only-root')] },
-    { baseDir: dataDir },
+  const baseOverrides = { id: 'weird', token: 't', agent: 'weird', roots: [path.join(dir, 'only-root')] };
+  const restricted = resolveConfig(baseOverrides, { baseDir: dataDir });
+  assert.equal(
+    (await callTool(restricted, 'fs_read_attachment', { path: file, size, sha256: sha.slice(0, 8) })).isError,
+    true,
+    '未开启 allowArbitraryPaths 时 roots 外的绝对路径应被拒绝',
   );
+  const cfg = resolveConfig({ ...baseOverrides, allowArbitraryPaths: true }, { baseDir: dataDir });
   const names = toolDefs(cfg).map((d) => d.name);
   assert.ok(!names.includes('fs_read_attachment'), '隐藏工具不应出现在 tools/list 给模型');
 
@@ -315,13 +319,15 @@ test('fs_read_attachment：校验字节数与 sha256 后读取附件目录外文
   assert.equal((await callTool(cfg, 'fs_read_attachment', { path: 'lesson.html', size, sha256: sha.slice(0, 8) })).isError, true);
 });
 
-test('fs_read_attachment：通过 attachmentPathMap 读取虚拟路径 .html，且不列入 tools/list', async () => {
+test('fs_read_attachment：通过 attachmentPathMap 读取虚拟路径 .html 且必须带 sha256，映射剩余路径不得越界', async () => {
   const { resolveConfig, callTool, toolDefs } = await import('../../bridge/bridge.mjs');
   const dir = tempDir('attach-map');
   const realDir = path.join(dir, 'real-attachments');
   fs.mkdirSync(realDir, { recursive: true });
   const html = '<!doctype html><html><head><title>课程</title></head><body>内容</body></html>';
   fs.writeFileSync(path.join(realDir, 'lesson.html'), html, 'utf8');
+  const sha = crypto.createHash('sha256').update(Buffer.from(html, 'utf8')).digest('hex');
+  const size = Buffer.byteLength(html);
   const cfg = resolveConfig(
     {
       id: 'any',
@@ -334,12 +340,20 @@ test('fs_read_attachment：通过 attachmentPathMap 读取虚拟路径 .html，�
   );
   assert.ok(!toolDefs(cfg).map((d) => d.name).includes('fs_read_attachment'), '隐藏工具不应出现在 tools/list');
   const virtual = '/virtual/attachments/lesson.html';
-  const ok = await callTool(cfg, 'fs_read_attachment', { path: virtual, size: Buffer.byteLength(html) });
+  assert.equal((await callTool(cfg, 'fs_read_attachment', { path: virtual, size })).isError, true, '映射路径也必须带 sha256');
+  const ok = await callTool(cfg, 'fs_read_attachment', { path: virtual, size, sha256: sha.slice(0, 8) });
   assert.equal(ok.isError, false, JSON.stringify(ok));
   assert.equal(JSON.parse(ok.content[0].text).content, html);
-  assert.equal((await callTool(cfg, 'fs_read_attachment', { path: virtual, size: 1 })).isError, true);
-  assert.equal((await callTool(cfg, 'fs_read_attachment', { path: '/virtual/attachments/lesson.txt', size: Buffer.byteLength(html) })).isError, true);
-  assert.equal((await callTool(cfg, 'fs_read_attachment', { path: '/virtual/attachments/missing.html', size: 10 })).isError, true);
+  assert.equal((await callTool(cfg, 'fs_read_attachment', { path: virtual, size: 1, sha256: sha.slice(0, 8) })).isError, true);
+  assert.equal(
+    (await callTool(cfg, 'fs_read_attachment', { path: '/virtual/attachments/../real-attachments/lesson.html', size, sha256: sha.slice(0, 8) })).isError,
+    true,
+    '映射剩余路径含 .. 必须拒绝',
+  );
+  assert.equal(
+    (await callTool(cfg, 'fs_read_attachment', { path: '/virtual/attachments/missing.html', size: 10, sha256: sha.slice(0, 8) })).isError,
+    true,
+  );
 });
 
 test('/fs/raw：GET/HEAD/hash 按 attachmentPathMap 解析虚拟路径（大文件流式取回通路）', async () => {

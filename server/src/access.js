@@ -371,6 +371,23 @@ export async function accessStatus() {
   };
 }
 
+export function accessHostInfo() {
+  let cloudflareHost = '';
+  if (cloudflare.state === 'running' && cloudflare.url) {
+    try {
+      cloudflareHost = new URL(cloudflare.url).hostname;
+    } catch {
+      cloudflareHost = '';
+    }
+  }
+  return {
+    tsnetActive: tsnet.state === 'ready' || Boolean(tsnet.ip || tsnet.dnsName),
+    tsnetIp: tsnet.ip || '',
+    tsnetDns: tsnet.dnsName || '',
+    cloudflareHost,
+  };
+}
+
 export async function resumeAccessOnBoot() {
   const saved = await loadAccessState();
   if (saved.tsnetEnabled && fs.existsSync(TSNET_EXE)) {

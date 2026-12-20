@@ -297,10 +297,6 @@ export function extractHtmlAttachments(parts) {
   return null;
 }
 
-function shellQuote(s) {
-  return `'${String(s).replace(/'/g, "'\\''")}'`;
-}
-
 function verifyAttachmentBytes(buf, size, shaPrefix) {
   if (!buf || !buf.length) return false;
   if (Number.isFinite(size) && size > 0 && buf.length !== size) return false;
@@ -308,45 +304,29 @@ function verifyAttachmentBytes(buf, size, shaPrefix) {
   return hash.startsWith(String(shaPrefix || '').toLowerCase());
 }
 
-/** 通过当前手的 MCP 桥接读取本机附件文件内容（优先 fs_read；根目录受限时用 exec 分块 dd+base64）。 */
+/** 通过当前手的 MCP 桥接读取本机 HTML 附件（只用受限的 fs_read_attachment / fs_read，不再经 exec 读文件）。 */
 async function readRemoteAttachment(att, endId) {
   const id = String(endId || '').toLowerCase();
   if (!id || !att?.remotePath) return null;
   const mcp = await import('./mcpHands.js').catch(() => null);
   if (!mcp?.callMcpTool) return null;
   const maxBytes = Math.max(Number(att.size) || 1, 1);
-  // 1) 优先桥接的隐藏只读工具 fs_read_attachment（桥接 1.1.0+：按占位描述里的 path + size + sha256 校验读取；
-  //    路径可能是客户端环境的虚拟路径，由桥接配置的 attachmentPathMap 自行映射，代理不认识具体客户端）
-  const attArgs = { path: att.remotePath, size: Number(att.size) };
-  if (att.sha256Prefix) attArgs.sha256 = att.sha256Prefix;
-  const attRead = await mcp.callMcpTool(id, 'fs_read_attachment', attArgs).catch(() => null);
-  if (attRead?.ok && attRead.result && typeof attRead.result.content === 'string' && attRead.result.content) {
-    const buf = Buffer.from(attRead.result.content, 'utf8');
-    if (verifyAttachmentBytes(buf, Number(att.size), att.sha256Prefix)) return attRead.result.content;
+  // 1) 桥接的隐藏只读工具 fs_read_attachment（1.1.0+）；带 sha256 时才能强校验，无 sha 不调用
+  if (att.sha256Prefix) {
+    const attArgs = { path: att.remotePath, size: Number(att.size), sha256: att.sha256Prefix };
+    const attRead = await mcp.callMcpTool(id, 'fs_read_attachment', attArgs).catch(() => null);
+    if (attRead?.ok && attRead.result && typeof attRead.result.content === 'string' && attRead.result.content) {
+      const buf = Buffer.from(attRead.result.content, 'utf8');
+      if (verifyAttachmentBytes(buf, Number(att.size), att.sha256Prefix)) return attRead.result.content;
+    }
   }
-  // 2) 旧桥接/根目录覆盖到附件目录时用 fs_read
+  // 2) 根目录内的文本文件走受限 fs_read（桥接只允许 roots 内路径）
   const fsRead = await mcp.callMcpTool(id, 'fs_read', { path: att.remotePath, maxBytes }).catch(() => null);
   if (fsRead?.ok && fsRead.result && typeof fsRead.result.content === 'string' && fsRead.result.content) {
     const buf = Buffer.from(fsRead.result.content, 'utf8');
     if (verifyAttachmentBytes(buf, Number(att.size), att.sha256Prefix)) return fsRead.result.content;
   }
-  // 2) 根目录不允许时，用 exec 分块读（dd 每块 45KB → base64 约 60KB，低于桥接 64KB 输出上限）
-  const size = Number(att.size);
-  if (!Number.isInteger(size) || size <= 0) return null;
-  const CHUNK = 45000;
-  const chunks = [];
-  for (let off = 0; off < size; off += CHUNK) {
-    const cmd = `dd if=${shellQuote(att.remotePath)} bs=${CHUNK} skip=${Math.floor(off / CHUNK)} count=1 2>/dev/null | base64 | tr -d '\\r\\n'`;
-    const r = await mcp.callMcpTool(id, 'exec', { command: cmd, timeoutMs: 20000 }).catch(() => null);
-    if (!r?.ok || !r.result || Number(r.result.code) !== 0) return null;
-    const b64 = String(r.result.stdout || '').replace(/\s+/g, '');
-    const buf = Buffer.from(b64, 'base64');
-    if (!buf.length) return null;
-    chunks.push(buf);
-  }
-  const all = Buffer.concat(chunks);
-  if (!verifyAttachmentBytes(all, size, att.sha256Prefix)) return null;
-  return all.toString('utf8');
+  return null;
 }
 
 function cleanupTempFiles(list) {

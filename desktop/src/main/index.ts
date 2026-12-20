@@ -291,6 +291,55 @@ function authHeaders(token?: string): Record<string, string> {
   return token ? { Authorization: `Bearer ${token}` } : {};
 }
 
+/** 只信任主窗口主框架（打包后的 file:// 页面或开发服务器）发来的 IPC，拒绝被注入的子框架/未知来源。 */
+function trustedSender(event: { senderFrame?: { url?: string } | null }): boolean {
+  const win = mainWindow;
+  if (!win || win.isDestroyed()) return false;
+  try {
+    const frame = event?.senderFrame;
+    if (!frame || frame !== win.webContents.mainFrame) return false;
+    const url = String(frame.url || '');
+    const devUrl = process.env.ELECTRON_RENDERER_URL || '';
+    if (devUrl && url.startsWith(devUrl)) return true;
+    return /^file:\/\//i.test(url);
+  } catch {
+    return false;
+  }
+}
+
+function insideRoot(target: string, root: string): boolean {
+  const a = process.platform === 'win32' ? target.toLowerCase() : target;
+  const b = process.platform === 'win32' ? root.toLowerCase() : root;
+  return a === b || a.startsWith(b + path.sep);
+}
+
+/** 允许系统打开的范围：数据目录、仓库根、配置里的意识根/知识库根（都在其中的目录或文档类文件）。 */
+function allowedOpenRoots(): string[] {
+  const roots = new Set<string>([path.resolve(dataDir()), path.resolve(repoRoot())]);
+  const cfg = readProxyConfig();
+  const c = cfg?.consciousness && typeof cfg.consciousness === 'object' ? (cfg.consciousness as Record<string, unknown>) : {};
+  for (const key of ['root', 'vault']) {
+    const v = c[key];
+    if (typeof v === 'string' && v.trim()) {
+      roots.add(path.isAbsolute(v) ? path.resolve(v) : path.resolve(repoRoot(), v));
+    }
+  }
+  return [...roots];
+}
+
+function resolveOpenablePath(target: string): string {
+  try {
+    const real = fs.realpathSync(target);
+    const st = fs.statSync(real);
+    if (!allowedOpenRoots().some((r) => insideRoot(real, r))) return '';
+    if (st.isDirectory()) return real;
+    if (st.isFile() && /\.(html?|xhtml|docx?|rtf|wps|pdf|txt|md|markdown)$/i.test(real)) return real;
+    return '';
+  } catch {
+    return '';
+  }
+}
+
 function createWindow(): void {
   // 创建瞬间还不知道用户选的主题，先跟着系统明暗走，避免深色系统下先白后黑的白闪；
   // 渲染端加载后会立即上报解析结果纠正（system 模式也以它为准）。
@@ -361,15 +410,16 @@ function createWindow(): void {
 
 app.whenReady().then(() => {
   // 管理端与代理同机运行：本机窗口自动读取代理配置里的访问口令（远程客户端仍需口令）
-  ipcMain.handle('proxy:local-token', () => localToken());
+  ipcMain.handle('proxy:local-token', (e) => (trustedSender(e) ? localToken() : ''));
   // 渲染端首次启动的默认连接信息：按实际安装位置找 server/config.json，取其端口与口令
   ipcMain.on('proxy:local-config', (e) => {
-    e.returnValue = localProxyConfig();
+    e.returnValue = trustedSender(e) ? localProxyConfig() : null;
   });
 
-  ipcMain.handle('app:version', () => app.getVersion());
+  ipcMain.handle('app:version', (e) => (trustedSender(e) ? app.getVersion() : ''));
 
-  ipcMain.handle('proxy:request', async (_e, opts: RequestOptions) => {
+  ipcMain.handle('proxy:request', async (e, opts: RequestOptions) => {
+    if (!trustedSender(e)) return { ok: false, status: 0, error: '请求来源不可信' };
     try {
       const base = normalizeBase(opts.baseUrl);
       // 普通请求 20 秒兜底；大的整批操作（迁移导入/生成计划）可在调用处显式放宽；
@@ -403,6 +453,7 @@ app.whenReady().then(() => {
   });
 
   ipcMain.handle('proxy:stream:start', async (event, opts: StreamOptions) => {
+    if (!trustedSender(event)) return { ok: false, error: '请求来源不可信' };
     try {
       const base = normalizeBase(opts.baseUrl);
       const controller = new AbortController();
@@ -481,30 +532,59 @@ app.whenReady().then(() => {
     }
   });
 
-  ipcMain.handle('proxy:stream:stop', (_e, id: string) => {
+  ipcMain.handle('proxy:stream:stop', (e, id: string) => {
+    if (!trustedSender(e)) return false;
     streamControllers.get(id)?.abort();
     streamControllers.delete(id);
     return true;
   });
 
+  // 管理端打包文件下载走主进程（渲染层不再直接 fetch 本机代理，服务端才能收紧 CORS）：
+  // 只允许固定的两个管理端下载路径，其余一律拒绝。
+  ipcMain.handle('proxy:download', async (e, opts: { baseUrl?: string; token?: string; path?: string }) => {
+    if (!trustedSender(e)) return { ok: false, error: '请求来源不可信' };
+    const p = String(opts?.path || '');
+    if (!/^\/v1\/admin\/mcp-hands\/(?:bundle|helper-bundle)(?:\?|$)/.test(p)) {
+      return { ok: false, error: '不允许下载该路径' };
+    }
+    try {
+      const base = normalizeBase(String(opts?.baseUrl || ''));
+      const res = await fetch(`${base}${p}`, {
+        headers: authHeaders(opts?.token),
+        signal: AbortSignal.timeout(120000),
+      });
+      if (!res.ok) return { ok: false, status: res.status, error: `HTTP ${res.status}` };
+      const data = Buffer.from(await res.arrayBuffer());
+      const cd = String(res.headers.get('content-disposition') || '');
+      const m = /filename="([^"]+)"/i.exec(cd);
+      return { ok: true, status: res.status, filename: m ? m[1] : 'download.zip', data };
+    } catch (err) {
+      return { ok: false, error: err instanceof Error ? err.message : String(err) };
+    }
+  });
+
   // 渲染端没法自己判断「目录到底开没开」：window.open 被 setWindowOpenHandler 一律 deny，
   // 返回值永远是 null。这里直接让系统文件管理器打开，并把真实结果回给渲染端——
   // 成功 true，打不开 / 抛错 false。
-  ipcMain.handle('shell:open-path', async (_e, target: unknown) => {
+  ipcMain.handle('shell:open-path', async (e, target: unknown) => {
+    if (!trustedSender(e)) return false;
     if (typeof target !== 'string' || !target.trim()) return false;
+    const safePath = resolveOpenablePath(target);
+    if (!safePath) return false;
     try {
       // shell.openPath 成功时返回空串，失败时返回一句错误信息（不 reject）。
-      const error = await shell.openPath(target);
+      const error = await shell.openPath(safePath);
       return error === '';
-    } catch (e) {
-      console.error('打开目录失败', target, e);
+    } catch (err) {
+      console.error('打开目录失败', target, err);
       return false;
     }
   });
 
   // 渲染端解析出主题（light/dark）后上报：窗口底色与标题栏覆盖层一起换，
   // 深色主题下不再留白底外框，缩放/切换时也不闪白。
-  ipcMain.on('theme:native', (_e, theme: unknown) => {
+  ipcMain.on('theme:native', (e, theme: unknown) => {
+    if (!trustedSender(e)) return;
     if (theme !== 'light' && theme !== 'dark') return;
     const target = mainWindow;
     if (!target || target.isDestroyed()) return;

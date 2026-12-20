@@ -1,4 +1,5 @@
 import { findAgentByToken } from './agentTokens.js';
+import { sha256Equal } from './util.js';
 
 function isControlPath(pathname) {
   const p = String(pathname || '');
@@ -16,7 +17,7 @@ export async function authorizeRequest(req, cfg, url) {
   const m = /^Bearer\s+(.+)$/i.exec(auth);
   const token = m ? m[1].trim() : '';
   if (!cfg?.authToken) return { ok: true, kind: 'open', agentId: '' };
-  if (token && token === cfg.authToken) return { ok: true, kind: 'global', agentId: '' };
+  if (token && sha256Equal(token, cfg.authToken)) return { ok: true, kind: 'global', agentId: '' };
   if (!token) return { ok: false, error: '缺少 Bearer token' };
   const agent = await findAgentByToken(token);
   if (!agent) return { ok: false, error: '缺少或错误的 Bearer token' };

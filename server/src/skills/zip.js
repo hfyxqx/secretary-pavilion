@@ -144,21 +144,46 @@ function parseZipBuffer(buf, { maxEntries = 10000, maxTotalBytes = 500 * 1024 * 
   return entries;
 }
 
-function extractZipEntryBuffer(buf, entry) {
+function extractZipEntryBuffer(buf, entry, maxOutputLength = Infinity) {
   const pos = entry.localOffset;
   if (pos + 30 > buf.length || buf.readUInt32LE(pos) !== 0x04034b50) throw new Error(`zip 条目损坏: ${entry.path}`);
   const nameLen = buf.readUInt16LE(pos + 26);
   const extraLen = buf.readUInt16LE(pos + 28);
   const start = pos + 30 + nameLen + extraLen;
+  if (start + entry.compSize > buf.length) throw new Error(`zip 条目数据越界: ${entry.path}`);
   const data = buf.subarray(start, start + entry.compSize);
-  if (entry.method === 0) return Buffer.from(data);
-  if (entry.method === 8) return inflateRawSync(data);
+  if (entry.method === 0) {
+    if (data.length !== entry.size) throw new Error(`zip 条目大小与声明不符: ${entry.path}`);
+    if (data.length > maxOutputLength) throw new Error('zip 解压后过大');
+    return Buffer.from(data);
+  }
+  if (entry.method === 8) {
+    if (entry.size > maxOutputLength) throw new Error('zip 解压后过大');
+    let out;
+    try {
+      out = inflateRawSync(data, { maxOutputLength: Math.max(1, Math.min(entry.size, maxOutputLength)) });
+    } catch (e) {
+      throw new Error(`zip 条目解压失败（可能声明大小与实际不符）: ${entry.path}（${e.message}）`);
+    }
+    if (out.length !== entry.size) throw new Error(`zip 条目大小与声明不符: ${entry.path}`);
+    return out;
+  }
   throw new Error(`不支持的 zip 压缩方式 ${entry.method}`);
 }
 
 export function openZipBuffer(buf, limits) {
   const entries = parseZipBuffer(buf, limits);
+  const maxTotalBytes = limits?.maxTotalBytes ?? 500 * 1024 * 1024;
+  let actualTotal = 0;
   const map = new Map(entries.map((e) => [e.path, e]));
+  const readEntry = (e) => {
+    const remaining = maxTotalBytes - actualTotal;
+    if (remaining <= 0) throw new Error('zip 解压后过大');
+    const out = extractZipEntryBuffer(buf, e, Math.min(e.size, remaining));
+    actualTotal += out.length;
+    if (actualTotal > maxTotalBytes) throw new Error('zip 解压后过大');
+    return out;
+  };
   return {
     entries,
     has: (p) => map.has(p),
@@ -166,9 +191,9 @@ export function openZipBuffer(buf, limits) {
     read: (p) => {
       const e = map.get(p);
       if (!e) return null;
-      return extractZipEntryBuffer(buf, e);
+      return readEntry(e);
     },
-    readAll: () => entries.map((e) => ({ path: e.path, size: e.size, data: extractZipEntryBuffer(buf, e) })),
+    readAll: () => entries.map((e) => ({ path: e.path, size: e.size, data: readEntry(e) })),
     close: async () => {},
   };
 }
@@ -234,15 +259,34 @@ export async function openZipFile(filePath, limits) {
     }
     const map = new Map(entries.map((e) => [e.path, e]));
     let closed = false;
+    let actualTotal = 0;
     const readEntry = async (entry) => {
+      const remaining = maxTotalBytes - actualTotal;
+      if (remaining <= 0) throw new Error('zip 解压后过大');
       const local = await readRange(fh, entry.localOffset, 30);
       if (local.length < 30 || local.readUInt32LE(0) !== 0x04034b50) throw new Error(`zip 条目损坏: ${entry.path}`);
       const nameLen = local.readUInt16LE(26);
       const extraLen = local.readUInt16LE(28);
       const dataStart = entry.localOffset + 30 + nameLen + extraLen;
       const data = await readRange(fh, dataStart, entry.compSize);
-      if (entry.method === 0) return Buffer.from(data);
-      return inflateRawSync(data);
+      if (data.length !== entry.compSize) throw new Error(`zip 条目数据越界: ${entry.path}`);
+      if (entry.method === 0) {
+        if (data.length !== entry.size) throw new Error(`zip 条目大小与声明不符: ${entry.path}`);
+        if (data.length > remaining) throw new Error('zip 解压后过大');
+        actualTotal += data.length;
+        return Buffer.from(data);
+      }
+      if (entry.size > remaining) throw new Error('zip 解压后过大');
+      let out;
+      try {
+        out = inflateRawSync(data, { maxOutputLength: Math.max(1, Math.min(entry.size, remaining)) });
+      } catch (e) {
+        throw new Error(`zip 条目解压失败（可能声明大小与实际不符）: ${entry.path}（${e.message}）`);
+      }
+      if (out.length !== entry.size) throw new Error(`zip 条目大小与声明不符: ${entry.path}`);
+      actualTotal += out.length;
+      if (actualTotal > maxTotalBytes) throw new Error('zip 解压后过大');
+      return out;
     };
     return {
       entries,

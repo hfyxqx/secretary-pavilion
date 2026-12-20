@@ -18,6 +18,8 @@ export const DEFAULTS = {
   host: '0.0.0.0',
   port: 18787,
   authToken: '',
+  // 额外允许访问的 Host（如 Cloudflare 命名隧道自定义域名，可写 *.example.com）
+  allowedHosts: [],
   upstream: {
     baseUrl: 'http://127.0.0.1:19901/v1',
     apiKeyEnv: 'UPSTREAM_API_KEY',
@@ -101,10 +103,13 @@ export const DEFAULTS = {
 
 let config = structuredClone(DEFAULTS);
 
+const UNSAFE_CONFIG_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
+
 function deepMerge(base, patch) {
   if (patch === null || typeof patch !== 'object' || Array.isArray(patch)) return patch;
   const out = typeof base === 'object' && base !== null && !Array.isArray(base) ? { ...base } : {};
   for (const [k, v] of Object.entries(patch)) {
+    if (UNSAFE_CONFIG_KEYS.has(k)) continue;
     out[k] = v && typeof v === 'object' && !Array.isArray(v) ? deepMerge(out[k], v) : v;
   }
   return out;
@@ -237,6 +242,17 @@ function normalizeConsciousness() {
     c.mem0 = { baseUrl: '', apiKey: '' };
     changed = true;
   }
+  // 旧版顶层 mem0 迁移进 consciousness.mem0 后清掉（避免残留敏感字段）
+  if (config.mem0 && typeof config.mem0 === 'object') {
+    if (!c.mem0.baseUrl && config.mem0.baseUrl) c.mem0.baseUrl = String(config.mem0.baseUrl);
+    if (!c.mem0.apiKey && config.mem0.apiKey) c.mem0.apiKey = String(config.mem0.apiKey);
+    delete config.mem0;
+    changed = true;
+  }
+  if ('memoryProvider' in config) {
+    delete config.memoryProvider;
+    changed = true;
+  }
   const emb = (c.embedding ||= {});
   const rawProv = String(emb.provider || '').toLowerCase();
   if (!['embedded', 'openai', 'none'].includes(rawProv)) {
@@ -313,6 +329,7 @@ export function maskConfig(cfg = config) {
     }
   }
   if (copy.consciousness?.mem0) copy.consciousness.mem0.apiKey = copy.consciousness.mem0.apiKey ? '******' : '';
+  if (copy.mem0 && typeof copy.mem0 === 'object' && copy.mem0.apiKey) copy.mem0.apiKey = '******';
   if (copy.consciousness?.embedding) copy.consciousness.embedding.apiKey = copy.consciousness.embedding.apiKey ? '******' : '';
   if (Array.isArray(copy.mcpHands)) {
     for (const h of copy.mcpHands) {

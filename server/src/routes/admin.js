@@ -48,10 +48,27 @@ const ALLOWED_CONFIG_KEYS = [
   'recycleBin',
 ];
 
+const UNSAFE_PATCH_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
+
+function stripUnsafeKeys(value, depth = 0) {
+  if (depth > 8) return undefined;
+  if (Array.isArray(value)) return value.map((v) => stripUnsafeKeys(v, depth + 1));
+  if (value && typeof value === 'object') {
+    const out = {};
+    for (const [k, v] of Object.entries(value)) {
+      if (UNSAFE_PATCH_KEYS.has(k)) continue;
+      const cleaned = stripUnsafeKeys(v, depth + 1);
+      if (cleaned !== undefined) out[k] = cleaned;
+    }
+    return out;
+  }
+  return value;
+}
+
 function filteredPatch(body) {
   const patch = {};
   for (const k of ALLOWED_CONFIG_KEYS) {
-    if (body && Object.prototype.hasOwnProperty.call(body, k)) patch[k] = body[k];
+    if (body && Object.prototype.hasOwnProperty.call(body, k)) patch[k] = stripUnsafeKeys(body[k]);
   }
   if (patch.authToken === '******') delete patch.authToken;
   if (patch.upstream?.apiKey === '******') delete patch.upstream.apiKey;
@@ -884,14 +901,53 @@ export async function adminRoutes(req, res, url) {
     } else {
       saved = resolveUpstreamEntry() || cfg.upstream;
     }
-    const base = String(body.baseUrl || saved?.baseUrl || cfg.upstream.baseUrl || '').replace(/\/+$/, '');
+    const savedBase = String(saved?.baseUrl || cfg.upstream.baseUrl || '').replace(/\/+$/, '');
+    const explicitBase = String(body.baseUrl || '').replace(/\/+$/, '');
+    const base = explicitBase || savedBase;
     const model = body.model || saved?.model || cfg.upstream.model;
-    const key = body.apiKey || upstreamApiKey(saved || undefined);
-    const extraHeaders = body.extraHeaders && typeof body.extraHeaders === 'object' ? body.extraHeaders : saved?.extraHeaders || {};
     if (!base) {
       sendJSON(res, 200, { ok: false, error: '请先填写模型接口地址' });
       return true;
     }
+    try {
+      const parsedBase = new URL(base);
+      if (parsedBase.protocol !== 'http:' && parsedBase.protocol !== 'https:') {
+        sendJSON(res, 200, { ok: false, error: '模型接口地址只支持 http/https' });
+        return true;
+      }
+    } catch {
+      sendJSON(res, 200, { ok: false, error: '模型接口地址格式不正确' });
+      return true;
+    }
+    // 已保存的 API Key 只用于它原本对应的上游地址；测试自定义地址必须本次显式提供 Key（或明确 noKey）
+    const sameBase = base === savedBase;
+    let key = '';
+    if (typeof body.apiKey === 'string' && body.apiKey) key = body.apiKey;
+    else if (sameBase) key = upstreamApiKey(saved || undefined);
+    else if (body.noKey === true) key = '';
+    else {
+      sendJSON(res, 200, {
+        ok: false,
+        error: '测试自定义地址需在本次测试中填写 API Key（未填写时不会发送已保存的密钥）',
+      });
+      return true;
+    }
+    const BLOCKED_HEADERS = new Set(['authorization', 'proxy-authorization', 'x-api-key', 'api-key', 'cookie']);
+    const rawExtra = body.extraHeaders && typeof body.extraHeaders === 'object' ? body.extraHeaders : saved?.extraHeaders || {};
+    const extraHeaders = {};
+    let headerCount = 0;
+    for (const [k, v] of Object.entries(rawExtra)) {
+      const name = String(k || '').trim();
+      if (!name || BLOCKED_HEADERS.has(name.toLowerCase())) continue;
+      if (headerCount >= 20) break;
+      extraHeaders[name] = String(v ?? '').slice(0, 1024);
+      headerCount += 1;
+    }
+    const redact = (s) => {
+      const text = String(s ?? '');
+      const safe = key ? text.split(key).join('***') : text;
+      return safe.slice(0, 200);
+    };
     const t0 = Date.now();
     try {
       const testHeaders = {
@@ -916,17 +972,18 @@ export async function adminRoutes(req, res, url) {
       const latencyMs = Date.now() - t0;
       if (!upstreamRes.ok) {
         const text = await upstreamRes.text().catch(() => '');
-        sendJSON(res, 200, { ok: false, latencyMs, error: `服务返回 ${upstreamRes.status}: ${text.slice(0, 200)}` });
+        sendJSON(res, 200, { ok: false, latencyMs, error: `服务返回 ${upstreamRes.status}: ${redact(text)}` });
         return true;
       }
       const json = await upstreamRes.json().catch(() => null);
-      const sample = String(json?.choices?.[0]?.message?.content ?? '').slice(0, 100);
+      const sample = redact(json?.choices?.[0]?.message?.content ?? '');
       sendJSON(res, 200, { ok: true, latencyMs, sample });
     } catch (e) {
+      const rawMsg = e.name === 'TimeoutError' || e.name === 'AbortError' ? '连接超时（15 秒）' : String(e.message || e);
       sendJSON(res, 200, {
         ok: false,
         latencyMs: Date.now() - t0,
-        error: e.name === 'TimeoutError' || e.name === 'AbortError' ? '连接超时（15 秒）' : e.message,
+        error: redact(rawMsg),
       });
     }
     return true;

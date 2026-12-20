@@ -30,68 +30,118 @@ export function renderStepConnect(ctx: WizardCtx): void {
       ),
     );
 
-    p.appendChild(copyLine('模型接口地址（完整路径）', ctx.clientCfg.chatEndpoint, '如果客户端要求填「Base URL/基础地址」，用下面那条。'));
-    p.appendChild(copyLine('基础地址（Base URL）', `${ctx.clientCfg.baseUrl}/v1`, '有的客户端会自己补 /chat/completions，就填这条。两条只填一条，错了客户端会连不上。'));
-    p.appendChild(
-      copyLine(
-        '访问口令',
-        ctx.clientCfg.token || '（未设置，可留空）',
-        ctx.clientCfg.token ? '如果客户端要求 Bearer，就填在对应栏里。' : undefined,
-      ),
-    );
-
-    const probeRow = el('div', { class: 'row', style: 'margin-top:10px' });
-    const probeBtn = ghostButton('本机自检这条地址');
-    const probeOut = el('span', { class: 'muted', style: 'font-size:12px' });
-    probeRow.appendChild(probeBtn);
-    probeRow.appendChild(probeOut);
-    p.appendChild(probeRow);
-    probeBtn.addEventListener('click', async () => {
-      probeBtn.disabled = true;
-      probeOut.textContent = '检测中…';
-      const r = await api<{ ok: boolean; status?: number; url?: string; error?: string }>('/v1/admin/setup/probe', 'POST');
-      probeBtn.disabled = false;
-      if (r.ok && r.data?.ok) probeOut.textContent = `地址和口令都正常（HTTP ${r.data.status}）`;
-      else probeOut.textContent = `自检失败：${r.data?.error || `HTTP ${r.data?.status}`}`;
-    });
-
+    const setupHost = el('div');
+    p.appendChild(setupHost);
+    const credentialsHost = el('div');
+    p.appendChild(credentialsHost);
     const statusHost = el('div');
     p.appendChild(statusHost);
     const actions = stepActions();
     p.appendChild(actions);
-    statusHost.appendChild(statusBox('waiting', '正在等待客户端连上来…请确认客户端已经指向上面的地址并保存。'));
     actions.appendChild(el('span', { class: 'muted', style: 'font-size:12px' }, '连上后会自动进入下一步。'));
 
-    startPoll(async () => {
-      if (!p.isConnected) return true;
-      const status = await fetchStatus();
-      if (!status) return false;
-      const now = Date.now();
-      const onlineIds = Object.entries(status.ends || {})
-        .filter(([, e]) => e.online)
-        .map(([id]) => id);
-      const recentClientIds = Object.entries(status.clients || {})
-        .filter(([, c]) => now - (c.lastSeen || 0) < 10 * 60 * 1000)
-        .map(([id]) => id);
-      // 已有截取记录（例如刷新/重启后回到本步）也算候选，直接进入保存提示词界面
-      const captureIds = Object.keys(status.captureEnds || {});
-      const candidates = [...new Set([...onlineIds, ...recentClientIds, ...captureIds])];
-      const authFailTotal = Object.values(status.authFails || {}).reduce((a, b) => a + b, 0);
-      if (authFailTotal > 0 && candidates.length === 0) {
-        statusHost.replaceChildren(
-          statusBox('err', `有 ${authFailTotal} 次请求被口令拦截（未通过鉴权）：请在客户端里填写上面显示的访问口令，保存后再发一句话。`),
-        );
+    let waitingStarted = false;
+    const startWaiting = (): void => {
+      if (waitingStarted) return;
+      waitingStarted = true;
+      statusHost.replaceChildren(statusBox('waiting', '正在等待客户端连上来…请确认客户端已经指向上面的地址并保存。'));
+      startPoll(async () => {
+        if (!p.isConnected) return true;
+        const status = await fetchStatus();
+        if (!status) return false;
+        const now = Date.now();
+        const onlineIds = Object.entries(status.ends || {})
+          .filter(([, e]) => e.online)
+          .map(([id]) => id);
+        const recentClientIds = Object.entries(status.clients || {})
+          .filter(([, c]) => now - (c.lastSeen || 0) < 10 * 60 * 1000)
+          .map(([id]) => id);
+        // 已有截取记录（例如刷新/重启后回到本步）也算候选，直接进入保存提示词界面
+        const captureIds = Object.keys(status.captureEnds || {});
+        const candidates = [...new Set([...onlineIds, ...recentClientIds, ...captureIds])];
+        const authFailTotal = Object.values(status.authFails || {}).reduce((a, b) => a + b, 0);
+        if (authFailTotal > 0 && candidates.length === 0) {
+          statusHost.replaceChildren(
+            statusBox('err', `有 ${authFailTotal} 次请求被口令拦截（未通过鉴权）：请在客户端里填写上面显示的专属口令，保存后再发一句话。`),
+          );
+        }
+        if (!candidates.length) {
+          if (authFailTotal === 0) statusHost.replaceChildren(statusBox('waiting', '正在等待客户端连上来…请确认客户端已经指向上面的地址并保存。'));
+          return false;
+        }
+        const id = candidates[0];
+        ctx.state.firstEnd = id;
+        stopPoll();
+        drawCapture(id);
+        return true;
+      }, 3000);
+    };
+
+    const showCredentials = (conn: { id: string; token: string }): void => {
+      credentialsHost.replaceChildren();
+      credentialsHost.appendChild(
+        el(
+          'div',
+          { class: 'status-box ok', style: 'margin-bottom:10px' },
+          `已为「${conn.id}」生成专属连接。下面的专属口令只给这一台 agent 用，不是管理端口令，也不能访问管理界面。`,
+        ),
+      );
+      credentialsHost.appendChild(copyLine('模型接口地址（完整路径）', ctx.clientCfg.chatEndpoint, '如果客户端要求填「Base URL/基础地址」，用下面那条。'));
+      credentialsHost.appendChild(copyLine('基础地址（Base URL）', `${ctx.clientCfg.baseUrl}/v1`, '有的客户端会自己补 /chat/completions，就填这条。两条只填一条，错了客户端会连不上。'));
+      credentialsHost.appendChild(copyLine('专属口令', conn.token, '如果客户端要求 Bearer，就填在对应栏里；之后在「Agent 与工具」里也能看到这条连接。'));
+
+      const probeRow = el('div', { class: 'row', style: 'margin-top:10px' });
+      const probeBtn = ghostButton('本机自检这条地址');
+      const probeOut = el('span', { class: 'muted', style: 'font-size:12px' });
+      probeRow.appendChild(probeBtn);
+      probeRow.appendChild(probeOut);
+      credentialsHost.appendChild(probeRow);
+      probeBtn.addEventListener('click', async () => {
+        probeBtn.disabled = true;
+        probeOut.textContent = '检测中…';
+        const r = await api<{ ok: boolean; status?: number; url?: string; error?: string }>('/v1/admin/setup/probe', 'POST');
+        probeBtn.disabled = false;
+        if (r.ok && r.data?.ok) probeOut.textContent = `地址和口令都正常（HTTP ${r.data.status}）`;
+        else probeOut.textContent = `自检失败：${r.data?.error || `HTTP ${r.data?.status}`}`;
+      });
+      startWaiting();
+    };
+
+    const nameField = el('div');
+    nameField.appendChild(el('label', {}, '给这台 agent 起个名字（会为它生成专属连接与专属口令）'));
+    const nameInput = el('input', { type: 'text', placeholder: '例如：我的手机 / Hermes' });
+    nameInput.value = 'my-agent';
+    nameField.appendChild(nameInput);
+    const genBtn = bigButton('生成专属连接');
+    const genRow = el('div', { class: 'step-actions' });
+    genRow.appendChild(genBtn);
+    setupHost.appendChild(nameField);
+    setupHost.appendChild(genRow);
+    genBtn.addEventListener('click', async () => {
+      genBtn.disabled = true;
+      genBtn.textContent = '生成中…';
+      const name = nameInput.value.trim() || 'my-agent';
+      const slug = name
+        .toLowerCase()
+        .replace(/[^a-z0-9_-]+/g, '-')
+        .replace(/^-+|-+$/g, '')
+        .slice(0, 40);
+      const id = slug || `agent-${Date.now().toString(36).slice(-4)}`;
+      const r = await api<{ ok?: boolean; connection?: { id: string; name?: string; token: string }; error?: string }>(
+        '/v1/admin/agent-connections',
+        'POST',
+        { id, name },
+      );
+      if (!r.ok || r.data?.ok === false || !r.data?.connection?.token) {
+        genBtn.disabled = false;
+        genBtn.textContent = '生成专属连接';
+        statusHost.replaceChildren(statusBox('err', r.data?.error || r.error || '生成专属连接失败'));
+        return;
       }
-      if (!candidates.length) {
-        if (authFailTotal === 0) statusHost.replaceChildren(statusBox('waiting', '正在等待客户端连上来…请确认客户端已经指向上面的地址并保存。'));
-        return false;
-      }
-      const id = candidates[0];
-      ctx.state.firstEnd = id;
-      stopPoll();
-      drawCapture(id);
-      return true;
-    }, 3000);
+      nameInput.disabled = true;
+      genBtn.remove();
+      showCredentials(r.data.connection);
+    });
   };
 
   const drawCapture = (endId: string): void => {

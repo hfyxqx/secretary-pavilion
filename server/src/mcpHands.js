@@ -589,12 +589,13 @@ export async function pushHelper(endId, { writeConfig = false, authKey = '' } = 
   const cfg = getConfig();
   const remotePort = Number(cfg.port) || 18787;
   const agentTokens = await import('./agentTokens.js');
-  const rec = await agentTokens.ensureAgentToken({ id });
+  await agentTokens.ensureAgentToken({ id });
   const { bridgePort: allocatedBridgePort, mobilePort, forwardPort } = await agentTokens.ensureAgentPorts(id);
   const bridgePort = configuredBridgePort(id, allocatedBridgePort);
   const lan = mcpSetup.lanAddress();
   const hostname = `sp-${id}`.slice(0, 63);
-  const url = `http://${lan}:${remotePort}/v1/mcp-bridge/helper?end=${encodeURIComponent(id)}&token=${encodeURIComponent(rec.token)}&platform=${encodeURIComponent(platformKey)}`;
+  const helperCode = mcpSetup.issueDownloadCode({ endId: id, platform: platformKey, wave: 'helper' });
+  const url = `http://${lan}:${remotePort}/v1/mcp-bridge/helper?code=${encodeURIComponent(helperCode)}`;
   const call = await callMcpTool(
     id,
     'install_remote_helper',
@@ -712,6 +713,18 @@ export function getHandEndpoint(id) {
     return null;
   }
   return { url, token: String(raw.token || '') };
+}
+
+/** 当前手桥接的能力/版本快照（来自 /health 与 initialize serverInfo）。 */
+export function getHandBridgeMeta(id) {
+  const target = safeId(id);
+  const h = hands.get(target);
+  const health = h?.bridgeHealth || null;
+  return {
+    version: String(h?.serverInfo?.version || health?.version || ''),
+    fsRawContained: health?.fsRawContained === true,
+    allowArbitraryPaths: health?.allowArbitraryPaths === true,
+  };
 }
 
 /** 该手配置的桥接地址是否在本机（电脑本机跑着的 agent 软件）。 */

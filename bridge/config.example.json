@@ -8,8 +8,12 @@
   "skillsDir": "/sdcard/Download/Operit/skills",
   "roots": ["/sdcard/Download/Operit"],
   "allowExec": true,
+  "allowArbitraryPaths": false,
   "execTimeoutMs": 60000,
   "cwd": "/sdcard/Download/Operit",
+  "attachmentPathMap": [],
+  "remoteOnly": false,
+  "connection": { "adapter": "", "configPath": "", "command": "" },
   "tsnetMobile": {
     "enabled": false,
     "binary": "./tsnet-mobile",

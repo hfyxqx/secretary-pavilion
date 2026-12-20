@@ -1,4 +1,5 @@
 import { getRegistry } from './store.js';
+import { getConfig } from './config.js';
 import { PROXY_TOOL_DEFS } from './proxyTools.js';
 import { mcpToolDefs } from './mcpHands.js';
 
@@ -15,7 +16,7 @@ export function parseToolName(name) {
  * - 默认（不传参）保留全量，兼容旧调用；
  * - 传入 endId + allowedHands 时：当前手工具 + allowedHands 内的跨手工具 + proxy 工具。
  */
-export function buildToolDefs({ endId = '', allowedHands = null } = {}) {
+export function buildToolDefs({ endId = '', allowedHands = null, isAgent = false } = {}) {
   const registry = getRegistry();
   const current = String(endId || '').toLowerCase();
   const allowed =
@@ -39,7 +40,12 @@ export function buildToolDefs({ endId = '', allowedHands = null } = {}) {
       });
     }
   }
-  return [...defs, ...mcpToolDefs({ allowed }), ...PROXY_TOOL_DEFS];
+  // 普通连接口令（agent 令牌）默认不暴露写核心文档工具；显式配置 agentCoreWrite=true 才恢复
+  const hideCoreWrite = isAgent === true && getConfig().agentCoreWrite !== true;
+  const proxyDefs = hideCoreWrite
+    ? PROXY_TOOL_DEFS.filter((d) => d?.function?.name !== 'proxy__core_write')
+    : PROXY_TOOL_DEFS;
+  return [...defs, ...mcpToolDefs({ allowed }), ...proxyDefs];
 }
 
 export function listEndTools() {

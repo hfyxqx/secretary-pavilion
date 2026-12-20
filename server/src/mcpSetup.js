@@ -1,12 +1,13 @@
 // MCP 桥接安装助手：为已接入的端生成教程、打包文件（zip）和给 agent 软件的安装提示词
 import { crc32 } from './skills/zip.js';
+import crypto from 'node:crypto';
 import path from 'node:path';
 import { existsSync } from 'node:fs';
 import { promises as fs } from 'node:fs';
 import { deflateRawSync } from 'node:zlib';
 import { REPO_ROOT, getConfig } from './config.js';
 import { getRegistry } from './store.js';
-import { createLogger, lanAddress } from './util.js';
+import { createLogger, lanAddress, sha256Equal } from './util.js';
 import { ensureAgentPorts, ensureAgentToken, findAgentByToken } from './agentTokens.js';
 import { BRIDGE_SETUP_MARKER } from './prompt.js';
 
@@ -101,7 +102,47 @@ export async function verifyBridgeToken(endId, token) {
   const id = safeEndId(endId);
   if (!id || !token) return false;
   const rec = await findAgentByToken(token);
-  return Boolean(rec && rec.id === id);
+  return Boolean(rec && rec.id === id && sha256Equal(rec.token, token));
+}
+
+// 公开下载（bundle / helper）改用一次性短码：绑定端与用途，5 分钟过期，单次使用，不把长期口令放进 URL
+const DOWNLOAD_CODE_TTL_MS = 5 * 60 * 1000;
+const DOWNLOAD_CODE_MAX = 200;
+const downloadCodes = new Map();
+
+export function issueDownloadCode({ endId, platform = 'linux-arm64', wave = 'bundle' } = {}) {
+  const id = safeEndId(endId);
+  if (!id) throw new Error('缺少端 id');
+  const now = Date.now();
+  for (const [k, v] of downloadCodes) {
+    if (!v || v.expiresAt <= now) downloadCodes.delete(k);
+  }
+  while (downloadCodes.size >= DOWNLOAD_CODE_MAX) {
+    const first = downloadCodes.keys().next().value;
+    downloadCodes.delete(first);
+  }
+  const code = crypto.randomBytes(24).toString('base64url');
+  downloadCodes.set(code, {
+    endId: id,
+    platform: String(platform || 'linux-arm64'),
+    wave: wave === 'helper' ? 'helper' : 'bundle',
+    expiresAt: now + DOWNLOAD_CODE_TTL_MS,
+  });
+  return code;
+}
+
+function takeDownloadCode(code, wave) {
+  const key = String(code || '').trim();
+  if (!key) return null;
+  const rec = downloadCodes.get(key);
+  if (!rec) return null;
+  if (rec.expiresAt <= Date.now()) {
+    downloadCodes.delete(key);
+    return null;
+  }
+  if (rec.wave !== wave) return null;
+  downloadCodes.delete(key);
+  return { ...rec };
 }
 
 function agentDefaults(agent) {
@@ -257,7 +298,8 @@ async function coreGuide(endIdRaw, opts = {}) {
     stateDir: './.tsnet-mobile',
   };
   config.tsnetMobile = tsnetMobile;
-  const publicBundleUrl = `http://${lan}:${proxyPort}/v1/mcp-bridge/bundle?end=${encodeURIComponent(endId)}&token=${encodeURIComponent(token)}`;
+  const bundleCode = issueDownloadCode({ endId, wave: 'bundle' });
+  const publicBundleUrl = `http://${lan}:${proxyPort}/v1/mcp-bridge/bundle?code=${encodeURIComponent(bundleCode)}`;
   const suggestedUrl = `http://${lan}:${bridgePort}/mcp`;
   const localhostUrl = `http://127.0.0.1:${bridgePort}/mcp`;
 
@@ -464,17 +506,16 @@ function sendZip(res, filename, buffer) {
   res.end(buffer);
 }
 
-/** 公开下载（免代理 authToken，用每端独立的一次性桥接 token 校验）。 */
+/** 公开下载（免代理 authToken）：只认一次性短码，码里已绑定端与用途。 */
 export async function handlePublicBundle(req, res, url) {
   try {
-    const endId = url.searchParams.get('end') || '';
-    const token = url.searchParams.get('token') || '';
-    if (!(await verifyBridgeToken(endId, token))) {
+    const rec = takeDownloadCode(url.searchParams.get('code') || '', 'bundle');
+    if (!rec) {
       res.writeHead(403, { 'Content-Type': 'application/json; charset=utf-8' });
-      res.end(JSON.stringify({ ok: false, error: 'invalid bundle token' }));
+      res.end(JSON.stringify({ ok: false, error: 'invalid or expired download code' }));
       return;
     }
-    const { filename, buffer } = await buildBundle(endId);
+    const { filename, buffer } = await buildBundle(rec.endId);
     sendZip(res, filename, buffer);
   } catch (e) {
     res.writeHead(400, { 'Content-Type': 'application/json; charset=utf-8' });
@@ -494,17 +535,16 @@ export async function handleAdminBundle(req, res, url) {
   }
 }
 
-/** 公开下载第二波助手二进制（免代理 authToken，用桥接专属 token 校验）；供桥接自身通过 install_remote_helper 拉取。 */
+/** 公开下载第二波助手二进制（免代理 authToken）：只认一次性短码，平台已绑在码里；供桥接自身通过 install_remote_helper 拉取。 */
 export async function handlePublicHelper(req, res, url) {
   try {
-    const endId = url.searchParams.get('end') || '';
-    const token = url.searchParams.get('token') || '';
-    if (!(await verifyBridgeToken(endId, token))) {
+    const rec = takeDownloadCode(url.searchParams.get('code') || '', 'helper');
+    if (!rec) {
       res.writeHead(403, { 'Content-Type': 'application/json; charset=utf-8' });
-      res.end(JSON.stringify({ ok: false, error: 'invalid helper token' }));
+      res.end(JSON.stringify({ ok: false, error: 'invalid or expired download code' }));
       return;
     }
-    const platform = String(url.searchParams.get('platform') || 'linux-arm64');
+    const platform = rec.platform;
     const info = helperPlatformInfo(platform);
     const bin = helperBinaryPath(platform);
     if (!info || !bin || !existsSync(bin)) {
