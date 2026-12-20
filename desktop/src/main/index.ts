@@ -563,22 +563,24 @@ app.whenReady().then(() => {
     }
   });
 
-  // 三书架批量导出：先弹系统「另存为」选地址，再向代理请求 zip 写入所选文件
+  // 三书架批量导出（原格式）：先弹文件夹选择框，再向代理请求所选文件列表并逐个按原文件名写入
   ipcMain.handle(
-    'export:save-download',
-    async (e, opts: { baseUrl?: string; token?: string; path?: string; body?: unknown; suggestedName?: string }) => {
+    'export:save-files',
+    async (e, opts: { baseUrl?: string; token?: string; path?: string; body?: unknown }) => {
       if (!trustedSender(e)) return { ok: false, error: '请求来源不可信' };
       const p = String(opts?.path || '');
       if (!/^\/v1\/admin\/(?:skills\/export|consciousness\/kb\/(?:html|word)\/export)(?:\?|$)/.test(p)) {
         return { ok: false, error: '不允许导出的路径' };
       }
       try {
-        const suggested = String(opts?.suggestedName || 'export.zip').replace(/[\\/:*?"<>|]/g, '-');
-        const defaultPath = path.join(app.getPath('downloads'), suggested);
-        const options = { title: '导出另存为', defaultPath, filters: [{ name: 'ZIP 压缩包', extensions: ['zip'] }] };
+        const options = {
+          title: '导出到文件夹',
+          properties: ['openDirectory', 'createDirectory'] as Array<'openDirectory' | 'createDirectory'>,
+        };
         const win = mainWindow;
-        const picked = win ? await dialog.showSaveDialog(win, options) : await dialog.showSaveDialog(options);
-        if (picked.canceled || !picked.filePath) return { ok: false, canceled: true };
+        const picked = win ? await dialog.showOpenDialog(win, options) : await dialog.showOpenDialog(options);
+        if (picked.canceled || !picked.filePaths?.length) return { ok: false, canceled: true };
+        const dir = picked.filePaths[0];
         const base = normalizeBase(String(opts?.baseUrl || ''));
         const res = await fetch(`${base}${p}`, {
           method: 'POST',
@@ -590,9 +592,46 @@ app.whenReady().then(() => {
           const text = await res.text().catch(() => '');
           return { ok: false, status: res.status, error: `HTTP ${res.status} ${text.slice(0, 200)}` };
         }
-        const data = Buffer.from(await res.arrayBuffer());
-        fs.writeFileSync(picked.filePath, data);
-        return { ok: true, filePath: picked.filePath, bytes: data.length };
+        const json = (await res.json().catch(() => null)) as {
+          files?: Array<{ path?: string; dataBase64?: string }>;
+          error?: { message?: string } | string;
+        } | null;
+        const files = Array.isArray(json?.files) ? json.files : [];
+        if (!files.length) {
+          const msg = typeof json?.error === 'string' ? json.error : json?.error?.message || '没有可导出的文件';
+          return { ok: false, error: msg };
+        }
+        const saved: Array<{ path: string; savedAs: string; bytes: number }> = [];
+        const failed: Array<{ path: string; error: string }> = [];
+        for (const f of files) {
+          try {
+            const rel = String(f?.path || '').replace(/\\/g, '/');
+            if (
+              !rel ||
+              rel.startsWith('/') ||
+              /^[A-Za-z]:/.test(rel) ||
+              rel.split('/').some((seg) => !seg || seg === '.' || seg === '..')
+            ) {
+              throw new Error('文件名非法');
+            }
+            const data = Buffer.from(String(f?.dataBase64 || ''), 'base64');
+            let target = path.join(dir, ...rel.split('/'));
+            if (target !== dir && !target.startsWith(dir + path.sep)) throw new Error('路径越界');
+            fs.mkdirSync(path.dirname(target), { recursive: true });
+            if (fs.existsSync(target)) {
+              const ext = path.extname(target);
+              const stem = target.slice(0, target.length - ext.length);
+              let n = 2;
+              while (fs.existsSync(`${stem} (${n})${ext}`)) n += 1;
+              target = `${stem} (${n})${ext}`;
+            }
+            fs.writeFileSync(target, data);
+            saved.push({ path: rel, savedAs: path.relative(dir, target), bytes: data.length });
+          } catch (err) {
+            failed.push({ path: String(f?.path || ''), error: err instanceof Error ? err.message : String(err) });
+          }
+        }
+        return { ok: saved.length > 0, folder: dir, count: saved.length, saved, failed };
       } catch (err) {
         return { ok: false, error: err instanceof Error ? err.message : String(err) };
       }

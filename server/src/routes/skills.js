@@ -1,8 +1,8 @@
 import { getRegistry } from '../store.js';
 import { promises as fs } from 'node:fs';
 import { deleteShelfSkill, importShelfSkillZip, resolveShelfSkillZip, scanShelf } from '../skills/shelf.js';
-import { buildZip } from '../skills/zip.js';
 import { createDelivery, listDeliveries, removePendingDeliveriesForSkill } from '../skills/deliver.js';
+import { callUpstreamOnce } from '../upstream.js';
 import * as mcpHands from '../mcpHands.js';
 import { readJSON, sendError, sendJSON } from '../util.js';
 
@@ -160,34 +160,62 @@ export async function skillsRoutes(req, res, url) {
       sendError(res, 400, '缺少要导出的技能', 'invalid_request_error');
       return true;
     }
-    const entries = [];
+    const files = [];
     for (const name of names) {
       const zipPath = resolveShelfSkillZip(name);
       if (!zipPath) continue;
       try {
         const st = await fs.stat(zipPath);
         if (!st.isFile()) continue;
-        entries.push({ name: `${name}.zip`, data: await fs.readFile(zipPath) });
+        const data = await fs.readFile(zipPath);
+        files.push({ path: `${name}.zip`, size: data.length, dataBase64: data.toString('base64') });
       } catch {
         // skip missing
       }
     }
-    if (!entries.length) {
+    if (!files.length) {
       sendError(res, 404, '没有可导出的技能', 'not_found');
       return true;
     }
-    const buffer = buildZip(entries);
-    const d = new Date();
-    const p = (n) => String(n).padStart(2, '0');
-    const stamp = `${d.getFullYear()}${p(d.getMonth() + 1)}${p(d.getDate())}-${p(d.getHours())}${p(d.getMinutes())}${p(d.getSeconds())}`;
-    const filename = `skill-shelf-${stamp}.zip`;
-    res.writeHead(200, {
-      'Content-Type': 'application/zip',
-      'Content-Disposition': `attachment; filename="${filename}"`,
-      'Content-Length': buffer.length,
-      'Cache-Control': 'no-store',
-    });
-    res.end(buffer);
+    sendJSON(res, 200, { ok: true, count: files.length, files });
+    return true;
+  }
+
+  if (url.pathname === '/v1/admin/skills/translate' && req.method === 'POST') {
+    const body = await readJSON(req).catch(() => ({}));
+    const text = String(body.text || '').trim();
+    const target = body.target === 'en' ? 'en' : 'zh';
+    if (!text) {
+      sendError(res, 400, '缺少要翻译的文字', 'invalid_request_error');
+      return true;
+    }
+    if (text.length > 8000) {
+      sendError(res, 400, '简介太长（最多 8000 字）', 'invalid_request_error');
+      return true;
+    }
+    try {
+      const out = await callUpstreamOnce(
+        [
+          {
+            role: 'system',
+            content:
+              target === 'en'
+                ? 'You are a professional translator. Translate the user-provided skill description into natural, accurate English. Output only the translation; keep formatting and proper nouns, do not add explanations.'
+                : '你是专业翻译。把用户提供的技能简介翻译成自然、准确的简体中文。只输出译文；保留原有格式与专有名词，不要解释或补充。',
+          },
+          { role: 'user', content: text },
+        ],
+        { maxTokens: 1500, timeoutMs: 60000 },
+      );
+      const translated = String(out || '').trim();
+      if (!translated) {
+        sendError(res, 502, '模型没有返回译文', 'upstream_error');
+        return true;
+      }
+      sendJSON(res, 200, { ok: true, target, text: translated });
+    } catch (e) {
+      sendError(res, 502, e instanceof Error ? e.message : String(e), 'upstream_error');
+    }
     return true;
   }
 

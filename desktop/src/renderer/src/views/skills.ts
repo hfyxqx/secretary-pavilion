@@ -1,4 +1,4 @@
-import { api, el, esc, exportShelfZip, exportZipName, fmtBytes, fmtTime } from '../shared.js';
+import { api, el, esc, exportShelfFiles, fmtBytes, fmtTime } from '../shared.js';
 import { errorState } from '../errors.js';
 import {
   button,
@@ -578,8 +578,53 @@ export async function renderSkills(host: HTMLElement, opts?: { file?: string; se
       head.appendChild(x);
       inner.appendChild(head);
       const bodyEl = el('div', { class: 'skill-detail-body' });
-      bodyEl.appendChild(el('div', { class: 'skill-detail-section-label' }, '完整简介'));
+      const descHead = el('div', { class: 'row', style: 'align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap' });
+      descHead.appendChild(el('div', { class: 'skill-detail-section-label', style: 'margin:0' }, '完整简介'));
+      const cjkCount = (descFull.match(/[\u4e00-\u9fff]/g) || []).length;
+      const targetLang: 'zh' | 'en' = cjkCount > Math.max(2, descFull.length * 0.2) ? 'en' : 'zh';
+      const targetLabel = targetLang === 'en' ? '英文' : '中文';
+      const trBtn = button(`翻译成${targetLabel}`, 'ghost');
+      trBtn.classList.add('sm');
+      if (!descFull.trim()) trBtn.style.display = 'none';
+      descHead.appendChild(trBtn);
+      bodyEl.appendChild(descHead);
       bodyEl.appendChild(el('div', { class: 'skill-detail-desc' }, esc(descFull)));
+      const trHost = el('div');
+      bodyEl.appendChild(trHost);
+      let translatedText = '';
+      let showTranslation = false;
+      const renderTranslation = (): void => {
+        trHost.replaceChildren();
+        if (showTranslation && translatedText) {
+          trHost.appendChild(el('div', { class: 'skill-detail-section-label' }, `译文（机器翻译 · ${targetLabel}）`));
+          trHost.appendChild(el('div', { class: 'skill-detail-desc', style: 'white-space:pre-wrap' }, esc(translatedText)));
+        }
+        trBtn.textContent = showTranslation ? '隐藏译文' : translatedText ? '显示译文' : `翻译成${targetLabel}`;
+      };
+      trBtn.addEventListener('click', async () => {
+        if (translatedText) {
+          showTranslation = !showTranslation;
+          renderTranslation();
+          return;
+        }
+        trBtn.disabled = true;
+        trBtn.textContent = '翻译中…';
+        const r = await api<{ ok?: boolean; text?: string; error?: string }>(
+          '/v1/admin/skills/translate',
+          'POST',
+          { text: descFull, target: targetLang },
+          { timeoutMs: 90000 },
+        );
+        trBtn.disabled = false;
+        if (!r.ok || !r.data?.text) {
+          trBtn.textContent = `翻译成${targetLabel}`;
+          toast(r.data?.error || r.error || '翻译失败', { error: true });
+          return;
+        }
+        translatedText = String(r.data.text);
+        showTranslation = true;
+        renderTranslation();
+      });
       if (descOriginal) {
         bodyEl.appendChild(el('div', { class: 'skill-detail-section-label' }, '原文简介'));
         bodyEl.appendChild(el('div', { class: 'skill-detail-desc', style: 'color:var(--muted)' }, esc(descOriginal)));
@@ -921,18 +966,20 @@ export async function renderSkills(host: HTMLElement, opts?: { file?: string; se
             const names = [...shelfSelected];
             if (!names.length) return;
             setLoading(expSel, '准备导出…');
-            const r = await exportShelfZip({
-              path: '/v1/admin/skills/export',
-              body: { names },
-              suggestedName: exportZipName('skill-shelf'),
-            });
+            const r = await exportShelfFiles({ path: '/v1/admin/skills/export', body: { names } });
             setLoading(expSel, null);
             if (r?.canceled) return;
             if (!r?.ok) {
               toast(r?.error || '导出失败', { error: true });
               return;
             }
-            toast(`已导出 ${names.length} 个技能到：${r.filePath || '所选位置'}`);
+            const failed = r.failed || [];
+            toast(
+              failed.length
+                ? `已导出 ${r.count ?? names.length} 个文件到 ${r.folder || '所选文件夹'}，${failed.length} 个失败：${failed[0].error || ''}`
+                : `已导出 ${r.count ?? names.length} 个技能 zip 到：${r.folder || '所选文件夹'}`,
+              failed.length ? { error: true } : undefined,
+            );
           });
           const exit = button('退出批量', 'ghost');
           exit.classList.add('sm');

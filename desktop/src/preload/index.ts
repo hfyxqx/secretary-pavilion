@@ -22,9 +22,9 @@ contextBridge.exposeInMainWorld('secretaryPavilion', {
   openPath: (dir: string): Promise<boolean> => ipcRenderer.invoke('shell:open-path', dir),
   // 管理端打包文件（桥接包 / 助手更新包）下载：在主进程请求并回传字节，渲染层不直接 fetch 代理
   download: (opts: { baseUrl: string; token?: string; path: string }) => ipcRenderer.invoke('proxy:download', opts),
-  // 书架批量导出：主进程弹「另存为」选地址后，请求代理 zip 并写入选定位置
-  exportSave: (opts: { baseUrl: string; token?: string; path: string; body?: unknown; suggestedName?: string }) =>
-    ipcRenderer.invoke('export:save-download', opts),
+  // 书架批量导出（原格式）：主进程弹文件夹选择框后，请求代理文件列表并逐个写入
+  exportFiles: (opts: { baseUrl: string; token?: string; path: string; body?: unknown }) =>
+    ipcRenderer.invoke('export:save-files', opts),
   // 渲染端解析出的主题交给主进程，让原生窗口底色与标题栏（caption 按钮）跟着换
   // （见 main/index.ts 的 `theme:native`）。
   setNativeTheme: (theme: 'light' | 'dark') => ipcRenderer.send('theme:native', theme),

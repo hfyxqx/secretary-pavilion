@@ -4,7 +4,6 @@ import { promises as fs } from 'node:fs';
 import { vaultRoot } from './consciousness/store.js';
 import { atomicWrite, ensureDir, sha256 } from './util.js';
 import { streamHandAttachmentToTemp } from './kbAttachStream.js';
-import { buildZip } from './skills/zip.js';
 import {
   FILE_PART_TYPES,
   firstString,
@@ -357,17 +356,13 @@ export async function uploadWordShelfFiles(files = []) {
 }
 
 /** 把所选文档书架条目打成 zip 供另存导出。 */
-function zipStamp() {
-  const d = new Date();
-  const p = (n) => String(n).padStart(2, '0');
-  return d.getFullYear() + p(d.getMonth() + 1) + p(d.getDate()) + '-' + p(d.getHours()) + p(d.getMinutes()) + p(d.getSeconds());
-}
 
-export async function exportWordShelfZip(names = []) {
+/** 把所选文档书架条目按原格式读出，供另存导出。 */
+export async function exportWordShelfFiles(names = []) {
   const dir = path.resolve(wordShelfDir());
   const rootLower = process.platform === 'win32' ? dir.toLowerCase() : dir;
   const list = Array.isArray(names) ? names.slice(0, 500) : [];
-  const entries = [];
+  const files = [];
   const seen = new Set();
   for (const raw of list) {
     try {
@@ -382,14 +377,13 @@ export async function exportWordShelfZip(names = []) {
       const st = await fs.stat(abs).catch(() => null);
       if (!st || !st.isFile()) continue;
       if (seen.has(rel)) continue;
-      entries.push({ name: rel, data: await fs.readFile(abs) });
+      const data = await fs.readFile(abs);
+      files.push({ path: rel, size: data.length, dataBase64: data.toString('base64') });
       seen.add(rel);
     } catch {
       // skip bad entry
     }
   }
-  if (!entries.length) return null;
-  const filename = 'doc-shelf-' + zipStamp() + '.zip';
-  return { filename, buffer: buildZip(entries), count: entries.length };
+  if (!files.length) return null;
+  return { count: files.length, files };
 }
-

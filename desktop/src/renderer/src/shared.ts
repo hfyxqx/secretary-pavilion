@@ -22,7 +22,15 @@ declare global {
       stopStream: (id: string) => Promise<unknown>;
       openPath: (dir: string) => Promise<boolean>;
       download: (opts: { baseUrl: string; token?: string; path: string }) => Promise<{ ok: boolean; status?: number; filename?: string; data?: Uint8Array; error?: string }>;
-      exportSave?: (opts: { baseUrl: string; token?: string; path: string; body?: unknown; suggestedName?: string }) => Promise<{ ok: boolean; canceled?: boolean; filePath?: string; bytes?: number; error?: string }>;
+      exportFiles?: (opts: { baseUrl: string; token?: string; path: string; body?: unknown }) => Promise<{
+        ok: boolean;
+        canceled?: boolean;
+        folder?: string;
+        count?: number;
+        saved?: Array<{ path: string; savedAs: string; bytes: number }>;
+        failed?: Array<{ path?: string; error?: string }>;
+        error?: string;
+      }>;
       onStreamEvent: (cb: (evt: any) => void) => () => void;
       setNativeTheme?: (theme: 'light' | 'dark') => void;
     };
@@ -148,33 +156,32 @@ export async function openLocalPath(target: string): Promise<boolean> {
   }
 }
 
-/** 书架批量导出：弹系统「另存为」选地址，由主进程请求代理的 zip 并写入。 */
-export async function exportShelfZip(opts: {
+/** 书架批量导出（原格式）：弹文件夹选择框，由主进程请求代理的文件列表并逐个按原文件名写入。 */
+export async function exportShelfFiles(opts: {
   path: string;
   body: unknown;
-  suggestedName: string;
-}): Promise<{ ok: boolean; canceled?: boolean; filePath?: string; error?: string }> {
+}): Promise<{
+  ok: boolean;
+  canceled?: boolean;
+  folder?: string;
+  count?: number;
+  failed?: Array<{ path?: string; error?: string }>;
+  error?: string;
+}> {
   const s = getSettings();
-  if (typeof window.secretaryPavilion?.exportSave !== 'function') {
-    return { ok: false, error: '当前环境不支持另存为导出' };
+  if (typeof window.secretaryPavilion?.exportFiles !== 'function') {
+    return { ok: false, error: '当前环境不支持导出' };
   }
   try {
-    return await window.secretaryPavilion.exportSave({
+    return await window.secretaryPavilion.exportFiles({
       baseUrl: s.baseUrl,
       token: s.token,
       path: opts.path,
       body: opts.body,
-      suggestedName: opts.suggestedName,
     });
   } catch (e) {
     return { ok: false, error: String((e as Error)?.message || e) };
   }
-}
-
-export function exportZipName(prefix: string): string {
-  const d = new Date();
-  const p = (n: number): string => String(n).padStart(2, '0');
-  return `${prefix}-${d.getFullYear()}${p(d.getMonth() + 1)}${p(d.getDate())}-${p(d.getHours())}${p(d.getMinutes())}.zip`;
 }
 
 export function clipText(text: string, max: number): string {

@@ -848,18 +848,12 @@ export async function adminRoutes(req, res, url) {
       return true;
     }
     const kbHtml = await import('../kbHtml.js');
-    const out = await kbHtml.exportHtmlShelfZip(names);
+    const out = await kbHtml.exportHtmlShelfFiles(names);
     if (!out) {
       sendError(res, 404, '没有可导出的文件', 'not_found');
       return true;
     }
-    res.writeHead(200, {
-      'Content-Type': 'application/zip',
-      'Content-Disposition': `attachment; filename="${out.filename}"`,
-      'Content-Length': out.buffer.length,
-      'Cache-Control': 'no-store',
-    });
-    res.end(out.buffer);
+    sendJSON(res, 200, { ok: true, ...out });
     return true;
   }
   if (url.pathname === '/v1/admin/consciousness/kb/word/delete' && req.method === 'POST') {
@@ -896,18 +890,12 @@ export async function adminRoutes(req, res, url) {
       return true;
     }
     const kbWord = await import('../kbWord.js');
-    const out = await kbWord.exportWordShelfZip(names);
+    const out = await kbWord.exportWordShelfFiles(names);
     if (!out) {
       sendError(res, 404, '没有可导出的文件', 'not_found');
       return true;
     }
-    res.writeHead(200, {
-      'Content-Type': 'application/zip',
-      'Content-Disposition': `attachment; filename="${out.filename}"`,
-      'Content-Length': out.buffer.length,
-      'Cache-Control': 'no-store',
-    });
-    res.end(out.buffer);
+    sendJSON(res, 200, { ok: true, ...out });
     return true;
   }
   if (url.pathname === '/v1/admin/consciousness/kb/file' && req.method === 'GET') {

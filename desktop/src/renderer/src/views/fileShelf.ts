@@ -1,4 +1,4 @@
-import { api, el, esc, exportShelfZip, exportZipName, openLocalPath } from '../shared.js';
+import { api, el, esc, exportShelfFiles, openLocalPath } from '../shared.js';
 import { errorState } from '../errors.js';
 import { button, card, emptyState, modal, note, pageHeader, setLoading, skeleton, toast } from '../ui.js';
 
@@ -44,7 +44,6 @@ export interface FileShelfConfig {
   deleteEndpoint: string;
   uploadEndpoint: string;
   exportEndpoint: string;
-  exportBaseName: string;
   accept: string;
   pageTitle: string;
   pageSub: string;
@@ -172,18 +171,20 @@ export async function renderFileShelf(host: HTMLElement, cfg: FileShelfConfig): 
           const names = [...selected];
           if (!names.length) return;
           setLoading(expSel, '准备导出…');
-          const r = await exportShelfZip({
-            path: cfg.exportEndpoint,
-            body: { names },
-            suggestedName: exportZipName(cfg.exportBaseName),
-          });
+          const r = await exportShelfFiles({ path: cfg.exportEndpoint, body: { names } });
           setLoading(expSel, null);
           if (r?.canceled) return;
           if (!r?.ok) {
             toast(r?.error || '导出失败', { error: true });
             return;
           }
-          toast(`已导出 ${names.length} 个${cfg.itemLabel}到：${r.filePath || '所选位置'}`);
+          const failed = r.failed || [];
+          toast(
+            failed.length
+              ? `已导出 ${r.count ?? names.length} 个文件到 ${r.folder || '所选文件夹'}，${failed.length} 个失败：${failed[0].error || ''}`
+              : `已导出 ${r.count ?? names.length} 个文件（原格式）到：${r.folder || '所选文件夹'}`,
+            failed.length ? { error: true } : undefined,
+          );
         });
         tools.appendChild(expSel);
         const delSel = button(`删除所选（${selected.size}）`, 'ghost', () => void removeItems([...selected]));

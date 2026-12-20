@@ -9,7 +9,6 @@ export async function renderHtmlShelf(host: HTMLElement, opts?: { embedded?: boo
     deleteEndpoint: '/v1/admin/consciousness/kb/html/delete',
     uploadEndpoint: '/v1/admin/consciousness/kb/html/upload',
     exportEndpoint: '/v1/admin/consciousness/kb/html/export',
-    exportBaseName: 'html-shelf',
     accept: '.html,.htm,text/html',
     pageTitle: 'HTML 书架',
     pageSub: '伴学攒下来的 HTML 学习页面；点一张卡片就用系统默认软件打开',
