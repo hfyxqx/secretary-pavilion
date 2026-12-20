@@ -560,7 +560,7 @@ async function renderUnified(body: HTMLElement, hooks: PageHooks): Promise<void>
   body.appendChild(wrap);
 
   if (!ends.length) {
-    left.appendChild(emptyState('还没有截取记录。agent 第一次跟它说话之后，这里会出现那个 agent 的系统提示词。'));
+    left.appendChild(emptyState('还没有截取记录。agent 第一次跟TA说话之后，这里会出现那个 agent 的系统提示词。'));
   }
   for (const end of ends) {
     const rec: CaptureRec = captures[end] ?? {};
@@ -817,7 +817,7 @@ export async function renderIdentity(host: HTMLElement, opts: { file?: string } 
   host.classList.add('doc-page-host');
   const root = el('div', { class: 'doc-page' });
   const tabsHost = el('div');
-  root.appendChild(pageHeader('核心文档', '人格、做事准则、用户画像、软件提示词与整理日志，以及它对外说的话', [tabsHost]));
+  root.appendChild(pageHeader('核心文档', '人格、做事准则、用户画像、软件提示词与整理日志，以及TA对外说的话', [tabsHost]));
   const body = el('div', { class: 'doc-body-host' });
   root.appendChild(body);
 
@@ -882,11 +882,11 @@ export async function renderIdentity(host: HTMLElement, opts: { file?: string } 
   const tabs = segmented(
     [
       { key: 'docs', label: '核心文档' },
-      { key: 'unified', label: '它对外说的话' },
+      { key: 'unified', label: 'TA对外说的话' },
     ],
     'docs',
     (key) => {
-      const label = key === 'docs' ? '核心文档' : '它对外说的话';
+      const label = key === 'docs' ? '核心文档' : 'TA对外说的话';
       void guarded(`切到「${label}」`, () => {
         activeTab = key;
         const run = startRun();

@@ -220,7 +220,7 @@ export async function renderAccessPage(host: HTMLElement, opts?: { file?: string
   const adminTokenCard = (st: AccessStatus): HTMLElement => {
     const box = card('管理口令（全局）');
     box.appendChild(
-      note('管理端和引导页用这个口令；agent 客户端优先用它自己的专属口令，全局口令也可以作为兼容口令直接连代理。'),
+      note('管理端和引导页用这个口令；agent 客户端优先用该 agent 自己的专属口令，全局口令也可以作为兼容口令直接连代理。'),
     );
     if (freshToken) {
       box.appendChild(
@@ -268,7 +268,7 @@ export async function renderAccessPage(host: HTMLElement, opts?: { file?: string
   const remoteAgentsCard = (st: AccessStatus): HTMLElement => {
     const box = card('远程接入信息（按 agent）');
     box.appendChild(
-      note('每个 agent 有自己的专属口令和远程地址：正在用哪个 agent 客户端，就填它那一份；口令互不通用。'),
+      note('每个 agent 有自己的专属口令和远程地址：正在用哪个 agent 客户端，就填那个 agent 的那一份；口令互不通用。'),
     );
     if (!conns) {
       if (connsError && !agentsLoading) {
@@ -656,7 +656,7 @@ export async function renderAccessPage(host: HTMLElement, opts?: { file?: string
       el(
         'li',
         {},
-        '客户端配置：打开对应 agent 的模型 / API 设置，填「远程接入信息（按 agent）」里它的远程地址和专属口令；Tailscale 通道手机装 Tailscale 或 NovaScale，Cloudflare 通道不用额外 App。',
+        '客户端配置：打开对应 agent 的模型 / API 设置，填「远程接入信息（按 agent）」里对应 agent 的远程地址和专属口令；Tailscale 通道手机装 Tailscale 或 NovaScale，Cloudflare 通道不用额外 App。',
       ),
     );
     ol.appendChild(

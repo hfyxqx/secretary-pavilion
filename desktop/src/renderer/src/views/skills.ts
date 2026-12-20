@@ -213,8 +213,8 @@ export async function renderSkills(host: HTMLElement, opts?: { file?: string; se
         'div',
         { class: 'muted', style: 'font-size:12px;margin-top:4px' },
         multi
-          ? `${targetSkills.length} 个技能 · ${fmtBytes(totalBytes)}（共 ${totalFiles} 个文件）。桥接已连接的端会直接送达；走端协议的端会等它来领取，这里都能看到进度。`
-          : `${skill.files} 个文件 · ${fmtBytes(skill.bytes)}。桥接已连接的端会直接送达；走端协议的端会等它来领取，这里都能看到进度。`,
+          ? `${targetSkills.length} 个技能 · ${fmtBytes(totalBytes)}（共 ${totalFiles} 个文件）。桥接已连接的端会直接送达；走端协议的端会等对应 agent 来领取，这里都能看到进度。`
+          : `${skill.files} 个文件 · ${fmtBytes(skill.bytes)}。桥接已连接的端会直接送达；走端协议的端会等对应 agent 来领取，这里都能看到进度。`,
       ),
     );
     box.appendChild(lead);
@@ -227,16 +227,16 @@ export async function renderSkills(host: HTMLElement, opts?: { file?: string; se
       let text = '';
       let tone = '';
       if (cur?.mcpConnected) {
-        text = `${cur.name || cur.id} 的桥接已连接：传送会直接经桥接安装进它的技能目录，不用它来领。`;
+        text = `${cur.name || cur.id} 的桥接已连接：传送会直接经桥接安装进TA的技能目录，不用TA来领。`;
         tone = 'var(--ok)';
       } else if (cur?.mcpConfigured) {
         text = `${cur.name || cur.id} 的桥接配了但还没连上：先到「Agent 与工具」确认桥接在运行并刷新状态，传送可能会失败。`;
         tone = 'var(--warn)';
       } else if (cur?.endProtocol === false) {
-        text = `${cur.name || cur.id} 还没装桥接：传送会停在「待领取」，先到「Agent 与工具」给它「安装桥接…」再传送。`;
+        text = `${cur.name || cur.id} 还没装桥接：传送会停在「待领取」，先到「Agent 与工具」给TA「安装桥接…」再传送。`;
         tone = 'var(--warn)';
       } else if (cur) {
-        text = `${cur.name || cur.id} 走了端协议：传送后等它来 /v1/end/skills 领取。`;
+        text = `${cur.name || cur.id} 走了端协议：传送后等TA来 /v1/end/skills 领取。`;
       }
       protoHint.style.display = text ? '' : 'none';
       protoHint.textContent = text;
@@ -324,7 +324,7 @@ export async function renderSkills(host: HTMLElement, opts?: { file?: string; se
       if (d.status === 'done') {
         toast(
           d.via === 'mcp'
-            ? `已安装：${skill.displayName} → ${target}（文件已写入它的技能目录）`
+            ? `已安装：${skill.displayName} → ${target}（文件已写入TA的技能目录）`
             : `已送达：${skill.displayName} → ${target}（对方已确认领取）`,
         );
       } else if (d.status === 'failed') {

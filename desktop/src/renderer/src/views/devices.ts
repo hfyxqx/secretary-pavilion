@@ -391,7 +391,7 @@ function build(
       emptyState('还没有任何 agent 连上来。', { label: '怎么接一台', onClick: onScrollToConnect }),
     );
     wrap.appendChild(
-      note('在下方「连接 agent 客户端」给要接入的 agent 生成专属口令，把 API 地址和口令填进它的模型设置，随便说一句话，它就会出现在这里。'),
+      note('在下方「连接 agent 客户端」给要接入的 agent 生成专属口令，把 API 地址和口令填进TA的模型设置，随便说一句话，TA就会出现在这里。'),
     );
     return wrap;
   }
@@ -541,7 +541,7 @@ function build(
     };
 
     // 卡片只留当前最有用的操作：看请求 / 安装或检查桥接（未连）/ 推送手机助手（已连）/ 就绪后才给下发配置 / 仅版本旧或已禁用时给更新
-    actions.appendChild(button('看它最近一次请求', 'ghost', () => openLastRequest(id, String(info.name || id))));
+    actions.appendChild(button('看TA最近一次请求', 'ghost', () => openLastRequest(id, String(info.name || id))));
     if (status !== 'connected') {
       const bridgeBtn = button(b?.configured ? '检查桥接…' : '安装桥接…', 'primary', openGuide);
       attachBridgeTip(bridgeBtn, BRIDGE_TIP_TEXT);
@@ -611,7 +611,7 @@ export async function renderDevices(host: HTMLElement, opts?: { file?: string; s
   root.appendChild(
     pageHeader('Agent 与工具', '有哪些 agent 在线、每个伸过来哪些工具、怎么再接一个', [testBtn, refreshBtn]),
   );
-  root.appendChild(note('每张 agent 卡片下方可「安装桥接…」：装好后秘书阁不用聊天就能直接调用它的工具、读写文件、装技能；「看它最近一次请求」可查看它发来的最近内容。'));
+  root.appendChild(note('每张 agent 卡片下方可「安装桥接…」：装好后秘书阁不用聊天就能直接调用TA的工具、读写文件、装技能；「看TA最近一次请求」可查看TA发来的最近内容。'));
 
   const body = el('div');
   root.appendChild(body);

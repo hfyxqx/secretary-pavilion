@@ -8,7 +8,7 @@ import { renderStepImport } from './stepImport.js';
 import { renderStepConnect } from './stepConnect.js';
 
 const STEPS = [
-  { key: 'intro', title: '它是什么' },
+  { key: 'intro', title: 'TA是什么' },
   { key: 'model', title: '接入模型 API' },
   { key: 'consciousness', title: '意识引擎' },
   { key: 'engineView', title: '核心文档与流程' },

@@ -89,7 +89,7 @@ interface BridgeGuide {
 }
 
 export const BRIDGE_TIP_TEXT =
-  '桥接：在客户端所在设备上装的「无会话调用」小服务。装好后秘书阁不用聊天就能直接调用它设备上的工具、读写文件、把技能装进它的技能目录；点按钮按提示安装或重新连接。';
+  '桥接：在客户端所在设备上装的「无会话调用」小服务。装好后秘书阁不用聊天就能直接调用TA设备上的工具、读写文件、把技能装进TA的技能目录；点按钮按提示安装或重新连接。';
 
 async function downloadBundle(g: BridgeGuide): Promise<void> {
   const s = getSettings();
@@ -130,7 +130,7 @@ export async function openBridgeGuide(end: EndBrief, { onDone }: { onDone?: () =
   const g = r.data;
   let current = g;
   const body = el('div');
-  body.appendChild(el('div', { class: 'muted', style: 'font-size:12px;margin-bottom:6px' }, '在它所在设备装好桥接：按步骤做，或直接点「复制给它的提示词」发给它自己装。'));
+  body.appendChild(el('div', { class: 'muted', style: 'font-size:12px;margin-bottom:6px' }, '在TA所在设备装好桥接：按步骤做，或直接点「复制给TA的提示词」发给TA自己装。'));
   const ol = el('ol', { style: 'padding-left:18px;font-size:12.5px;line-height:1.8' });
   for (const step of g.tutorial) {
     const li = el('li');
@@ -153,7 +153,7 @@ export async function openBridgeGuide(end: EndBrief, { onDone }: { onDone?: () =
   const row = el('div', { class: 'row', style: 'margin-top:10px;flex-wrap:wrap' });
   row.appendChild(button(`下载桥接压缩包（${g.bundleFilename}）`, 'ghost', () => void downloadBundle(g)));
   row.appendChild(
-    button('复制给它的提示词', 'ghost', async () => {
+    button('复制给TA的提示词', 'ghost', async () => {
       const ok = await writeClipboard(current.prompt);
       toast(ok ? `提示词已复制，可以直接发给 ${g.name}` : '复制失败', { error: !ok });
     }),
@@ -211,7 +211,7 @@ export async function openBridgeGuide(end: EndBrief, { onDone }: { onDone?: () =
 export function renderMcpHandsCard(): HTMLElement {
   const root = card('连接 agent 客户端');
   root.appendChild(
-    note('这里管「普通连接」：把新的 agent 软件接到代理聊天（每个 agent 一个专属口令）。接上后它会出现在上面的 agent 卡片列表里，每张卡片都可以「安装桥接…」开放无会话调用。'),
+    note('这里管「普通连接」：把新的 agent 软件接到代理聊天（每个 agent 一个专属口令）。接上后TA会出现在上面的 agent 卡片列表里，每张卡片都可以「安装桥接…」开放无会话调用。'),
   );
   const connectBox = el('div', { style: 'margin-top:10px' });
   root.appendChild(connectBox);
@@ -226,14 +226,14 @@ export function renderMcpHandsCard(): HTMLElement {
       el(
         'div',
         { class: 'muted', style: 'font-size:12px;line-height:1.7' },
-        '每个 agent 一个专属口令、一一对应：用哪个口令连进来就记成哪个 agent，不用在客户端另填 id。在 Operit / Hermes 的模型或 API 设置里填它的 API 地址和口令。',
+        '每个 agent 一个专属口令、一一对应：用哪个口令连进来就记成哪个 agent，不用在客户端另填 id。在 Operit / Hermes 的模型或 API 设置里填TA的 API 地址和口令。',
       ),
     );
     connectBox.appendChild(
       el(
         'div',
         { class: 'muted', style: 'font-size:12px;line-height:1.7' },
-        '填好后先让客户端随便发一条测试消息，再点下面这个 agent 的「已连接并发送过测试」：代理会自动认出它是哪个软件，并把它的系统提示词处理进 tools.md 对应分节。',
+        '填好后先让客户端随便发一条测试消息，再点下面这个 agent 的「已连接并发送过测试」：代理会自动认出TA是哪个软件，并把TA的系统提示词处理进 tools.md 对应分节。',
       ),
     );
     const conns = Array.isArray(info.connections) ? info.connections : [];
@@ -383,7 +383,7 @@ export function renderMcpHandsCard(): HTMLElement {
   const removeConnection = async (c: AgentConnection): Promise<void> => {
     const ok = await modal({
       title: `移除 ${c.name || c.id}？`,
-      body: '会清理这个 agent 的全部连接记录：专属口令、桥接与远程配置、设备登记、截取的系统提示词、tools.md 里它的分节和技能传送记录；聊天记录保留。手机上的桥接/助手文件需在手机端自行删除。移除后可重新接入。',
+      body: '会清理这个 agent 的全部连接记录：专属口令、桥接与远程配置、设备登记、截取的系统提示词、tools.md 里TA的分节和技能传送记录；聊天记录保留。手机上的桥接/助手文件需在手机端自行删除。移除后可重新接入。',
       confirmLabel: '移除',
       danger: true,
     });

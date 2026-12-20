@@ -278,7 +278,7 @@ function openOriginalDrawer(hit: RecallHit, original: OriginalPayload | null | u
       for (const ev of events) {
         const type = String(ev.type || '');
         const role = type === 'user' ? 'user' : type === 'assistant' ? 'assistant' : 'tool';
-        const who = type === 'user' ? '你' : type === 'assistant' ? '它' : type || '事件';
+        const who = type === 'user' ? '你' : type === 'assistant' ? 'TA' : type || '事件';
         const when = ev.createdAt ? fmtTime(ev.createdAt) : `#${ev.seq ?? ''}`;
         list.appendChild(bubble(role, who, when, String(ev.content ?? '')));
       }
@@ -506,11 +506,11 @@ async function renderFind(body: HTMLElement): Promise<void> {
 
       const judgement = String(data?.memoryJudgement || '').trim();
       if (judgement) {
-        const side = card('它当时的判断');
+        const side = card('TA当时的判断');
         const pre = el('div', { class: 'pre' });
         pre.textContent = judgement;
         side.appendChild(pre);
-        side.appendChild(note('这是它自己写下的结论，不参与排序。'));
+        side.appendChild(note('这是TA自己写下的结论，不参与排序。'));
         cols.appendChild(side);
       } else {
         cols.style.gridTemplateColumns = 'minmax(0,1fr)';
@@ -734,7 +734,7 @@ async function renderLong(
     let divergedNow = diverged;
     if (divergedNow) {
       const w = note(
-        `${targetFile} 在你离开的这段时间被改过了（夜间整理、聊天里让它「记住…」，或下面的「手动记一条」都会写它）。` +
+        `${targetFile} 在你离开的这段时间被改过了（夜间整理、聊天里让TA「记住…」，或下面的「手动记一条」都会写这个文件）。` +
           `框里还是你走之前的内容，保存会用它整份替换服务端现在的版本，被替换掉的内容找不回来。` +
           `点「保存」会先给你看差异，先核对再决定。`,
         'warn',
@@ -902,7 +902,7 @@ export async function renderMemory(host: HTMLElement, opts: { file?: string } = 
   const startTab = opts.file ? 'long' : 'find';
 
   const root = el('div');
-  root.appendChild(pageHeader('它记得什么', '找东西、看每日记忆、手动记一条'));
+  root.appendChild(pageHeader('TA记得什么', '找东西、看每日记忆、手动记一条'));
 
   const body = el('div');
   let longFile: LongFile = startFile;

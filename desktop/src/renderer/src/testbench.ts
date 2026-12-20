@@ -108,7 +108,7 @@ export function openTestbench(): void {
   controls.appendChild(optRow);
   body.appendChild(controls);
 
-  const promptIn = el('textarea', { rows: '3', placeholder: '输入要发给它的一句话…' });
+  const promptIn = el('textarea', { rows: '3', placeholder: '输入要发给TA的一句话…' });
   promptIn.style.width = '100%';
   promptIn.style.marginTop = '10px';
   body.appendChild(promptIn);

@@ -108,7 +108,7 @@ export function renderStepConnect(ctx: WizardCtx): void {
     };
 
     const nameField = el('div');
-    nameField.appendChild(el('label', {}, '给这台 agent 起个名字（会为它生成专属连接与专属口令）'));
+    nameField.appendChild(el('label', {}, '给这台 agent 起个名字（会为TA生成专属连接与专属口令）'));
     const nameInput = el('input', { type: 'text', placeholder: '例如：我的手机 / Hermes' });
     nameInput.value = 'my-agent';
     nameField.appendChild(nameInput);
@@ -151,7 +151,7 @@ export function renderStepConnect(ctx: WizardCtx): void {
       el(
         'p',
         { class: 'step-lead' },
-        `已连接：${endId}。现在请在刚才的 agent 客户端里发一条测试消息（如果客户端能设置系统提示词，请填一段再发）；代理会截取它发来的系统提示词，展示给你看。`,
+        `已连接：${endId}。现在请在刚才的 agent 客户端里发一条测试消息（如果客户端能设置系统提示词，请填一段再发）；代理会截取TA发来的系统提示词，展示给你看。`,
       ),
     );
     const statusHost = el('div');

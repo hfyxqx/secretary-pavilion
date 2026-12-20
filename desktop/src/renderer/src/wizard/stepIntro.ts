@@ -5,7 +5,7 @@ const FLOW: Array<{ icon: string; title: string; desc: string; time: string; pre
   {
     icon: '⚡',
     title: '接入模型 API',
-    desc: '填一个真实可用的模型服务作为默认主 API；它是代理思考用的大脑，之后可随时换。',
+    desc: '填一个真实可用的模型服务作为默认主 API；这就是代理思考用的大脑，之后可随时换。',
     time: '约 2–3 分钟',
     prep: '模型服务地址、密钥、模型名（也可以先跳过）',
   },
@@ -34,7 +34,7 @@ function iconSvg(kind: string): HTMLElement {
 export function renderStepIntro(ctx: WizardCtx): void {
   const p = ctx.panel;
   p.replaceChildren();
-  p.appendChild(el('h2', { class: 'step-title' }, '它是什么 · 先花一分钟看懂'));
+  p.appendChild(el('h2', { class: 'step-title' }, 'TA是什么 · 先花一分钟看懂'));
   p.appendChild(
     el(
       'p',

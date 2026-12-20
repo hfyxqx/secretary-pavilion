@@ -153,14 +153,14 @@ export function renderStepImport(ctx: WizardCtx): void {
       el(
         'p',
         { class: 'step-lead', style: 'margin-bottom:14px' },
-        '你本机可能已经用过别的 agent 软件。可以直接把它的核心文档/偏好导入并改写成这里能用的版本；也可以从零开始培养；以后想导入再回来。',
+        '你本机可能已经用过别的 agent 软件。可以直接把该软件的核心文档/偏好导入并改写成这里能用的版本；也可以从零开始培养；以后想导入再回来。',
       ),
     );
     const options: Array<{ icon: string; title: string; desc: string; action: () => void }> = [
       {
         icon: '⌕',
         title: '扫描当前设备已有 agent 软件并配置',
-        desc: '列出本机找到的 agent 软件与编码客户端；选一个，扫描它的核心文档或个人偏好文件，导入并展示改写过的部分；还可提取已启用的 skill。',
+        desc: '列出本机找到的 agent 软件与编码客户端；选一个，扫描该软件的核心文档或个人偏好文件，导入并展示改写过的部分；还可提取已启用的 skill。',
         action: () => void showScan(),
       },
       {

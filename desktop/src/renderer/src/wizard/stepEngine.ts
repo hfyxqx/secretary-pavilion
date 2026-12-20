@@ -96,7 +96,7 @@ function logicPlan(prov: string, data: ConsciousnessData): { groups: Array<{ tit
           { when: knowledgeAt, title: '知识库与索引', desc: '已归档对话导出成知识库「20-对话」的 md；校准注册表与磁盘；增量分块重建索引（关键词 + 向量）。' },
           { when: dreamAt, title: '整理提升', desc: 'Light → REM → Deep 三步整理最近每日笔记：改写长期记忆 MEMORY / USER，并写 DREAMS 日志；动手前先快照核心文档。' },
           { when: healthAt, title: '健康巡检', desc: '只读检查注册表、磁盘、索引与归档是否一致，生成一份巡检报告（只报告，不改数据）。' },
-          { when: profileAt, title: '画像回顾', desc: '回顾最近 7 天的每日笔记，更新它对你的画像（USER.md）。' },
+          { when: profileAt, title: '画像回顾', desc: '回顾最近 7 天的每日笔记，更新TA对你的画像（USER.md）。' },
         ],
       },
     ],
@@ -164,7 +164,7 @@ export async function renderStepEngineView(ctx: WizardCtx): Promise<void> {
     el(
       'p',
       { class: 'step-lead', style: 'margin:8px 0 12px' },
-      '下面是这个引擎的核心文档与之后真实的程序运行流程：核心文档方块一眼看完；想看它每天怎么照顾自己，再展开下面的运行流程。',
+      '下面是这个引擎的核心文档与之后真实的程序运行流程：核心文档方块一眼看完；想看TA每天怎么照顾自己，再展开下面的运行流程。',
     ),
   );
   wrap.appendChild(errBox);
@@ -244,7 +244,7 @@ export async function renderStepEngineView(ctx: WizardCtx): Promise<void> {
       '会话整理策略（闲置多久归档、哪些会话永不处理）和夜间回路开关 / 时间都可以之后在「夜间回路与健康」页调整，这里先用默认值即可。',
     ),
   );
-  const flowAdv = advanced('想了解它每天怎么照顾自己？展开看运行流程（分支与循环）');
+  const flowAdv = advanced('想了解TA每天怎么照顾自己？展开看运行流程（分支与循环）');
   flowAdv.body.appendChild(flowCard);
   sections.appendChild(flowAdv.root);
   wrap.appendChild(sections);

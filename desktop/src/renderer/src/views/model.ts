@@ -32,7 +32,7 @@ export async function renderModel(host: HTMLElement): Promise<void> {
   const testBenchBtn = button('试一句', 'ghost', () => {
     window.dispatchEvent(new CustomEvent('secretary-pavilion:open-testbench'));
   });
-  root.appendChild(pageHeader('模型', '它用哪个模型、连不连得上', [testBenchBtn]));
+  root.appendChild(pageHeader('模型', 'TA用哪个模型、连不连得上', [testBenchBtn]));
   const body = el('div');
   body.appendChild(skeleton('detail', 4));
   root.appendChild(body);

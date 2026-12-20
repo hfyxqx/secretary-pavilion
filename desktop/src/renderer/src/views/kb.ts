@@ -143,7 +143,7 @@ async function renderBrowse(host: HTMLElement, initialFile?: string): Promise<vo
   const searchCard = card();
   searchCard.appendChild(el('h3', { style: 'margin:0 0 6px;font-size:14px' }, '搜内容'));
   searchCard.appendChild(
-    note('关键词搜索：代理会同时翻知识库、会话记录和每日笔记，按来源标在每条结果上；语义召回请到「它记得什么 → 找一找」。'),
+    note('关键词搜索：代理会同时翻知识库、会话记录和每日笔记，按来源标在每条结果上；语义召回请到「TA记得什么 → 找一找」。'),
   );
   const searchRow = el('div', { class: 'row', style: 'margin-top:10px' });
   const queryInput = el('input', { type: 'search', placeholder: '关键词，例如：模型 / 光遇 / Bonsai' });

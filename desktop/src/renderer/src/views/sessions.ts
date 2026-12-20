@@ -414,7 +414,7 @@ export async function renderSessions(host: HTMLElement, opts?: { sessionId?: str
   }
 
   function renderPlaceholder(): void {
-    detail.replaceChildren(emptyState('从左边选一条对话，看看它都说了什么。'));
+    detail.replaceChildren(emptyState('从左边选一条对话，看看TA都说了什么。'));
   }
 
   function renderDetail(data: SessionDetail, id: string): void {
@@ -677,7 +677,7 @@ export async function renderSessions(host: HTMLElement, opts?: { sessionId?: str
     steps.appendChild(
       timeline([
         { time: '第 1 步', title: '选 agent', body: '在「Agent 与工具 → 连接 agent 客户端」里为要接入的 agent 生成专属口令。' },
-        { time: '第 2 步', title: '填地址', body: '把 API 地址和该 agent 的专属口令填进它的模型设置；在外面用就去「远程访问」拿远程地址。' },
+        { time: '第 2 步', title: '填地址', body: '把 API 地址和该 agent 的专属口令填进TA的模型设置；在外面用就去「远程访问」拿远程地址。' },
         { time: '第 3 步', title: '说一句', body: '随便发一句话，代理就会把这次对话存下来。' },
       ]),
     );
