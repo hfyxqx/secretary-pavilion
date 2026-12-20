@@ -351,18 +351,19 @@ function restoreFocus(opener: Element | null): void {
  * 浮层自我关闭：`opener` 是打开浮层的那一刻持有焦点的元素（通常就是那个按钮），
  * 由调用方在加节点之前捕获——关闭时还要靠它把焦点还回去。
  *
- * 一旦那个元素被摘出文档——说明页面已经被换掉——浮层就自己关掉，
- * 免得遮罩和旧内容盖在别的页面上（原文抽屉就是这样盖住目标页的）。
- *
- * 只看 childList：谁被摘掉由 `opener.isConnected` 判断，回调里不做别的。
+ * 一旦那个元素被摘出文档——先看它所在的页容器：同页刷新重绘时容器还在，浮层保持打开；
+ * 只有页容器也被摘掉（真的换页/重开引导）才当作离开页面，自己关掉。
  * 拿不到 opener（焦点在 <body> 上）就不装观察器：没有可判断的对象。
  */
 function watchOpener(opener: Element | null, onDetached: () => void): () => void {
   if (!opener || opener === document.body || !opener.isConnected) return () => {};
+  // 同一页的后台刷新会重绘卡片、把打开按钮换掉，但页容器还在；只有整页被换掉才自动关闭浮层。
+  const pageRoot = opener.closest('.page-enter') || opener.closest('#main');
   let observer: MutationObserver | null = new MutationObserver(() => {
     if (opener.isConnected) return;
     observer?.disconnect();
     observer = null;
+    if (pageRoot && pageRoot.isConnected) return;
     onDetached();
   });
   observer.observe(document.body, { childList: true, subtree: true });
@@ -427,12 +428,13 @@ export function modal(opts: {
   confirmLabel: string;
   cancelLabel?: string;
   danger?: boolean;
+  className?: string;
 }): Promise<boolean> {
   return new Promise((resolve) => {
     // 必须在加节点之前捕获：这一刻的 activeElement 才是打开它的那个按钮
     const opener = document.activeElement;
     const mask = el('div', { class: 'modal-mask' });
-    const root = el('div', { class: 'modal', role: 'dialog', 'aria-modal': 'true' });
+    const root = el('div', { class: `modal${opts.className ? ` ${opts.className}` : ''}`, role: 'dialog', 'aria-modal': 'true' });
     const head = el('div', { class: 'modal-head' }, esc(opts.title));
     const x = el('button', { class: 'x' }, '×');
     head.appendChild(x);

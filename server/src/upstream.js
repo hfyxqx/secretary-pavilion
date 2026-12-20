@@ -29,22 +29,61 @@ export function upstreamBaseUrl(entry = activeUpstream()) {
   return base;
 }
 
+function fetchErrorCause(e) {
+  const c = e?.cause;
+  if (!c) return '';
+  if (c.code) return c.code;
+  if (c.message) return c.message;
+  if (Array.isArray(c.errors) && c.errors.length) {
+    const first = c.errors[0];
+    return first?.code || first?.message || '';
+  }
+  return '';
+}
+
+export function describeUpstreamError(e) {
+  const msg = String(e?.message || e || 'unknown');
+  const cause = fetchErrorCause(e);
+  return cause && !msg.includes(cause) ? `${msg}（${cause}）` : msg;
+}
+
+const UPSTREAM_FETCH_ATTEMPTS = 3;
+
 export async function callUpstreamStream(body, { signal, sessionKey } = {}) {
   const entry = activeUpstream();
   const url = `${upstreamBaseUrl(entry)}/chat/completions`;
-  const res = await fetch(url, {
-    method: 'POST',
-    headers: buildUpstreamHeaders(sessionKey, entry),
-    body: JSON.stringify({ ...body, stream: true }),
-    signal,
-  });
-  if (!res.ok) {
-    const text = await res.text().catch(() => '');
-    const err = new Error(`上游调用失败 ${res.status}: ${text.slice(0, 500)}`);
-    err.status = res.status;
-    throw err;
+  let lastErr;
+  for (let attempt = 1; attempt <= UPSTREAM_FETCH_ATTEMPTS; attempt += 1) {
+    let res;
+    try {
+      res = await fetch(url, {
+        method: 'POST',
+        headers: buildUpstreamHeaders(sessionKey, entry),
+        body: JSON.stringify({ ...body, stream: true }),
+        signal,
+      });
+    } catch (e) {
+      if (signal?.aborted || e?.name === 'AbortError') throw e;
+      lastErr = e;
+      if (attempt < UPSTREAM_FETCH_ATTEMPTS) {
+        await new Promise((r) => setTimeout(r, attempt * 500));
+        continue;
+      }
+      const err = new Error(describeUpstreamError(e));
+      err.cause = e?.cause;
+      throw err;
+    }
+    if (!res.ok) {
+      const text = await res.text().catch(() => '');
+      const err = new Error(`上游调用失败 ${res.status}: ${text.slice(0, 500)}`);
+      err.status = res.status;
+      throw err;
+    }
+    return iterateUpstreamSSE(res.body);
   }
-  return iterateUpstreamSSE(res.body);
+  const err = new Error(describeUpstreamError(lastErr));
+  err.cause = lastErr?.cause;
+  throw err;
 }
 
 /**

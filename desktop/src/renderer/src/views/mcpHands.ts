@@ -129,28 +129,28 @@ export async function openBridgeGuide(end: EndBrief, { onDone }: { onDone?: () =
   }
   const g = r.data;
   let current = g;
-  const body = el('div');
-  body.appendChild(el('div', { class: 'muted', style: 'font-size:12px;margin-bottom:6px' }, '在TA所在设备装好桥接：按步骤做，或直接点「复制给TA的提示词」发给TA自己装。'));
-  const ol = el('ol', { style: 'padding-left:18px;font-size:12.5px;line-height:1.8' });
+  const body = el('div', { class: 'bridge-guide' });
+  body.appendChild(el('div', { class: 'bridge-guide-intro' }, '在TA所在设备装好桥接：按步骤做，或直接点「复制给TA的提示词」发给TA自己装。'));
+  const ol = el('ol', { class: 'bridge-guide-steps' });
   for (const step of g.tutorial) {
     const li = el('li');
     li.textContent = step;
     ol.appendChild(li);
   }
   body.appendChild(ol);
-  const standaloneRow = el('label', { class: 'row', style: 'gap:6px;align-items:center;margin-top:10px;cursor:pointer' });
+  const standaloneRow = el('label', { class: 'bridge-guide-standalone' });
   const standaloneBox = el('input', { type: 'checkbox' }) as HTMLInputElement;
   standaloneBox.disabled = g.standaloneAllowed !== true;
   standaloneBox.checked = g.standalone === true;
   standaloneRow.appendChild(standaloneBox);
-  standaloneRow.appendChild(el('span', { style: 'font-size:12px' }, '关闭客户端后也保持连接（手动可选，仅代理与客户端在同一台设备时可用）'));
+  standaloneRow.appendChild(el('span', {}, '关闭客户端后也保持连接（手动可选，仅代理与客户端在同一台设备时可用）'));
   body.appendChild(standaloneRow);
-  const standaloneHint = el('div', { class: 'muted', style: 'font-size:11.5px;line-height:1.6;margin-top:2px' });
+  const standaloneHint = el('div', { class: 'bridge-guide-hint' });
   standaloneHint.textContent = g.standaloneAllowed
     ? '默认随客户端启动/退出；勾选后会额外让 agent 配置后台常驻（不开客户端也能连）。'
     : '默认随客户端启动/退出；仅代理与客户端在同一台设备时可开启“关闭客户端后也保持连接”。';
   body.appendChild(standaloneHint);
-  const row = el('div', { class: 'row', style: 'margin-top:10px;flex-wrap:wrap' });
+  const row = el('div', { class: 'bridge-guide-actions' });
   row.appendChild(button(`下载桥接压缩包（${g.bundleFilename}）`, 'ghost', () => void downloadBundle(g)));
   row.appendChild(
     button('复制给TA的提示词', 'ghost', async () => {
@@ -159,7 +159,7 @@ export async function openBridgeGuide(end: EndBrief, { onDone }: { onDone?: () =
     }),
   );
   body.appendChild(row);
-  const cfgPre = el('div', { class: 'pre', style: 'margin-top:10px;font-size:11.5px;white-space:pre-wrap' });
+  const cfgPre = el('div', { class: 'pre bridge-guide-config' });
   cfgPre.textContent = [
     `桥接 API 地址（建议）：${g.suggestedUrl}`,
     `同一台电脑可用：${g.localhostUrl}`,
@@ -167,10 +167,18 @@ export async function openBridgeGuide(end: EndBrief, { onDone }: { onDone?: () =
     `专属口令：${g.config.token}（和「普通连接」里是同一个，也写在压缩包的 config.json 里）`,
   ].join('\n');
   body.appendChild(cfgPre);
+  const promptDetails = el('details', { class: 'bridge-guide-prompt' });
+  promptDetails.appendChild(el('summary', {}, '查看给TA的安装提示词'));
   const promptArea = el('textarea', { readonly: 'readonly', rows: '8' });
-  promptArea.style.cssText = 'width:100%;margin-top:8px;font-family:monospace;font-size:11.5px';
   promptArea.value = g.prompt;
-  body.appendChild(promptArea);
+  promptDetails.appendChild(promptArea);
+  promptDetails.addEventListener('toggle', () => {
+    if (!promptDetails.open) return;
+    const scroller = promptDetails.closest('.modal-body') as HTMLElement | null;
+    if (!scroller) return;
+    requestAnimationFrame(() => scroller.scrollTo({ top: scroller.scrollHeight, behavior: 'smooth' }));
+  });
+  body.appendChild(promptDetails);
   const applyGuide = (guide: BridgeGuide): void => {
     current = guide;
     ol.replaceChildren();
@@ -196,7 +204,7 @@ export async function openBridgeGuide(end: EndBrief, { onDone }: { onDone?: () =
     standaloneBox.checked = sg.data.standalone === true;
     applyGuide(sg.data);
   });
-  const fill = await modal({ title: `为 ${g.name} 安装桥接`, body, confirmLabel: '好了，已装好桥接', cancelLabel: '关闭' });
+  const fill = await modal({ title: `为 ${g.name} 安装桥接`, body, confirmLabel: '好了，已装好桥接', cancelLabel: '关闭', className: 'modal-wide' });
   if (!fill) return;
   const act = await api('/v1/admin/mcp-hands/activate', 'POST', { endId: g.endId, url: g.suggestedUrl });
   if (!act.ok) {

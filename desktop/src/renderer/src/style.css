@@ -1421,21 +1421,80 @@ button.tile:active {
 
 .modal {
   position: fixed;
-  top: 50%;
-  left: 50%;
-  transform: translate(-50%, -50%);
+  inset: 0;
+  margin: auto;
   width: 460px;
   max-width: 92vw;
+  height: fit-content;
+  max-height: calc(100vh - 48px);
   background: var(--bg);
   border-radius: var(--radius-lg);
   box-shadow: var(--shadow-pop);
   z-index: 41;
   padding: var(--space-5);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
 }
 
-.modal-head { display: flex; align-items: center; font-weight: 600; font-size: var(--fs-16); margin-bottom: var(--space-3); }
-.modal-body { color: var(--text-2); font-size: var(--fs-13); line-height: 1.7; }
-.modal-foot { display: flex; justify-content: flex-end; gap: var(--space-2); margin-top: var(--space-5); }
+.modal.modal-wide { width: 620px; }
+
+.modal-head { display: flex; align-items: center; flex: 0 0 auto; font-weight: 600; font-size: var(--fs-16); margin-bottom: var(--space-3); }
+.modal-head .x:hover { color: var(--text); }
+.modal-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding-right: 4px;
+  color: var(--text-2);
+  font-size: var(--fs-13);
+  line-height: 1.7;
+}
+.modal-foot { display: flex; justify-content: flex-end; gap: var(--space-2); flex: 0 0 auto; margin-top: var(--space-4); }
+
+/* 安装桥接引导弹窗 */
+.bridge-guide-intro { font-size: 12px; color: var(--muted); margin-bottom: 8px; }
+.bridge-guide-steps { margin: 0; padding-left: 20px; font-size: 12.5px; line-height: 1.72; color: var(--text-2); }
+.bridge-guide-steps li + li { margin-top: 3px; }
+.bridge-guide-steps li::marker { color: var(--accent); font-weight: 600; }
+.bridge-guide-standalone {
+  display: flex;
+  gap: 8px;
+  align-items: flex-start;
+  margin: 12px 0 0;
+  padding: 8px 10px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  font-size: 12px;
+  line-height: 1.6;
+  color: var(--text-2);
+  cursor: pointer;
+}
+.bridge-guide-standalone input { margin-top: 3px; }
+.bridge-guide-standalone:has(input:disabled) { opacity: 0.6; cursor: not-allowed; }
+.bridge-guide-hint { font-size: 11.5px; line-height: 1.6; color: var(--muted); margin-top: 4px; }
+.bridge-guide-actions { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 12px; }
+.bridge-guide-config { margin-top: 10px; font-size: 11.5px; line-height: 1.65; max-height: 140px; }
+.bridge-guide-prompt { margin-top: 10px; border: 1px solid var(--line); border-radius: 10px; background: var(--pre-bg); }
+.bridge-guide-prompt summary { cursor: pointer; padding: 8px 12px; font-size: 12px; color: var(--text-2); user-select: none; }
+.bridge-guide-prompt[open] summary { border-bottom: 1px solid var(--line); }
+.bridge-guide-prompt textarea {
+  display: block;
+  width: 100%;
+  min-height: 140px;
+  max-height: 240px;
+  padding: 10px 12px;
+  border: 0;
+  border-radius: 0 0 10px 10px;
+  background: var(--field-bg);
+  color: var(--text);
+  font-size: 12px;
+  line-height: 1.65;
+  resize: vertical;
+}
+.bridge-guide-prompt textarea:focus { box-shadow: none; }
 
 .btn.danger { background: var(--err); color: var(--on-ink); }
 .btn.danger:hover { filter: brightness(0.95); }

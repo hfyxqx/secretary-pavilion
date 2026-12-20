@@ -179,6 +179,25 @@ async function currentHandBlock(endId, handCtx = null, clientToolNames = []) {
   if (!hasTools) {
     lines.push('- 这只手当前没有注册任何工具（只能使用代理自带工具）。');
   }
+  try {
+    const { listInstalledForEnd } = await import('./skills/deliver.js');
+    const skills = await listInstalledForEnd(id);
+    if (skills.length) {
+      const items = skills.map((s) => {
+        const desc = String(s.description || '').replace(/\s+/g, ' ').trim();
+        const short = desc.length > 80 ? `${desc.slice(0, 80)}…` : desc;
+        const where = s.installedDir ? `（安装目录：${s.installedDir}）` : '';
+        return `${s.skill}${short ? `：${short}` : ''}${where}`;
+      });
+      lines.push(
+        `- 这只手已收到 Skill 书架传送的技能：${items.join('；')}。用前先读对应安装目录下的 SKILL.md 再按技能执行；没列出的技能代表这只手还没收到，不要声称已收到或“按技能做”。`,
+      );
+    } else {
+      lines.push('- 这只手目前还没有收到任何 Skill 书架传送的技能；不要声称已收到或“按技能做”。');
+    }
+  } catch {
+    // 技能传送记录读取失败不阻断对话
+  }
   lines.push(
     '- 代理自带工具（proxy__ 前缀）始终可用；需要操作这只手所在设备的文件、终端、界面或网络时，优先调用这只手的本地工具。',
   );

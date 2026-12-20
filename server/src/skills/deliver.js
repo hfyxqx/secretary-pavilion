@@ -192,6 +192,24 @@ export async function listPendingForEnd(endId) {
   return store.deliveries.filter((d) => d.end === id && ACTIVE.has(d.status));
 }
 
+/** 某只手已成功收到的技能（status=done）；同名技能取最新一条。 */
+export async function listInstalledForEnd(endId) {
+  const id = String(endId || '').toLowerCase();
+  if (!id) return [];
+  const store = await loadStore();
+  const bySkill = new Map();
+  for (const d of store.deliveries) {
+    if (String(d.end || '').toLowerCase() !== id) continue;
+    if (d.status !== 'done' || !d.skill) continue;
+    bySkill.set(d.skill, {
+      skill: d.skill,
+      description: String(d.descriptionZh || ''),
+      installedDir: String(d.installedDir || ''),
+    });
+  }
+  return Array.from(bySkill.values());
+}
+
 export async function openManifest(id, endId) {
   return withStoreLock(async () => {
     const store = await loadStore();
