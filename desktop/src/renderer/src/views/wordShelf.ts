@@ -24,7 +24,7 @@ export async function renderWordShelf(host: HTMLElement, opts?: { embedded?: boo
   const refreshBtn = button('刷新', 'ghost', () => void load(true));
   if (!opts?.embedded) {
     root.appendChild(
-      pageHeader('Word 书架', '收着单发的 Word / PDF / 文本等文档；点一张卡片就用系统默认软件打开', [refreshBtn]),
+      pageHeader('文档书架', '收着单发的 Word / PDF / TXT 等文档；点一张卡片就用系统默认软件打开', [refreshBtn]),
     );
   }
   const body = el('div');

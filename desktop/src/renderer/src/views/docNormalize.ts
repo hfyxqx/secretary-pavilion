@@ -40,7 +40,7 @@ export function renderDocNormalizeCard(onSaved?: () => void): HTMLElement {
   const root = card('文档整理（拆分搬运）');
   root.appendChild(
     note(
-      '把核心文档（AGENTS.md / MEMORY.md）里的本机路径、软件专属说明搬到 tools.md 对应分节（只对该手注入），并清理指向不存在项目文件的索引。执行前自动备份到 archive/normalize-*，可随时找回。',
+      '把核心文档（AGENTS.md / MEMORY.md）里的本机路径、软件专属说明搬到 tools.md 对应分节（只对该 agent 注入），并清理指向不存在项目文件的索引。执行前自动备份到 archive/normalize-*，可随时找回。',
     ),
   );
   const box = el('div', { style: 'margin-top:10px' });

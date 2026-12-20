@@ -38,7 +38,7 @@ export async function renderShelves(
     el(
       'div',
       { class: 'shelf-auto-hint-text' },
-      `${esc('聊天里只发')}<strong>文件</strong>${esc('、不附文字即可自动存入：')}<code>.html</code> → HTML 书架；<code>.docx/.doc/.rtf/.wps/.pdf/.txt</code> → Word 书架`,
+      `${esc('聊天里只发')}<strong>文件</strong>${esc('、不附文字即可自动存入：')}<code>.html</code> → HTML 书架；<code>.docx/.doc/.rtf/.wps/.pdf/.txt</code> → 文档书架`,
     ),
   );
   root.appendChild(pageHeader('书架', '技能、HTML 学习页和 Word 文档都收在这里', [autoHint]));
@@ -48,7 +48,7 @@ export async function renderShelves(
     [
       { key: 'skills', label: 'Skill 书架' },
       { key: 'html', label: 'HTML 书架' },
-      { key: 'word', label: 'Word 书架' },
+      { key: 'word', label: '文档书架' },
     ],
     initial,
     (key) => {

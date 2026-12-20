@@ -487,7 +487,8 @@ export async function renderKb(host: HTMLElement, opts?: { file?: string; sessio
       return;
     }
     activeAdapter = r.data.active;
-    openBtn.textContent = `用${activeAdapter.label}打开`;
+    openBtn.textContent = `用${activeAdapter.label}打开（独立副本）`;
+    openBtn.title = '打开项目自带的独立副本，不碰你现有的 Obsidian 笔记';
     const st = activeAdapter.status || {};
     if (st.ready) {
       adapterBox.replaceChildren(note(`知识库外部编辑器：${activeAdapter.label}（已就绪）`));

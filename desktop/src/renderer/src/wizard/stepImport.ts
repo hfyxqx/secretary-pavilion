@@ -1,5 +1,6 @@
 import { api, el, esc, fmtBytes } from '../shared.js';
 import { collapseContext, lineDiff, renderDiff } from '../diff.js';
+import { confirmTextDiff } from '../confirmDiff.js';
 import { bigButton, copyText, ghostButton, markStep, statusBox, stepActions, type WizardCtx } from './run.js';
 
 interface SourceItem {
@@ -673,6 +674,7 @@ export function renderStepImport(ctx: WizardCtx): void {
 
     let current = EDITOR_DOCS[0].file;
     const drafts: Record<string, string> = {};
+    const originals: Record<string, string> = {};
     const dirty = new Set<string>();
 
     const loadDoc = async (file: string): Promise<void> => {
@@ -685,16 +687,29 @@ export function renderStepImport(ctx: WizardCtx): void {
         if (r.ok && r.data) area.value = r.data.content || '';
         else saveMsg.textContent = r.error || '读取失败';
         drafts[file] = area.value;
+        originals[file] = area.value;
       }
     };
     const saveOne = async (file: string): Promise<boolean> => {
       const content = file === current ? area.value : drafts[file] ?? '';
+      const before = originals[file] ?? '';
+      if (content !== before) {
+        const label = EDITOR_DOCS.find((d) => d.file === file)?.label || file;
+        const ok = await confirmTextDiff({
+          title: `确认保存「${label}」`,
+          header: `保存会用下面的内容整份替换 ${file}：新增 {added} 行、删除 {removed} 行；代理不会自动备份旧内容，保存后没法在这里找回。`,
+          before,
+          after: content,
+        });
+        if (!ok) return false;
+      }
       drafts[file] = content;
       const r = await api('/v1/admin/identity/' + encodeURIComponent(file), 'PUT', { content, mode: 'replace' });
       if (!r.ok) {
         saveMsg.textContent = `保存 ${file} 失败：${r.error || '未知原因'}`;
         return false;
       }
+      originals[file] = content;
       dirty.delete(file);
       saveMsg.textContent = `已保存 ${file}`;
       return true;

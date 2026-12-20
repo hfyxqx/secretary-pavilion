@@ -1,4 +1,5 @@
 import { api, el, esc, fmtBytes, fmtTime } from '../shared.js';
+import { setDirtyProbe } from '../dirty.js';
 import { errorState } from '../errors.js';
 import {
   badge,
@@ -79,6 +80,7 @@ export async function renderRecycleBin(host: HTMLElement): Promise<void> {
     const daysInput = el('input', { type: 'number', min: '0', max: '3650', step: '1' }) as HTMLInputElement;
     daysInput.value = String(days);
     daysInput.style.width = '96px';
+    setDirtyProbe(() => Number(daysInput.value) !== days && daysInput.value.trim() !== '');
     row.appendChild(daysInput);
     row.appendChild(el('span', { class: 'muted', style: 'font-size:12.5px' }, '天后自动彻底删除（0 = 不自动）'));
     const saveBtn = button('保存设置', 'primary');

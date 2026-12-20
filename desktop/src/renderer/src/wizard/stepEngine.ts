@@ -1,5 +1,5 @@
 import { api, el, esc } from '../shared.js';
-import { renderTidyPolicyCard } from '../tidyPolicy.js';
+import { advanced } from '../ui.js';
 import { bigButton, ghostButton, markStep, statusBox, stepActions, type EngineSelection, type WizardCtx } from './run.js';
 import {
   renderConversationFlow,
@@ -164,13 +164,12 @@ export async function renderStepEngineView(ctx: WizardCtx): Promise<void> {
     el(
       'p',
       { class: 'step-lead', style: 'margin:8px 0 12px' },
-      '下面是这个引擎的核心文档与之后真实的程序运行流程。文档方块一眼看完，不用展开；流程图用判断菱形与回边展示分支和循环，点标题可折叠/展开。',
+      '下面是这个引擎的核心文档与之后真实的程序运行流程：核心文档方块一眼看完；想看它每天怎么照顾自己，再展开下面的运行流程。',
     ),
   );
   wrap.appendChild(errBox);
 
   const sections = el('div', { class: 'engine-sections' });
-  const tidyCard = renderTidyPolicyCard(data.config?.tidy || {});
 
   const docCard = el('div', { class: 'card' });
   docCard.appendChild(el('h3', { style: 'margin-top:0' }, '核心文档'));
@@ -238,8 +237,16 @@ export async function renderStepEngineView(ctx: WizardCtx): Promise<void> {
   flowCard.appendChild(stack);
 
   sections.appendChild(docCard);
-  sections.appendChild(tidyCard.root);
-  sections.appendChild(flowCard);
+  sections.appendChild(
+    el(
+      'div',
+      { class: 'muted', style: 'font-size:12px;line-height:1.7;margin:2px 0 4px' },
+      '会话整理策略（闲置多久归档、哪些会话永不处理）和夜间回路开关 / 时间都可以之后在「夜间回路与健康」页调整，这里先用默认值即可。',
+    ),
+  );
+  const flowAdv = advanced('想了解它每天怎么照顾自己？展开看运行流程（分支与循环）');
+  flowAdv.body.appendChild(flowCard);
+  sections.appendChild(flowAdv.root);
   wrap.appendChild(sections);
 
   changeBtn.addEventListener('click', () => {
@@ -250,9 +257,8 @@ export async function renderStepEngineView(ctx: WizardCtx): Promise<void> {
   useBtn.addEventListener('click', async () => {
     useBtn.disabled = true;
     useBtn.textContent = '保存中…';
-    const tidy = tidyCard.get();
     const r = await api('/v1/admin/config', 'PUT', {
-      consciousness: { provider: prov, mem0: { baseUrl: engine.mem0Base || '' }, tidy },
+      consciousness: { provider: prov, mem0: { baseUrl: engine.mem0Base || '' } },
     });
     if (!r.ok) {
       useBtn.disabled = false;

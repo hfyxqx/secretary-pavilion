@@ -3,6 +3,7 @@ import { errorState } from '../errors.js';
 import { getState, subscribe } from '../state.js';
 import { writeClipboard } from '../clipboard.js';
 import { getTheme, setTheme, getAccent, setAccent, type ThemeMode, type AccentKey } from '../theme.js';
+import { setDirtyProbe } from '../dirty.js';
 import {
   button,
   card,
@@ -275,7 +276,10 @@ function connCard(statusHost: HTMLElement): HTMLElement {
   tokenInput.value = s.token || '';
   const tokenField = field('访问口令', tokenInput, { hint: '和「远程访问」里生成的口令保持一致。' });
 
+  let baselineBase = s.baseUrl || '';
+  let baselineToken = s.token || '';
   let saving = false;
+  setDirtyProbe(() => baseInput.value.trim() !== baselineBase || tokenInput.value.trim() !== baselineToken);
 
   const save = button('保存并重连', 'primary', () => {
     void saveAndReconnect();
@@ -310,6 +314,8 @@ function connCard(statusHost: HTMLElement): HTMLElement {
         toast('设置没能存到本机。', { error: true });
         return;
       }
+      baselineBase = baseUrl;
+      baselineToken = token;
       toast('已保存，正在重新连接');
       openWizard();
     } finally {

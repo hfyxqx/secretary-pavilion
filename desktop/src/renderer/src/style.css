@@ -77,13 +77,34 @@
 
 * {
   box-sizing: border-box;
-  scrollbar-width: none;
+  /* 静止时隐藏滚动条，悬停/滚动容器时显示细滚动条，长页面不再毫无滚动提示 */
+  scrollbar-width: thin;
+  scrollbar-color: transparent transparent;
+}
+
+*:hover,
+*:focus-within {
+  scrollbar-color: rgba(127, 127, 127, 0.35) transparent;
 }
 
 *::-webkit-scrollbar {
-  width: 0;
-  height: 0;
-  display: none;
+  width: 6px;
+  height: 6px;
+  display: block;
+}
+
+*::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+*::-webkit-scrollbar-thumb {
+  background: transparent;
+  border-radius: 3px;
+}
+
+*:hover::-webkit-scrollbar-thumb,
+*:focus-within::-webkit-scrollbar-thumb {
+  background: rgba(127, 127, 127, 0.35);
 }
 
 html,

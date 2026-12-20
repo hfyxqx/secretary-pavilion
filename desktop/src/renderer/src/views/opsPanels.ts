@@ -1,4 +1,5 @@
 import { api, el, fmtTime } from '../shared.js';
+import { setDirtyProbe } from '../dirty.js';
 import {
   advanced,
   button,
@@ -301,6 +302,20 @@ export function renderEmbeddingPanel(cons: any, onSaved: () => void): HTMLElemen
   applyProviderVisibility();
   void refreshRuntime();
 
+  const dirtySnapshot = (): string =>
+    JSON.stringify([
+      providerSel.value,
+      modelSel.value,
+      baseIn.value.trim(),
+      modelIn.value.trim(),
+      dimsIn.value.trim(),
+      keyIn.value.trim(),
+      backendSel.value,
+      autofetch.checked,
+    ]);
+  let dirtyBaseline = dirtySnapshot();
+  setDirtyProbe(() => dirtySnapshot() !== dirtyBaseline);
+
   saveBtn.addEventListener('click', async () => {
     const provider = providerSel.value;
     let embedding: Record<string, unknown>;
@@ -349,6 +364,7 @@ export function renderEmbeddingPanel(cons: any, onSaved: () => void): HTMLElemen
     );
     toast('嵌入与向量配置已保存');
     keyIn.value = '';
+    dirtyBaseline = dirtySnapshot();
     onSaved();
   });
   adv.body.appendChild(saveBtn);

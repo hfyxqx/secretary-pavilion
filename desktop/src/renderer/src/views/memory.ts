@@ -217,7 +217,7 @@ function arrowNav(host: HTMLElement, onPick: (btn: HTMLButtonElement) => void): 
 // 行级 diff（保存前确认用）
 // ---------------------------------------------------------------------------
 
-import { collapseContext as collapse, lineDiff, renderDiff } from '../diff.js';
+import { confirmTextDiff } from '../confirmDiff.js';
 
 // ---------------------------------------------------------------------------
 // 找一找
@@ -770,32 +770,27 @@ async function renderLong(
     async function saveNow(): Promise<void> {
       const nextText = ta.value;
       if (nextText === draft.base) return;
-      const rows = collapse(lineDiff(draft.base, nextText));
-      const added = rows.filter((x) => x.kind === 'add').length;
-      const removed = rows.filter((x) => x.kind === 'del').length;
-      const bodyEl = el('div');
-      bodyEl.appendChild(
-        note(`保存会把 ${targetFile} 整份替换成下面这份：新增 ${added} 行、删除 ${removed} 行。`, 'warn'),
-      );
+      const extra: HTMLElement[] = [];
       if (divergedNow) {
-        bodyEl.appendChild(
+        extra.push(
           note('服务端在你离开期间改过这个文件：下面标成「-」的行就是服务端新写的内容，保存后它们会一起消失。', 'warn'),
         );
       }
-      bodyEl.appendChild(
+      extra.push(
         note(
           '这个文件每轮对话都会注入模型，改完立刻生效。这一步没有撤销，服务端不保留旧版本，被替换掉的内容找不回来。',
           'err',
         ),
       );
-      bodyEl.appendChild(note('想留退路：先把框里的文字复制出去，再回来点保存。'));
-      bodyEl.appendChild(renderDiff(rows));
-      const ok = await modal({
+      extra.push(note('想留退路：先把框里的文字复制出去，再回来点保存。'));
+      const ok = await confirmTextDiff({
         title: `整份替换 ${targetFile}？`,
-        body: bodyEl,
+        header: `保存会把 ${targetFile} 整份替换成下面这份：新增 {added} 行、删除 {removed} 行。`,
+        before: draft.base,
+        after: nextText,
+        extra,
         confirmLabel: '整份替换',
         cancelLabel: '再想想',
-        danger: true,
       });
       if (!ok) return;
 
