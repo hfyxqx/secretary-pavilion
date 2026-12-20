@@ -240,9 +240,9 @@ async function runOnboardingReset(
 async function reopenOnboarding(): Promise<void> {
   await runOnboardingReset(
     {
-      title: '重新打开引导？',
-      body: '会先把「引导已完成」的标记清掉，然后直接打开分步引导。不会删除任何数据。',
-      confirmLabel: '重新打开引导',
+      title: '重看引导（不改数据）？',
+      body: '会先把「引导已完成」的标记清掉，然后打开分步引导（已完成的步骤会保留）。不会删除任何数据，随时可退出。',
+      confirmLabel: '打开引导',
     },
     '没能打开引导',
   );
@@ -472,9 +472,9 @@ function aboutCard(): HTMLElement {
   }
   box.appendChild(copyField('协议文档', 'docs/PROTOCOL.md', '相对仓库根目录，用编辑器打开。'));
   const row = el('div', { class: 'row' });
-  row.appendChild(button('重新打开引导', 'ghost', () => void reopenOnboarding()));
+  row.appendChild(button('重看引导（不改数据，可随时退出）', 'ghost', () => void reopenOnboarding()));
   box.appendChild(row);
-  box.appendChild(note('点了会先把「引导已完成」的标记清掉，再打开分步引导；不会删除任何数据。'));
+  box.appendChild(note('会从第一个未完成的步骤开始；已完成的步骤会保留；不改任何数据，随时可以退出。想彻底重来请用最下面的「重置引导与接入记录」。'));
   return box;
 }
 
@@ -510,7 +510,7 @@ async function resetOnboarding(): Promise<void> {
 function dangerSection(): HTMLElement {
   const wrap = el('div', { style: 'margin-top:16px' });
   wrap.appendChild(
-    dangerZone('重置引导状态', '清空引导状态和所有 agent 接入记录（先自动备份，可找回），用来重新测一遍全流程。', {
+    dangerZone('重置引导与接入记录（先备份）', '清空引导状态和所有 agent 接入记录（先自动备份到 backups/reset-*，可找回），用来重新测一遍全流程。', {
       label: '重置引导',
       onClick: resetOnboarding,
     }),

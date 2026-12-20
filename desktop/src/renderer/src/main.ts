@@ -169,11 +169,12 @@ async function boot(autoTokenTried = false, pending?: { page?: string; testbench
       return;
     }
 
-    if (!setup.data?.setup?.completed) {
+    if (!setup.data?.setup?.completed && sessionStorage.getItem('sp.wizard.paused') !== '1') {
       renderNav(navHost(), current, (k, origin) => go(k, undefined, origin));
       await renderWizard(host, (next) => void boot(false, next));
       return;
     }
+    if (setup.data?.setup?.completed) sessionStorage.removeItem('sp.wizard.paused');
 
     document.body.classList.remove('wizard-mode');
     const topbarHost = document.getElementById('topbar');
@@ -194,6 +195,9 @@ async function boot(autoTokenTried = false, pending?: { page?: string; testbench
   }
 }
 
-window.addEventListener('secretary-pavilion:open-wizard', () => void boot());
+window.addEventListener('secretary-pavilion:open-wizard', () => {
+  sessionStorage.removeItem('sp.wizard.paused');
+  void boot();
+});
 window.addEventListener('secretary-pavilion:open-testbench', () => openTestbench());
 void boot();

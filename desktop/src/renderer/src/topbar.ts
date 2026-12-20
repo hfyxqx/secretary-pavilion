@@ -67,15 +67,39 @@ function indicators(s: ProxyState): Indicator[] {
   const sched = s.status || {};
   const enabled = sched.enabled !== false;
   const runs = sched.lastRuns || {};
-  const today = new Date().toISOString().slice(0, 10);
-  const doneToday = Object.values(runs).filter((r: any) => r?.date === today).length;
+  const today = localDateStr();
+  const due = ['events', 'tidy', 'knowledge', 'dream', 'health'];
+  if (new Date().getDay() === 0) due.push('profile');
+  const lastBackupDate = typeof runs.backup?.date === 'string' ? runs.backup.date : '';
+  if (!lastBackupDate || daysBetweenLocalDates(lastBackupDate, today) >= 3) due.push('backup');
+  const doneToday = due.filter((k) => runs[k]?.date === today).length;
   out.push({
-    label: !enabled ? '夜间回路 · 未启用' : `夜间回路 · 今日 ${doneToday}/7`,
-    tone: !enabled ? 'off' : doneToday > 0 ? 'ok' : 'warn',
+    label: !enabled
+      ? '夜间回路 · 未启用'
+      : doneToday === 0
+        ? `夜间回路 · 今晚待跑 ${due.length} 项`
+        : `夜间回路 · 今日 ${doneToday}/${due.length}`,
+    tone: !enabled ? 'off' : doneToday === 0 ? 'off' : doneToday >= due.length ? 'ok' : 'warn',
     to: 'ops',
   });
 
   return out;
+}
+
+function localDateStr(d = new Date()): string {
+  const p = (n: number): string => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`;
+}
+
+function daysBetweenLocalDates(from: string, to: string): number {
+  const parse = (s: string): number => {
+    const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(s);
+    return m ? new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3])).getTime() : 0;
+  };
+  const a = parse(from);
+  const b = parse(to);
+  if (!a || !b) return 0;
+  return Math.max(0, Math.round((b - a) / 86400000));
 }
 
 /** 还没有任何一次成功刷新时返回的占位组：中性 tone + 中性文案，to 目标保持不变。 */

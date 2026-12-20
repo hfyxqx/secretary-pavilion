@@ -83,6 +83,18 @@ export function recordLlmTest(rec: Omit<LlmTestRecord, 'at'>): void {
   emit();
 }
 
+/** 上游配置保存/切换后清掉旧的检测结果，避免顶栏一直挂着过期的「上次检测失败」。 */
+export function clearLlmTest(): void {
+  if (!state.lastLlmTest) return;
+  state.lastLlmTest = null;
+  try {
+    localStorage.removeItem(LLM_TEST_KEY);
+  } catch {
+    /* ignore */
+  }
+  emit();
+}
+
 export function accessBusy(access: any): boolean {
   if (!access) return false;
   const ts = access.tailscale || {};

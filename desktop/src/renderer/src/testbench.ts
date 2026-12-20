@@ -327,7 +327,7 @@ export function openTestbench(): void {
     }
     const ok = await modal({
       title: '删除这条测试会话？',
-      body: '内容会先压缩进归档，可在「夜间回路与健康 → 归档与恢复」里找回。',
+      body: '会删除这条测试会话，并同步清理索引与知识库导出；删除前会先备份进「回收站」，可在那里还原。',
       confirmLabel: '删除',
       danger: true,
     });

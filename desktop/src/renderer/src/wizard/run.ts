@@ -115,4 +115,6 @@ export interface WizardCtx {
   goTo: (key: string) => void;
   refreshStatus: () => Promise<SetupStatus | null>;
   onDone: (next?: { page?: string; testbench?: boolean }) => void;
+  /** 先退出引导去逛管理台（不标记完成；概览页会留「继续引导」入口） */
+  exit: () => void;
 }

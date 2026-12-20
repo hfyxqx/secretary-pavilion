@@ -408,7 +408,7 @@ async function renderFind(body: HTMLElement): Promise<void> {
       if (input.value.trim()) void run();
       else idle();
     },
-    '仅关键词（每日笔记）',
+    '仅关键词搜索（会话 / 知识库 / 笔记）',
   );
   const topKInput = el('input', { type: 'number', min: '1', max: '20', step: '1' });
   topKInput.value = '8';

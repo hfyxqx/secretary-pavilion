@@ -258,6 +258,76 @@ function actionItems(s: ProxyState): Array<{ text: string; label: string; onClic
   return out.slice(0, 3);
 }
 
+function todoDismissed(): boolean {
+  try {
+    return localStorage.getItem('sp.overview.todo.dismissed') === '1';
+  } catch {
+    return false;
+  }
+}
+
+/** 首次使用后的「接下来可以做什么」：把还缺的一两步直接摆出来，可关掉、可重看引导。 */
+function todoCard(s: ProxyState): HTMLElement | null {
+  if (todoDismissed()) return null;
+  const items: Array<{ text: string; label: string; onClick: () => void }> = [];
+  try {
+    if (sessionStorage.getItem('sp.wizard.paused') === '1') {
+      items.push({
+        text: '引导还没走完：可以接着设置，也可以先随便逛逛。',
+        label: '继续引导',
+        onClick: () => window.dispatchEvent(new CustomEvent('secretary-pavilion:open-wizard')),
+      });
+    }
+  } catch {
+    // ignore
+  }
+  const up = s.overview?.config?.upstream || {};
+  if (!(up.baseUrl && up.model)) {
+    items.push({ text: '还没接入模型 API：代理现在还不能思考。', label: '去接入模型', onClick: () => go('model') });
+  } else if (s.lastLlmTest && !s.lastLlmTest.ok) {
+    items.push({ text: '模型 API 上次检测没有通过，改完配置记得重新测试一次。', label: '去模型页', onClick: () => go('model') });
+  }
+  if (deviceCount(s).total === 0) {
+    items.push({ text: '还没有 agent 接进来：接入后就能聊天，并把聊过的事记下来。', label: '接入第一个 agent', onClick: () => go('devices') });
+  }
+  const ts = s.access?.tailscale || {};
+  const cf = s.access?.cloudflared || {};
+  if (ts.state !== 'ready' && cf.state !== 'running') {
+    items.push({ text: '还没开启远程访问：出门用手机时可选，局域网内现在就能用。', label: '去远程访问', onClick: () => go('access') });
+  }
+  if (!items.length) return null;
+
+  const box = card();
+  box.classList.add('ov-todo');
+  const head = el('div', { class: 'ov-card-head' });
+  head.appendChild(el('h3', {}, '接下来可以做什么'));
+  const right = el('div', { class: 'row', style: 'gap:6px' });
+  const wizardBtn = button('重看引导', 'ghost', () => window.dispatchEvent(new CustomEvent('secretary-pavilion:open-wizard')));
+  wizardBtn.classList.add('sm');
+  const closeBtn = button('先不用了', 'ghost', () => {
+    try {
+      localStorage.setItem('sp.overview.todo.dismissed', '1');
+    } catch {
+      // ignore
+    }
+    box.remove();
+  });
+  closeBtn.classList.add('sm');
+  right.append(wizardBtn, closeBtn);
+  head.appendChild(right);
+  box.appendChild(head);
+  for (const act of items) {
+    const row = el('div', { class: 'row ov-action-row' });
+    row.appendChild(note(act.text));
+    const btn = button(act.label, 'ghost', act.onClick);
+    btn.classList.add('sm');
+    btn.style.flexShrink = '0';
+    row.appendChild(btn);
+    box.appendChild(row);
+  }
+  return box;
+}
+
 function build(s: ProxyState): HTMLElement {
   // 每次重建都换一棵新树，上一棵里的「已连续运行」节点随之作废
   uptimeNode = null;
@@ -307,6 +377,9 @@ function build(s: ProxyState): HTMLElement {
     }
     root.appendChild(box);
   }
+
+  const todo = todoCard(s);
+  if (todo) root.appendChild(todo);
 
   const grid = el('div', { class: 'ov-tiles' });
   const up = tile('已连续运行', uptimeText(uptimeSeconds(s)), {

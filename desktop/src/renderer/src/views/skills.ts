@@ -208,7 +208,7 @@ export async function renderSkills(host: HTMLElement, opts?: { file?: string; se
     let picked = (ends.find((e) => e.mcpConnected) || ends.find((e) => e.online) || ends[0]).id;
     const box = el('div');
     const lead = el('div', { style: 'margin-bottom:10px' });
-    lead.appendChild(el('div', {}, `把「${esc(skill.displayName)}」传给哪一只「手」？`));
+    lead.appendChild(el('div', {}, `把「${esc(skill.displayName)}」传给哪个 agent？`));
     lead.appendChild(
       el(
         'div',

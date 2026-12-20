@@ -1,6 +1,6 @@
 import { api, el, esc } from '../shared.js';
 import { advanced, badge, button, card, field, modal, note, setLoading, skeleton, statusBox, toast } from '../ui.js';
-import { recordLlmTest } from '../state.js';
+import { clearLlmTest, recordLlmTest } from '../state.js';
 import { UPSTREAM_PRESETS } from '../upstreamPresets.js';
 
 interface UpstreamEntry {
@@ -405,6 +405,7 @@ export function renderUpstreamsPanel(onSaved?: () => void): UpstreamsPanelHandle
       return;
     }
     toast('模型服务已保存，下一句对话生效');
+    clearLlmTest();
     applyListing(saved.data || {});
     draw();
     onSaved?.();
