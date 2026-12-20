@@ -79,6 +79,34 @@ export async function skillsRoutes(req, res, url) {
     return true;
   }
 
+  if (url.pathname === '/v1/admin/skills/delete' && req.method === 'POST') {
+    const body = await readJSON(req).catch(() => ({}));
+    const names = Array.isArray(body.names)
+      ? [...new Set(body.names.map((n) => String(n || '').trim()).filter(Boolean))].slice(0, 500)
+      : [];
+    if (!names.length) {
+      sendError(res, 400, '缺少要删除的技能', 'invalid_request_error');
+      return true;
+    }
+    const deleted = [];
+    const failed = [];
+    for (const name of names) {
+      try {
+        const out = await deleteShelfSkill(name);
+        if (!out.ok) {
+          failed.push({ name, error: out.error || '删除失败' });
+          continue;
+        }
+        const cancelledDeliveries = await removePendingDeliveriesForSkill(out.name).catch(() => 0);
+        deleted.push({ name: out.name, backup: out.backup || '', cancelledDeliveries });
+      } catch (e) {
+        failed.push({ name, error: e instanceof Error ? e.message : String(e) });
+      }
+    }
+    sendJSON(res, 200, { ok: failed.length === 0 || deleted.length > 0, deleted, failed });
+    return true;
+  }
+
   if (url.pathname === '/v1/admin/skills/deliver' && req.method === 'POST') {
     const body = await readJSON(req).catch(() => ({}));
     try {

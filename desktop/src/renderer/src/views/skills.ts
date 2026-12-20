@@ -329,10 +329,45 @@ export async function renderSkills(host: HTMLElement, opts?: { file?: string; se
     await load(false);
   };
 
+  const removeSkills = async (namesRaw: string[]): Promise<void> => {
+    const names = [...new Set(namesRaw.filter(Boolean))];
+    if (!names.length) return;
+    const confirmed = await modal({
+      title: `删除所选 ${names.length} 个技能？`,
+      body: '会从书架删掉所选技能的 zip 并清掉书架元数据；删除前会把每个原 zip 备份到 10-素材/技能书架/.backups/，可找回。已传送到客户端的技能不受影响；还没送达的传送记录会一并取消。',
+      confirmLabel: `删除 ${names.length} 个`,
+      cancelLabel: '取消',
+      danger: true,
+    });
+    if (!confirmed) return;
+    const r = await api<{
+      ok?: boolean;
+      deleted?: Array<{ name: string; backup?: string }>;
+      failed?: Array<{ name?: string; error?: string }>;
+      error?: string;
+    }>('/v1/admin/skills/delete', 'POST', { names });
+    if (!r.ok || !r.data || r.data.ok === false) {
+      toast(r.data?.error || r.error || '删除失败', { error: true });
+      return;
+    }
+    const deleted = r.data.deleted || [];
+    const failed = r.data.failed || [];
+    if (failed.length) {
+      toast(`已删除 ${deleted.length} 个，${failed.length} 个失败：${failed[0].error || '未知原因'}`, { error: true });
+    } else {
+      toast(`已删除 ${deleted.length} 个技能（原包已备份到 .backups/）`);
+    }
+    for (const n of names) shelfSelected.delete(n);
+    shelfBatch = false;
+    await load(false);
+  };
+
   let shelfQuery = '';
   let shelfCategory = '';
   let shelfSort = 'added-desc';
   let shelfView: 'card' | 'list' = readShelfView();
+  let shelfBatch = false;
+  const shelfSelected = new Set<string>();
   let detailOverlay: { mask: HTMLElement; panel: HTMLElement; close: (immediate?: boolean) => void } | null = null;
   const closeDetail = (immediate = false): void => {
     if (!detailOverlay) return;
@@ -346,6 +381,9 @@ export async function renderSkills(host: HTMLElement, opts?: { file?: string; se
     const skills = Array.isArray(data.skills) ? data.skills : [];
     const ends = Array.isArray(data.ends) ? data.ends : [];
     const deliveries = Array.isArray(data.deliveries) ? data.deliveries : [];
+    for (const n of [...shelfSelected]) {
+      if (!skills.some((s) => s.name === n)) shelfSelected.delete(n);
+    }
 
     body.appendChild(
       note('书架里的每个技能统一保存为 .zip 技能包（迁移时勾选的技能也会整份打包到这里，密钥类文件和 .venv 之类的目录会跳过）。可以点右上角「导入 ZIP 技能」手动把本地 zip 放进书架（zip 根目录或单个顶层文件夹里要有 SKILL.md）；选一个技能就能传送给已接入的 agent 软件。'),
@@ -395,7 +433,9 @@ export async function renderSkills(host: HTMLElement, opts?: { file?: string; se
     const shelfCard = el('div', { class: 'card' });
     const shelfHead = el('div', { class: 'row', style: 'justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:10px' });
     const shelfTitle = el('h3', { style: 'margin:0;font-size:14px' }, '');
+    const shelfHeadRight = el('div', { class: 'row', style: 'gap:6px;align-items:center;flex-wrap:wrap' });
     shelfHead.appendChild(shelfTitle);
+    shelfHead.appendChild(shelfHeadRight);
     const filtersRow = el('div', { class: 'row', style: 'gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:10px' });
     const searchInput = el('input', { type: 'search', placeholder: '搜索技能名称 / 描述 / 分类' }) as HTMLInputElement;
     searchInput.value = shelfQuery;
@@ -458,6 +498,12 @@ export async function renderSkills(host: HTMLElement, opts?: { file?: string; se
       const errBit = last.status === 'failed' && last.error ? ` · ${last.error}` : '';
       const viaBit = last.status === 'done' && last.via === 'mcp' ? ' · 已写入技能目录' : '';
       return `→ ${last.endName || last.end}${viaBit}${errBit}`;
+    };
+
+    const toggleSkillSelect = (name: string): void => {
+      if (shelfSelected.has(name)) shelfSelected.delete(name);
+      else shelfSelected.add(name);
+      renderShelf();
     };
 
     const openSkillDetail = (s: ShelfSkill, originEl: HTMLElement): void => {
@@ -641,9 +687,16 @@ export async function renderSkills(host: HTMLElement, opts?: { file?: string; se
 
     const buildListRow = (s: ShelfSkill): HTMLElement => {
       const row = el('div', {
-        class: 'list-item',
-        style: 'cursor:default;display:flex;align-items:center;justify-content:space-between;gap:12px',
+        class: `list-item${shelfSelected.has(s.name) ? ' selected' : ''}`,
+        style: `cursor:${shelfBatch ? 'pointer' : 'default'};display:flex;align-items:center;justify-content:space-between;gap:12px`,
       });
+      if (shelfBatch) {
+        const cb = el('input', { type: 'checkbox', class: 'skill-select-box' }) as HTMLInputElement;
+        cb.checked = shelfSelected.has(s.name);
+        cb.addEventListener('click', (e) => e.stopPropagation());
+        cb.addEventListener('change', () => toggleSkillSelect(s.name));
+        row.appendChild(cb);
+      }
       const left = el('div', { style: 'min-width:0;flex:1' });
       const titleLine = el('div', { class: 'row', style: 'align-items:center;gap:6px;flex-wrap:wrap' });
       titleLine.appendChild(el('span', { style: 'font-weight:600;font-size:13px' }, esc(s.displayName || s.name)));
@@ -672,18 +725,34 @@ export async function renderSkills(host: HTMLElement, opts?: { file?: string; se
         left.appendChild(lastLine);
       }
       row.appendChild(left);
-      const rowActions = el('div', { class: 'row', style: 'gap:6px;flex-shrink:0' });
-      rowActions.appendChild(button('传送…', 'ghost', () => void pickEnd(s, ends)));
-      rowActions.appendChild(button('删除', 'ghost', () => void removeSkill(s)));
-      row.appendChild(rowActions);
+      if (!shelfBatch) {
+        const rowActions = el('div', { class: 'row', style: 'gap:6px;flex-shrink:0' });
+        rowActions.appendChild(button('传送…', 'ghost', () => void pickEnd(s, ends)));
+        rowActions.appendChild(button('删除', 'ghost', () => void removeSkill(s)));
+        row.appendChild(rowActions);
+      } else {
+        row.addEventListener('click', (e) => {
+          if ((e.target as HTMLElement | null)?.closest('button')) return;
+          toggleSkillSelect(s.name);
+        });
+      }
       return row;
     };
 
     const buildCard = (s: ShelfSkill): HTMLElement => {
-      const box = el('div', { class: 'skill-card' });
-      box.title = '点击查看完整简介';
+      const box = el('div', {
+        class: `skill-card${shelfBatch ? ' selectable' : ''}${shelfSelected.has(s.name) ? ' selected' : ''}`,
+      });
+      box.title = shelfBatch ? '点击选择 / 取消选择' : '点击查看完整简介';
       const top = el('div', { class: 'skill-card-top' });
       const titleText = s.displayName || s.name;
+      if (shelfBatch) {
+        const cb = el('input', { type: 'checkbox', class: 'skill-select-box' }) as HTMLInputElement;
+        cb.checked = shelfSelected.has(s.name);
+        cb.addEventListener('click', (e) => e.stopPropagation());
+        cb.addEventListener('change', () => toggleSkillSelect(s.name));
+        top.appendChild(cb);
+      }
       top.appendChild(el('div', { class: 'skill-card-title', title: titleText }, esc(titleText)));
       top.appendChild(pill(s.category || '其他', 'off'));
       box.appendChild(top);
@@ -709,16 +778,22 @@ export async function renderSkills(host: HTMLElement, opts?: { file?: string; se
         .filter(Boolean)
         .join(' · ');
       foot.appendChild(el('span', { class: 'skill-card-meta', title: metaText }, esc(metaText)));
-      const footActions = el('div', { class: 'skill-card-actions' });
-      const delBtn = button('删除', 'ghost', () => void removeSkill(s));
-      const sendBtn = button('传送…', 'ghost', () => void pickEnd(s, ends));
-      for (const b of [delBtn, sendBtn]) b.classList.add('skill-card-action');
-      footActions.appendChild(delBtn);
-      footActions.appendChild(sendBtn);
-      foot.appendChild(footActions);
+      if (!shelfBatch) {
+        const footActions = el('div', { class: 'skill-card-actions' });
+        const delBtn = button('删除', 'ghost', () => void removeSkill(s));
+        const sendBtn = button('传送…', 'ghost', () => void pickEnd(s, ends));
+        for (const b of [delBtn, sendBtn]) b.classList.add('skill-card-action');
+        footActions.appendChild(delBtn);
+        footActions.appendChild(sendBtn);
+        foot.appendChild(footActions);
+      }
       box.appendChild(foot);
       box.addEventListener('click', (e) => {
         if ((e.target as HTMLElement | null)?.closest('button')) return;
+        if (shelfBatch) {
+          toggleSkillSelect(s.name);
+          return;
+        }
         openSkillDetail(s, box);
       });
       return box;
@@ -752,6 +827,41 @@ export async function renderSkills(host: HTMLElement, opts?: { file?: string; se
       else if (shelfSort === 'bytes-asc') list.sort((a, b) => (a.bytes || 0) - (b.bytes || 0) || cmpName(a, b));
       else list.sort((a, b) => cmpAdded(b, a) || cmpName(a, b));
       shelfTitle.textContent = `书架里的技能（${list.length}${list.length === skills.length ? '' : ` / ${skills.length}`} 个）`;
+      shelfHeadRight.replaceChildren();
+      if (skills.length) {
+        if (!shelfBatch) {
+          const bm = button('批量管理', 'ghost');
+          bm.classList.add('sm');
+          bm.addEventListener('click', () => {
+            shelfBatch = true;
+            shelfSelected.clear();
+            renderShelf();
+          });
+          shelfHeadRight.appendChild(bm);
+        } else {
+          const allSel = list.length > 0 && list.every((s) => shelfSelected.has(s.name));
+          const selAll = button(allSel ? '取消全选' : '全选当前', 'ghost');
+          selAll.classList.add('sm');
+          selAll.disabled = !list.length;
+          selAll.addEventListener('click', () => {
+            if (allSel) for (const s of list) shelfSelected.delete(s.name);
+            else for (const s of list) shelfSelected.add(s.name);
+            renderShelf();
+          });
+          const delSel = button(`删除所选（${shelfSelected.size}）`, 'ghost');
+          delSel.classList.add('sm');
+          delSel.disabled = shelfSelected.size === 0;
+          delSel.addEventListener('click', () => void removeSkills([...shelfSelected]));
+          const exit = button('退出批量', 'ghost');
+          exit.classList.add('sm');
+          exit.addEventListener('click', () => {
+            shelfBatch = false;
+            shelfSelected.clear();
+            renderShelf();
+          });
+          shelfHeadRight.append(selAll, delSel, exit);
+        }
+      }
       shelfList.classList.toggle('skill-grid', shelfView === 'card');
       shelfList.replaceChildren();
       if (!skills.length) {

@@ -1,97 +1,29 @@
-import { api, el, esc, fmtBytes, fmtTime, openLocalPath } from '../shared.js';
-import { errorState } from '../errors.js';
-import { button, emptyState, note, pageHeader, skeleton, toast } from '../ui.js';
+import { fmtBytes, fmtTime } from '../shared.js';
+import { renderFileShelf } from './fileShelf.js';
 
-interface WordItem {
-  name: string;
-  title?: string;
-  ext?: string;
-  path: string;
-  fullPath?: string;
-  size?: number;
-  mtime?: number;
-}
-
-interface WordShelfPayload {
-  ok?: boolean;
-  dir?: string;
-  items?: WordItem[];
-}
-
-/** Word 书架：列出知识库根目录 文本/ 下全部文档，点击跳转到系统默认软件打开。 */
+/** 文档书架：列出知识库根目录 文本/ 下全部文档，支持单删与批量删除（删除前备份）。 */
 export async function renderWordShelf(host: HTMLElement, opts?: { embedded?: boolean }): Promise<void> {
-  const root = el('div');
-  const refreshBtn = button('刷新', 'ghost', () => void load(true));
-  if (!opts?.embedded) {
-    root.appendChild(
-      pageHeader('文档书架', '收着单发的 Word / PDF / TXT 等文档；点一张卡片就用系统默认软件打开', [refreshBtn]),
-    );
-  }
-  const body = el('div');
-  root.appendChild(body);
-  host.replaceChildren(root);
-
-  const load = async (showSkeleton: boolean): Promise<void> => {
-    if (showSkeleton) body.replaceChildren(skeleton('list', 4));
-    const r = await api<WordShelfPayload>('/v1/admin/consciousness/kb/word');
-    if (!root.isConnected) return;
-    if (!r.ok) {
-      body.replaceChildren(errorState(r, () => void load(true)));
-      return;
-    }
-    paint(r.data || {});
-  };
-
-  const paint = (data: WordShelfPayload): void => {
-    body.replaceChildren();
-    const items = Array.isArray(data.items) ? data.items : [];
-    const dirText = data.dir ? `存放目录：${data.dir}` : '存放目录：文本/';
-    body.appendChild(
-      note(`${dirText}。聊天里单发 .docx/.doc/.rtf/.wps/.pdf/.txt 文档附件会自动存进这里；点击卡片由系统默认软件打开，管理端不内嵌预览。`),
-    );
-    const box = el('div', { class: 'card', style: 'margin-top:12px' });
-    const head = el('div', {
-      class: 'row',
-      style: 'justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:10px',
-    });
-    head.appendChild(el('h3', { style: 'margin:0;font-size:14px' }, esc(`书架里的文档（${items.length} 个）`)));
-    if (opts?.embedded) head.appendChild(refreshBtn);
-    box.appendChild(head);
-
-    if (!items.length) {
-      box.appendChild(
-        emptyState('书架还是空的。给 agent 发一份 Word / PDF / TXT 等文档附件（不附文字），会自动存进这里。'),
-      );
-      body.appendChild(box);
-      return;
-    }
-
-    const grid = el('div', { class: 'html-shelf-grid' });
-    for (const it of items) {
-      const titleText = it.title || it.name.replace(/\.[^.]+$/, '');
-      const openTarget = it.fullPath || it.path;
-      const open = async (): Promise<void> => {
-        const ok = await openLocalPath(openTarget);
-        if (!ok) toast('没能用默认软件打开这个文件，请检查系统关联或文件是否存在', { error: true });
-      };
-      const item = el('button', {
-        type: 'button',
-        class: 'html-shelf-card',
-        title: `用默认软件打开：${it.name}`,
-        style: 'text-align:left;color:inherit;font:inherit;cursor:pointer',
-      });
-      item.appendChild(el('div', { class: 'html-shelf-title' }, esc(titleText)));
-      const meta = [it.ext ? it.ext.toUpperCase() : '', fmtBytes(it.size), it.mtime ? fmtTime(it.mtime) : '']
-        .filter(Boolean)
-        .join(' · ');
-      item.appendChild(el('div', { class: 'html-shelf-meta' }, esc(meta)));
-      item.appendChild(el('div', { class: 'html-shelf-meta mono' }, esc(it.path)));
-      item.addEventListener('click', () => void open());
-      grid.appendChild(item);
-    }
-    box.appendChild(grid);
-    body.appendChild(box);
-  };
-
-  await load(true);
+  await renderFileShelf(host, {
+    embedded: opts?.embedded,
+    endpoint: '/v1/admin/consciousness/kb/word',
+    deleteEndpoint: '/v1/admin/consciousness/kb/word/delete',
+    pageTitle: '文档书架',
+    pageSub: '收着单发的 Word / PDF / TXT 等文档；点一张卡片就用系统默认软件打开',
+    storageLabel: '文本/',
+    itemLabel: '文档',
+    emptyText: '书架还是空的。给 agent 发一份 Word / PDF / TXT 等文档附件（不附文字），会自动存进这里。',
+    noteText: (dirText) =>
+      `${dirText}。聊天里单发 .docx/.doc/.rtf/.wps/.pdf/.txt 文档附件会自动存进这里；点击卡片由系统默认软件打开，管理端不内嵌预览；删除前会先备份到 .backups/。`,
+    deleteOneConfirm: (_it, title) => ({
+      title: `删除「${title}」？`,
+      body: '会从文档书架删掉这个文件；删除前会先备份到 文本/.backups/，可找回。',
+    }),
+    deleteManyConfirm: (count) => ({
+      title: `删除所选 ${count} 个文档？`,
+      body: '会从文档书架删掉所选文件；删除前都会备份到 文本/.backups/，可找回。',
+    }),
+    titleOf: (it) => it.title || it.name.replace(/\.[^.]+$/, ''),
+    metaOf: (it) =>
+      [it.ext ? it.ext.toUpperCase() : '', fmtBytes(it.size), it.mtime ? fmtTime(it.mtime) : ''].filter(Boolean).join(' · '),
+  });
 }

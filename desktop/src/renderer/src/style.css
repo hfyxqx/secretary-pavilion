@@ -3235,3 +3235,30 @@ button.btn.sm.ghost {
   font-size: 16px;
   opacity: 0.5;
 }
+
+/* 三书架：单个删除/批量选择状态与卡片按钮 */
+.html-shelf-card {
+  position: relative;
+  cursor: pointer;
+}
+.html-shelf-card.selected,
+.skill-card.selected,
+.list-item.selected {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 2px var(--accent-soft, rgba(45, 110, 120, 0.18));
+}
+.html-shelf-card-top {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  min-width: 0;
+}
+.html-shelf-select,
+.skill-select-box {
+  width: 16px;
+  height: 16px;
+  flex: 0 0 auto;
+  margin-top: 1px;
+  accent-color: var(--accent);
+  cursor: pointer;
+}

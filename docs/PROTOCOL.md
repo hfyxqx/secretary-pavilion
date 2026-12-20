@@ -220,6 +220,9 @@
 | `POST /v1/admin/migration/apply` | 按计划应用迁移 `{planId, ids}`（技能条目整份复制进 skill 书架） |
 | `GET /v1/admin/skills` | Skill 书架列表（技能、已接入端、传送记录） |
 | `POST /v1/admin/skills/import` | 手动导入技能 zip `{filename, dataBase64, overwrite?}`（路径安全校验、过滤密钥/垃圾文件、同名 409，覆盖先备份 `.backups/`） |
+| `POST /v1/admin/skills/delete` | 批量删除技能 `{names}`（先备份到 `.backups/`、清元数据并取消未送达传送；返回 deleted/failed） |
+| `POST /v1/admin/consciousness/kb/html/delete` | 批量删除 HTML 书架文件 `{names}`（先备份到 `40-知识/html书架/.backups/`；同名 `.md` 一起删并自动重建索引；拒绝越界路径） |
+| `POST /v1/admin/consciousness/kb/word/delete` | 批量删除文档书架文件 `{names}`（先备份到 `文本/.backups/`；拒绝越界路径） |
 | `GET /v1/admin/embedding/status` | 内置/远端嵌入模型与运行态状态 |
 | `POST /v1/admin/embedding/install` | 触发内置嵌入模型下载安装 `{model?}` |
 | `POST /v1/admin/skills/deliver` | 把书架技能排给某个已接入端传送 `{skill, end}`（目标为已连接 MCP 手时直接经 `install_skill` 送达） |

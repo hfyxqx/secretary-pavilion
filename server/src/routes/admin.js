@@ -814,6 +814,28 @@ export async function adminRoutes(req, res, url) {
     sendJSON(res, 200, { ok: true, ...out });
     return true;
   }
+  if (url.pathname === '/v1/admin/consciousness/kb/html/delete' && req.method === 'POST') {
+    const body = await readJSON(req).catch(() => ({}));
+    const names = Array.isArray(body.names) ? body.names.map((n) => String(n || '')).slice(0, 500) : [];
+    if (!names.length) {
+      sendError(res, 400, '缺少要删除的文件', 'invalid_request_error');
+      return true;
+    }
+    const kbHtml = await import('../kbHtml.js');
+    sendJSON(res, 200, await kbHtml.deleteHtmlShelfItems(names));
+    return true;
+  }
+  if (url.pathname === '/v1/admin/consciousness/kb/word/delete' && req.method === 'POST') {
+    const body = await readJSON(req).catch(() => ({}));
+    const names = Array.isArray(body.names) ? body.names.map((n) => String(n || '')).slice(0, 500) : [];
+    if (!names.length) {
+      sendError(res, 400, '缺少要删除的文件', 'invalid_request_error');
+      return true;
+    }
+    const kbWord = await import('../kbWord.js');
+    sendJSON(res, 200, await kbWord.deleteWordShelfItems(names));
+    return true;
+  }
   if (url.pathname === '/v1/admin/consciousness/kb/file' && req.method === 'GET') {
     const p = url.searchParams.get('path') || '';
     const out = await builtinEngine.kbRead(p);

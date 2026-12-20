@@ -284,3 +284,42 @@ export async function listWordShelf() {
   out.sort((a, b) => b.mtime - a.mtime || a.name.localeCompare(b.name, 'zh'));
   return { dir, items: out };
 }
+
+/** 批量删除文档书架条目（先备份到 文本/.backups/）。 */
+export async function deleteWordShelfItems(names = []) {
+  const dir = path.resolve(wordShelfDir());
+  const rootLower = process.platform === 'win32' ? dir.toLowerCase() : dir;
+  const stamp = new Date().toISOString().replace(/[:.]/g, '-');
+  const deleted = [];
+  const failed = [];
+  const list = Array.isArray(names) ? names.slice(0, 500) : [];
+  for (let i = 0; i < list.length; i += 1) {
+    const raw = list[i];
+    try {
+      let rel = String(raw || '').trim().split(String.fromCharCode(92)).join('/');
+      const prefix = WORD_SHELF_SUBDIR + '/';
+      if (rel.startsWith(prefix)) rel = rel.slice(prefix.length);
+      if (!rel || rel.startsWith('/') || rel.split('/').some((seg) => !seg || seg === '.' || seg === '..')) {
+        throw new Error('文件路径非法');
+      }
+      const abs = path.resolve(dir, ...rel.split('/'));
+      const check = process.platform === 'win32' ? abs.toLowerCase() : abs;
+      if (!check.startsWith(rootLower + path.sep)) throw new Error('文件路径越界');
+      const st = await fs.stat(abs).catch(() => null);
+      if (!st || !st.isFile()) throw new Error('文件不存在');
+      if (!WORD_EXT_RE.test(abs)) throw new Error('不支持删除该类型文件');
+      const backupDir = path.join(dir, '.backups');
+      await ensureDir(backupDir);
+      const base = path.basename(abs);
+      const backupName = base + '.' + stamp + '-' + i;
+      await fs.copyFile(abs, path.join(backupDir, backupName));
+      const backup = WORD_SHELF_SUBDIR + '/.backups/' + backupName;
+      await fs.unlink(abs);
+      deleted.push({ name: rel, backup });
+    } catch (e) {
+      failed.push({ name: String(raw ?? ''), error: e && e.message ? e.message : String(e) });
+    }
+  }
+  return { ok: failed.length === 0 || deleted.length > 0, deleted, failed };
+}
+
