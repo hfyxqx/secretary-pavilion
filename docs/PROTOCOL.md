@@ -226,7 +226,7 @@
 | `POST /v1/admin/skills/translate` | 翻译技能简介 `{text, target:"zh"|"en"}`（调默认主 API，只返回译文，≤8000 字） |
 | `POST /v1/admin/consciousness/kb/html/delete` | 批量删除 HTML 书架文件 `{names}`（先备份到 `40-知识/html书架/.backups/`；同名 `.md` 一起删并自动重建索引；拒绝越界路径） |
 | `POST /v1/admin/consciousness/kb/html/upload` | 本地上传 HTML 到 HTML 书架 `{files:[{filename,dataBase64}]}`（与单发入库同逻辑：按 `<title>` 命名、同名先备份旧版、抽 `.md` 建索引；仅 `.html/.htm`，单个≤50MB） |
-| `POST /v1/admin/consciousness/kb/html/export` | 批量导出 HTML 书架文件 `{names}` → 原格式文件列表 `{files:[{path, size, dataBase64}]}`（连同存在的同名 `.md`；越界路径忽略） |
+| `POST /v1/admin/consciousness/kb/html/export` | 批量导出 HTML 书架文件 `{names}` → 原格式文件列表 `{files:[{path, size, dataBase64}]}`（只导 `.html` 本身，不连带 `.md`；越界路径忽略） |
 | `POST /v1/admin/consciousness/kb/word/delete` | 批量删除文档书架文件 `{names}`（先备份到 `文本/.backups/`；拒绝越界路径） |
 | `POST /v1/admin/consciousness/kb/word/upload` | 本地上传文档到文档书架 `{files:[{filename,dataBase64}]}`（按原文件名入库、同名先备份旧版；仅 `.docx/.doc/.rtf/.wps/.pdf/.txt`，单个≤50MB） |
 | `POST /v1/admin/consciousness/kb/word/export` | 批量导出文档书架文件 `{names}` → 原格式文件列表 `{files:[{path, size, dataBase64}]}`（按相对路径保留，越界路径忽略） |

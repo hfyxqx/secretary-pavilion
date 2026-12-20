@@ -529,7 +529,7 @@ export async function uploadHtmlShelfFiles(files = []) {
 
 /** 把所选 HTML 书架条目（连同存在的同名 .md 讲解稿）打成 zip 供另存导出。 */
 
-/** 把所选 HTML 书架条目（连同存在的同名 .md 讲解稿）按原格式读出，供另存导出。 */
+/** 把所选 HTML 书架条目按原格式（只导 .html 本身）读出，供另存导出。 */
 export async function exportHtmlShelfFiles(names = []) {
   const dir = path.resolve(htmlKnowledgeDir());
   const rootLower = process.platform === 'win32' ? dir.toLowerCase() : dir;
@@ -552,13 +552,6 @@ export async function exportHtmlShelfFiles(names = []) {
         const data = await fs.readFile(abs);
         files.push({ path: rel, size: data.length, dataBase64: data.toString('base64') });
         seen.add(rel);
-      }
-      const mdRel = rel.replace(/[.]html?$/i, '.md');
-      const mdAbs = path.resolve(dir, ...mdRel.split('/'));
-      if (!seen.has(mdRel) && (await fs.stat(mdAbs).then((s) => s.isFile()).catch(() => false))) {
-        const data = await fs.readFile(mdAbs);
-        files.push({ path: mdRel, size: data.length, dataBase64: data.toString('base64') });
-        seen.add(mdRel);
       }
     } catch {
       // skip bad entry

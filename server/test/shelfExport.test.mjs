@@ -43,7 +43,7 @@ function jsonOf(res) {
   return JSON.parse(Buffer.concat(res.chunks).toString('utf8'));
 }
 
-test('HTML/文档书架批量导出：返回原格式文件列表（HTML 连带 .md），越界路径忽略', async () => {
+test('HTML/文档书架批量导出：只返回原格式文件列表（HTML 不连带 .md），越界路径忽略', async () => {
   await loadTempConfig(dataDir);
   const { ensureSkeleton } = await import('../src/consciousness/bootstrap.js');
   await ensureSkeleton();
@@ -59,13 +59,12 @@ test('HTML/文档书架批量导出：返回原格式文件列表（HTML 连带 
 
   const htmlOut = await kbHtml.exportHtmlShelfFiles(['40-知识/html书架/E.html', '../../evil.html']);
   assert.ok(htmlOut);
-  assert.equal(htmlOut.count, 2);
+  assert.equal(htmlOut.count, 1);
   const htmlMap = Object.fromEntries(
     htmlOut.files.map((f) => [f.path, Buffer.from(f.dataBase64, 'base64').toString('utf8')]),
   );
-  assert.deepEqual(Object.keys(htmlMap).sort(), ['E.html', 'E.md']);
+  assert.deepEqual(Object.keys(htmlMap).sort(), ['E.html']);
   assert.equal(htmlMap['E.html'], '<html>e</html>');
-  assert.equal(htmlMap['E.md'], '# e');
 
   const wordDir = kbWord.wordShelfDir();
   fs.mkdirSync(wordDir, { recursive: true });
