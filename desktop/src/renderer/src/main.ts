@@ -117,10 +117,10 @@ function navigate(key: PageKey, opts?: PageOpts, navOrigin?: NavOrigin): void {
 //   new CustomEvent('secretary-pavilion:navigate', { detail: { page: 'memory', file: 'USER.md' } })
 // )
 window.addEventListener('secretary-pavilion:navigate', (e) => {
-  const detail = (e as CustomEvent).detail as { page?: unknown; file?: string; sessionId?: string } | null;
+  const detail = (e as CustomEvent).detail as { page?: unknown; file?: string; sessionId?: string; shelf?: string } | null;
   // 派发方把 page 当普通 string 用，拼错时静默忽略：不改 current、不清空 #main。
   if (!detail || !isPageKey(detail.page)) return;
-  go(detail.page, { file: detail.file, sessionId: detail.sessionId });
+  go(detail.page, { file: detail.file, sessionId: detail.sessionId, shelf: detail.shelf });
 });
 
 async function boot(autoTokenTried = false, pending?: { page?: string; testbench?: boolean }): Promise<void> {

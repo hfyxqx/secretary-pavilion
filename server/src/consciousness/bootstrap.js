@@ -34,7 +34,8 @@ export const KB_RULES = {
 | 20-对话/ | 代理（唯一网关 kbGateway） | 会话归档导出，自动 |
 | 50-派生/Synthesis/ | 代理主题派生任务 | 自动，每轮限 2 页 |
 | 10-素材/技能书架/ | 管理端 | 技能 zip 导入/删除，自动（删除前备份） |
-| 40-知识/html知识点/ | 代理（聊天入口拦截） | 单发 .html 附件自动入库，同名覆盖前备份 |
+| 40-知识/html书架/ | 代理（聊天入口拦截） | 单发 .html 附件自动入库；带标准 #sp-xl-md 载荷时同步抽出同名 .md 入索引；同名覆盖前备份 |
+| 文本/ | 代理（聊天入口拦截） | 单发 Word/PDF 等文档附件自动入库，同名覆盖前备份 |
 | 40-知识/智能体学习/ | 代理 / 人 | 学习记录笔记，手工或经确认写入 |
 | 10-素材/ 30-背景/ 40-知识/ 60-文献（其余位置） | 人（Obsidian / 编辑器） | 手工沉淀；代理不直写 |
 | 00-规则/ | 人 | 规则变更唯一入口 |
@@ -53,7 +54,8 @@ export const KB_RULES = {
 | 归档会话缺 md 且从未导出 | 补漏导出 |
 | md 只剩 frontmatter | 删除（prune） |
 | 索引块指向已删会话 | 去尸 + 清孤儿向量 |
-| 客户端单发 .html 附件（无文字） | 不入会话、不调模型；存入 40-知识/html知识点/（同名先备份） |
+| 客户端单发 .html 附件（无文字） | 不入会话、不调模型；存入 40-知识/html书架/（同名先备份）；内嵌 #sp-xl-md 时抽出同名 .md 并触发索引 |
+| 客户端单发 Word/PDF 等文档附件（无文字） | 不入会话、不调模型；存入 文本/（同名先备份） |
 | 每日 23:15 | 知识库六步维护 + 结构 lint（只报告） |
 | 每日 08:30 | 健康巡检（只读，仅出报告） |
 | 每周日 22:00 | 画像回顾（USER.md 候选） |
@@ -71,9 +73,14 @@ export const KB_RULES = {
 ## 50-派生 派生页
 - 路径：Synthesis/<主题>.md；frontmatter：uid、type: derived、source: derived、sources（逗号分隔的源 uid）、needs_review。
 
-## 40-知识/html知识点 自动入库
+## 40-知识/html书架 自动入库
 - 文件名取 HTML 的 <title>（清洗非法字符）；没有 title 用附件原名；再没有用时间戳；扩展名 .html。
-- 同名覆盖，覆盖前旧版备份到 40-知识/html知识点/.backups/。
+- 同名覆盖，覆盖前旧版备份到 40-知识/html书架/.backups/。
+- 若 HTML 内嵌标准双版本载荷 <script type="application/json" id="sp-xl-md">（title + 双版本 markdown），同步抽出同名 .md（带 uid frontmatter，旧版先备份到 .backups/）并自动进入知识索引。
+
+## 文本 自动入库
+- 支持 .docx/.doc/.rtf/.wps/.pdf/.txt；文件名用附件原名（清洗非法字符），没有原名用时间戳。
+- 同名覆盖，覆盖前旧版备份到 文本/.backups/。
 
 ## 通用约束
 - 经网关写入的 md 必带 uid；注册表以文件内 uid 为准，不一致时按文件校正。
@@ -87,7 +94,8 @@ export const KB_RULES = {
 | 10-素材 | 外部投递入口，先落这里再归置；技能书架/ 放 Skill 书架的 zip 技能包与元数据 | 否 | 人投放，人工确认后转正；技能书架/ 由管理端维护 | 未归置的原始素材；技能书架/ 不自动清理 |
 | 20-对话 | 已归档会话的全量 md，扁平存放 | 是 | 代理会话整理 | 只放已归档；主会话/保护端不导出；不存 jsonl |
 | 30-背景 | 关于「人」的档案（理解用户、他人、关系网） | 否 | 人 / 周日画像回顾 | 学习笔记先进 Inbox/，审后转正 |
-| 40-知识 | 学科知识，成篇笔记；智能体学习/ 放用户让智能体学习后记录的知识；html知识点/ 放 HTML 教学文件 | 否 | 人 / 人工确认后的代理提炼；智能体学习/ 由智能体记录；html知识点/ 由代理自动入库 | 成篇、可独立阅读；碎片放 50-派生 |
+| 40-知识 | 学科知识，成篇笔记；智能体学习/ 放用户让智能体学习后记录的知识；html书架/ 放 HTML 教学文件 | 否 | 人 / 人工确认后的代理提炼；智能体学习/ 由智能体记录；html书架/ 由代理自动入库 | 成篇、可独立阅读；碎片放 50-派生 |
+| 文本 | Word/PDF 等文档书架文件（.docx/.doc/.rtf/.wps/.pdf/.txt） | 否 | 代理单发附件自动入库；人工可整理 | 文档原件；笔记与知识正文放 40-知识 |
 | 50-派生 | 跨素材综合出的结论页，分子目录 | 是 | 代理主题派生 + 人工审 | Synthesis/ 跨素材；Memory/ 对话沉淀（预留） |
 | 60-文献 | 论文提炼，概念层解析 | 否 | 人 / 代理提炼后人工确认 | 外部文献的二次加工，不搬原文 |
 | 70-系统 | 注册表/事件/日志/健康/报告/空 Vectors | 是 | 脚本 | 一切可重建，永不作唯一数据源 |
@@ -142,8 +150,8 @@ export const KB_RULES = {
 - 关联：00-规则/触发.md（画像回顾）
 `,
   '40-知识/README.md': `# 40-知识
-- 放什么：学科知识，成篇笔记；智能体学习/ 放用户让智能体学习后记录的知识；html知识点/ 放 HTML 教学文件（聊天里单发 .html 附件自动入库）
-- 谁能写：人；代理提炼稿经人工确认后转入；智能体学习/ 可由智能体记录；html知识点/ 由代理自动写入
+- 放什么：学科知识，成篇笔记；智能体学习/ 放用户让智能体学习后记录的知识；html书架/ 放 HTML 教学文件（聊天里单发 .html 附件自动入库）
+- 谁能写：人；代理提炼稿经人工确认后转入；智能体学习/ 可由智能体记录；html书架/ 由代理自动写入
 - 完整规则：见 00-规则/分区规则.md
 - 关联：00-规则/synthesis-rules.md（碎片综合到 50-派生）
 `,
@@ -178,11 +186,38 @@ const LAYER_RENAME_ORDER = [
   ['45-派生', '50-派生'],
   ['90-系统', '70-系统'],
 ];
-const LEGACY_LAYER_NAME_RE = /(45-派生|50-文献|90-系统)/g;
-const LAYER_NAME_MAP = { '45-派生': '50-派生', '50-文献': '60-文献', '90-系统': '70-系统' };
+const LEGACY_LAYER_NAME_RE = /(45-派生|50-文献|90-系统|html知识点)/g;
+const LAYER_NAME_MAP = { '45-派生': '50-派生', '50-文献': '60-文献', '90-系统': '70-系统', html知识点: 'html书架' };
 
 function rewriteLegacyLayerNames(text) {
   return String(text ?? '').replace(LEGACY_LAYER_NAME_RE, (m) => LAYER_NAME_MAP[m]);
+}
+
+/** 目标目录已存在时递归合并；同名文件不覆盖，旧文件转到目标 .backups/ 留底。 */
+async function mergeDirInto(src, dst) {
+  await ensureDir(dst);
+  const entries = await fs.readdir(src, { withFileTypes: true }).catch(() => []);
+  for (const ent of entries) {
+    const s = path.join(src, ent.name);
+    const d = path.join(dst, ent.name);
+    const dOk = await fs.stat(d).then(() => true).catch(() => false);
+    if (!dOk) {
+      try {
+        await fs.rename(s, d);
+      } catch {
+        await fs.cp(s, d, { recursive: true });
+        await fs.rm(s, { recursive: true, force: true });
+      }
+    } else if (ent.isDirectory()) {
+      await mergeDirInto(s, d);
+    } else {
+      const backupDir = path.join(dst, '.backups');
+      await ensureDir(backupDir);
+      const stamp = new Date().toISOString().replace(/[:.]/g, '-');
+      await fs.rename(s, path.join(backupDir, `migrated-${stamp}-${ent.name}`)).catch(() => {});
+    }
+  }
+  await fs.rm(src, { recursive: true, force: true }).catch(() => {});
 }
 
 /**
@@ -205,6 +240,23 @@ export async function migrateLegacyVaultLayout(vaultDir) {
       await fs.rm(src, { recursive: true, force: true });
     }
     renamed.push(`${from}→${to}`);
+  }
+  const oldHtmlDir = path.join(vaultDir, '40-知识', 'html知识点');
+  const newHtmlDir = path.join(vaultDir, '40-知识', 'html书架');
+  const oldHtmlOk = await fs.stat(oldHtmlDir).then((st) => st.isDirectory()).catch(() => false);
+  if (oldHtmlOk) {
+    const newHtmlOk = await fs.stat(newHtmlDir).then(() => true).catch(() => false);
+    if (!newHtmlOk) {
+      try {
+        await fs.rename(oldHtmlDir, newHtmlDir);
+      } catch {
+        await fs.cp(oldHtmlDir, newHtmlDir, { recursive: true });
+        await fs.rm(oldHtmlDir, { recursive: true, force: true });
+      }
+    } else {
+      await mergeDirInto(oldHtmlDir, newHtmlDir);
+    }
+    renamed.push('40-知识/html知识点→40-知识/html书架');
   }
   const touched = [];
   const rewriteFile = async (rel, fn) => {
@@ -293,13 +345,14 @@ export async function ensureSkeleton() {
   await ensureDir(vaultDir);
   await migrateLegacyVaultLayout(vaultDir);
   for (const layer of store.KB_LAYERS) await ensureDir(path.join(vaultDir, layer));
-  // 分区子目录（30 的 Inbox、50 的 Synthesis/Memory，以及技能书架 / 智能体学习 / html知识点）
+  // 分区子目录（30 的 Inbox、50 的 Synthesis/Memory，以及技能书架 / 智能体学习 / html书架 / 文本）
   await ensureDir(path.join(vaultDir, '30-背景', 'Inbox'));
   await ensureDir(path.join(vaultDir, '50-派生', 'Synthesis'));
   await ensureDir(path.join(vaultDir, '50-派生', 'Memory'));
   await ensureDir(path.join(vaultDir, '10-素材', '技能书架'));
   await ensureDir(path.join(vaultDir, '40-知识', '智能体学习'));
-  await ensureDir(path.join(vaultDir, '40-知识', 'html知识点'));
+  await ensureDir(path.join(vaultDir, '40-知识', 'html书架'));
+  await ensureDir(path.join(vaultDir, '文本'));
   const systemDir = path.join(vaultDir, '70-系统');
   const systemSubdirs = ['Registry', 'Events', 'Health', 'Logs/components', 'Logs/llm', 'Logs/failed', 'Vectors', 'reports'];
   for (const sub of systemSubdirs) await ensureDir(path.join(systemDir, sub));

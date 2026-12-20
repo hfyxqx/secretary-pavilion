@@ -46,7 +46,7 @@ export async function lintStructure() {
   const rootEntries = await fs.readdir(root, { withFileTypes: true }).catch(() => []);
   for (const ent of rootEntries) {
     if (ent.name.startsWith('.')) continue;
-    if (!store.KB_LAYERS.includes(ent.name)) findings.L3.push(ent.name);
+    if (!store.KB_LAYERS.includes(ent.name) && ent.name !== '文本') findings.L3.push(ent.name);
   }
   for (const layer of store.KB_LAYERS) {
     if ((await vault.listMd(path.join(root, layer))).length === 0) findings.L4.push(layer);

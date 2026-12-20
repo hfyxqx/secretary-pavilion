@@ -81,14 +81,14 @@ test('storeHtmlAttachments：按 <title> 命名、同名覆盖旧版备份到 .b
   const v2 = HTML.replace('动物细胞呼吸', '第二轮补充');
   const s2 = await kb.storeHtmlAttachments([{ filename: 'x.html', html: v2 }]);
   assert.equal(s2[0].replaced, true);
-  assert.match(s2[0].backup, /^40-知识\/html知识点\/\.backups\//);
+  assert.match(s2[0].backup, /^40-知识\/html书架\/\.backups\//);
   assert.equal(fs.readFileSync(full, 'utf8'), v2);
   const bk = path.join(kb.htmlKnowledgeDir(), '.backups', path.basename(s2[0].backup));
   assert.equal(fs.readFileSync(bk, 'utf8'), HTML, '旧版应备份留底');
 
   const s3 = await kb.storeHtmlAttachments([{ filename: '无标题课程.html', html: '<html><body><p>hi</p></body></html>' }]);
   assert.equal(s3[0].name, '无标题课程.html');
-  assert.equal(kb.formatHtmlStoredReply(s3), '已收到文件并存入知识库：40-知识/html知识点/无标题课程.html');
+  assert.equal(kb.formatHtmlStoredReply(s3), '已收到文件并存入知识库：40-知识/html书架/无标题课程.html');
 });
 
 test('handleChat：单发 HTML 附件不调上游模型、不入会话，自动回执（流式/非流式）', async () => {
@@ -132,7 +132,7 @@ test('handleChat：单发 HTML 附件不调上游模型、不入会话，自动�
     assert.equal(mock.calls.length, 0, '单发 HTML 时不得请求上游模型');
     assert.equal(r1.status, 200);
     const j = JSON.parse(r1.body);
-    assert.match(j.choices[0].message.content, /^已收到文件并存入知识库：40-知识\/html知识点\/第一课\.html/);
+    assert.match(j.choices[0].message.content, /^已收到文件并存入知识库：40-知识\/html书架\/第一课\.html/);
     assert.equal(fs.readFileSync(path.join(kb.htmlKnowledgeDir(), '第一课.html'), 'utf8').includes('正文'), true);
     assert.equal((await store.listSessions()).length, 0, '单发 HTML 不应创建会话');
 
@@ -140,7 +140,7 @@ test('handleChat：单发 HTML 附件不调上游模型、不入会话，自动�
     const r2 = fakeRes();
     await handleChat({ method: 'POST', headers: {} }, r2, body(true, '第二课'));
     assert.equal(mock.calls.length, 0);
-    assert.match(r2.body, /"content":"已收到文件并存入知识库：40-知识\/html知识点\/第二课\.html"/);
+    assert.match(r2.body, /"content":"已收到文件并存入知识库：40-知识\/html书架\/第二课\.html"/);
     assert.match(r2.body, /"finish_reason":"stop"/);
     assert.ok(r2.body.trim().endsWith('data: [DONE]'));
     assert.equal(fs.existsSync(path.join(kb.htmlKnowledgeDir(), '第二课.html')), true);
@@ -213,4 +213,63 @@ test('通用附件占位块：XML/方括号描述按结构识别，不绑定具�
   });
   assert.equal(resolved.length, 1);
   assert.match(resolved[0].html, /<title>课程<\/title>/);
+});
+
+test('标准讲解 HTML：单发入库时抽出双版本 Markdown 为同名 .md 并自动进入索引', async () => {
+  await setup();
+  const kb = await import('../src/kbHtml.js');
+  const mdPayload = '# 面积\n\n## 白话科普版\n\n### 第 1 块 · 面积是什么\n\n就是铺了多少块。\n\n## 严谨版\n\n### 第 1 块 · 面积是什么\n\n平面有界集合的勒贝格测度。';
+  const html = `<!doctype html><html><head><title>面积</title><script type="application/json" id="sp-xl-md">${JSON.stringify({ title: '面积', markdown: mdPayload })}</script></head><body><section class="blk" id="blk-1" data-title="面积是什么"></section></body></html>`;
+  const s1 = await kb.storeHtmlAttachments([{ filename: 'x.html', html }]);
+  assert.equal(s1[0].name, '面积.html');
+  assert.equal(s1[0].mdRelPath, '40-知识/html书架/面积.md');
+  const mdFull = path.join(kb.htmlKnowledgeDir(), '面积.md');
+  const md1 = fs.readFileSync(mdFull, 'utf8');
+  assert.match(md1, /^---\nuid: obj_[0-9a-f]+/);
+  assert.match(md1, /source: html-explainer/);
+  assert.match(md1, /html: 40-知识\/html书架\/面积\.html/);
+  assert.ok(md1.includes('## 白话科普版'));
+  assert.ok(md1.includes('## 严谨版'));
+  assert.ok(md1.includes('平面有界集合的勒贝格测度'));
+  const reply = kb.formatHtmlStoredReply(s1);
+  assert.ok(reply.includes('已收到文件并存入知识库：40-知识/html书架/面积.html'));
+  assert.ok(reply.includes('已提取 Markdown 并存入知识库：40-知识/html书架/面积.md'));
+
+  // 覆盖时保留原 uid，旧 md 备份到 .backups
+  const mdPayload2 = mdPayload.replace('铺了多少块', '铺了多少个面积单位');
+  const html2 = html.replace(JSON.stringify({ title: '面积', markdown: mdPayload }), JSON.stringify({ title: '面积', markdown: mdPayload2 }));
+  const s2 = await kb.storeHtmlAttachments([{ filename: 'x.html', html: html2 }]);
+  assert.equal(s2[0].replaced, true);
+  assert.match(s2[0].mdBackup, /^40-知识\/html书架\/\.backups\//);
+  const md2 = fs.readFileSync(mdFull, 'utf8');
+  const uid1 = /^uid:\s*(\S+)/m.exec(md1)[1];
+  const uid2 = /^uid:\s*(\S+)/m.exec(md2)[1];
+  assert.equal(uid2, uid1, '同名覆盖应保留原 uid');
+  assert.ok(md2.includes('铺了多少个面积单位'));
+  assert.ok(fs.readFileSync(path.join(kb.htmlKnowledgeDir(), '.backups', path.basename(s2[0].mdBackup)), 'utf8').includes('铺了多少块'));
+
+  // Markdown 是知识库索引源
+  const sources = await import('../src/consciousness/indexSources.js');
+  const docs = await sources.collectKbDocs({});
+  assert.ok(docs.some((d) => d.path === 'kb:40-知识/html书架/面积.md' && d.source === 'kb'), '抽出的 md 应进入知识索引源');
+  const idx = await import('../src/consciousness/indexRebuild.js');
+  await idx.rebuildIndex({ reason: 'test-html-md' });
+  const db = await import('../src/consciousness/db.js');
+  const row = db.getDb().prepare("SELECT path FROM memory_index_sources WHERE path = ?").get('kb:40-知识/html书架/面积.md');
+  assert.ok(row, '索引应包含 html 书架抽出的 Markdown');
+
+  // 流式临时文件路径同样能抽出 Markdown
+  const tmpDir = path.join(dataDir, 'stream-html');
+  fs.mkdirSync(tmpDir, { recursive: true });
+  const tmp = path.join(tmpDir, 'streaming.html');
+  fs.writeFileSync(tmp, html.replace(/面积/g, '流式面积'));
+  const sTemp = await kb.storeHtmlAttachments([{ filename: 'streaming.html', tempPath: tmp }]);
+  assert.equal(sTemp[0].mdRelPath, '40-知识/html书架/流式面积.md');
+  assert.ok(fs.readFileSync(path.join(kb.htmlKnowledgeDir(), '流式面积.md'), 'utf8').includes('## 严谨版'));
+  assert.equal(fs.existsSync(tmp), false, '临时 HTML 应已移动到书架');
+
+  // 没有标准载荷的旧 HTML 不产出 md，回执保持原样
+  const old = await kb.storeHtmlAttachments([{ filename: '旧.html', html: '<html><head><title>旧</title></head><body>hi</body></html>' }]);
+  assert.equal(old[0].mdRelPath, '');
+  assert.equal(kb.formatHtmlStoredReply(old), '已收到文件并存入知识库：40-知识/html书架/旧.html');
 });

@@ -420,7 +420,7 @@ export async function renderMigrate(host: HTMLElement): Promise<void> {
     );
     if (skillCount) {
       const goShelf = button('去 Skill 书架看看', 'ghost', () => {
-        window.dispatchEvent(new CustomEvent('secretary-pavilion:navigate', { detail: { page: 'skills' } }));
+        window.dispatchEvent(new CustomEvent('secretary-pavilion:navigate', { detail: { page: 'shelves', shelf: 'skills' } }));
       });
       goShelf.style.marginTop = '10px';
       resultHost.appendChild(goShelf);

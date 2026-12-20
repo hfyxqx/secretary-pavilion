@@ -554,7 +554,8 @@ export async function refreshHandProbes() {
 }
 
 /** 第二波：按探测结果选择平台/适配器，让已连接桥接自行下载并启用远程助手。 */
-export async function pushHelper(endId, { writeConfig = false } = {}) {
+export async function pushHelper(endId, { writeConfig = false, authKey = '' } = {}) {
+  const helperAuthKey = String(authKey || '').trim();
   const id = safeId(endId);
   const entry = await ensureConnected(id);
   if (!entry) return { ok: false, error: `MCP 手未连接: ${id}` };
@@ -597,7 +598,7 @@ export async function pushHelper(endId, { writeConfig = false } = {}) {
   const call = await callMcpTool(
     id,
     'install_remote_helper',
-    { url, remoteHost, remotePort, localPort: mobilePort, hostname, adapter },
+    { url, remoteHost, remotePort, localPort: mobilePort, hostname, adapter, ...(helperAuthKey ? { authKey: helperAuthKey } : {}) },
     { timeoutMs: 120000 },
   );
   if (!call.ok) return call;

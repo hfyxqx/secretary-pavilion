@@ -84,6 +84,8 @@ interface BridgeGuide {
   files: Array<{ path: string; size: number }>;
   tutorial: string[];
   prompt: string;
+  standaloneAllowed?: boolean;
+  standalone?: boolean;
 }
 
 export const BRIDGE_TIP_TEXT =
@@ -121,6 +123,7 @@ export async function openBridgeGuide(end: EndBrief, { onDone }: { onDone?: () =
     return;
   }
   const g = r.data;
+  let current = g;
   const body = el('div');
   body.appendChild(el('div', { class: 'muted', style: 'font-size:12px;margin-bottom:6px' }, '在它所在设备装好桥接：按步骤做，或直接点「复制给它的提示词」发给它自己装。'));
   const ol = el('ol', { style: 'padding-left:18px;font-size:12.5px;line-height:1.8' });
@@ -130,11 +133,23 @@ export async function openBridgeGuide(end: EndBrief, { onDone }: { onDone?: () =
     ol.appendChild(li);
   }
   body.appendChild(ol);
+  const standaloneRow = el('label', { class: 'row', style: 'gap:6px;align-items:center;margin-top:10px;cursor:pointer' });
+  const standaloneBox = el('input', { type: 'checkbox' }) as HTMLInputElement;
+  standaloneBox.disabled = g.standaloneAllowed !== true;
+  standaloneBox.checked = g.standalone === true;
+  standaloneRow.appendChild(standaloneBox);
+  standaloneRow.appendChild(el('span', { style: 'font-size:12px' }, '关闭客户端后也保持连接（手动可选，仅代理与客户端在同一台设备时可用）'));
+  body.appendChild(standaloneRow);
+  const standaloneHint = el('div', { class: 'muted', style: 'font-size:11.5px;line-height:1.6;margin-top:2px' });
+  standaloneHint.textContent = g.standaloneAllowed
+    ? '默认随客户端启动/退出；勾选后会额外让 agent 配置后台常驻（不开客户端也能连）。'
+    : '默认随客户端启动/退出；仅代理与客户端在同一台设备时可开启“关闭客户端后也保持连接”。';
+  body.appendChild(standaloneHint);
   const row = el('div', { class: 'row', style: 'margin-top:10px;flex-wrap:wrap' });
   row.appendChild(button(`下载桥接压缩包（${g.bundleFilename}）`, 'ghost', () => void downloadBundle(g)));
   row.appendChild(
     button('复制给它的提示词', 'ghost', async () => {
-      const ok = await writeClipboard(g.prompt);
+      const ok = await writeClipboard(current.prompt);
       toast(ok ? `提示词已复制，可以直接发给 ${g.name}` : '复制失败', { error: !ok });
     }),
   );
@@ -151,6 +166,31 @@ export async function openBridgeGuide(end: EndBrief, { onDone }: { onDone?: () =
   promptArea.style.cssText = 'width:100%;margin-top:8px;font-family:monospace;font-size:11.5px';
   promptArea.value = g.prompt;
   body.appendChild(promptArea);
+  const applyGuide = (guide: BridgeGuide): void => {
+    current = guide;
+    ol.replaceChildren();
+    for (const step of guide.tutorial) {
+      const li = el('li');
+      li.textContent = step;
+      ol.appendChild(li);
+    }
+    promptArea.value = guide.prompt;
+  };
+  standaloneBox.addEventListener('change', async () => {
+    const want = standaloneBox.checked;
+    standaloneBox.disabled = true;
+    const sg = await api<BridgeGuide>(
+      `/v1/admin/mcp-hands/guide?endId=${encodeURIComponent(end.id)}&standalone=${want ? 1 : 0}`,
+    );
+    standaloneBox.disabled = !current.standaloneAllowed;
+    if (!sg.ok || !sg.data) {
+      standaloneBox.checked = !want;
+      toast(sg.error || '更新安装引导失败', { error: true });
+      return;
+    }
+    standaloneBox.checked = sg.data.standalone === true;
+    applyGuide(sg.data);
+  });
   const fill = await modal({ title: `为 ${g.name} 安装桥接`, body, confirmLabel: '好了，已装好桥接', cancelLabel: '关闭' });
   if (!fill) return;
   const act = await api('/v1/admin/mcp-hands/activate', 'POST', { endId: g.endId, url: g.suggestedUrl });

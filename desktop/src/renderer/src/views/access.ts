@@ -333,6 +333,9 @@ export async function renderAccessPage2(host: HTMLElement, opts?: { file?: strin
           row.appendChild(button('手机扫码登录', 'ghost', () => openTailscaleLoginQr(c.name || c.id, authUrl)));
           row.appendChild(button('电脑浏览器登录', 'ghost', () => window.open(authUrl, '_blank')));
           item.appendChild(row);
+          item.appendChild(
+            note('登录页打不开时：到「Agent 与工具」这个 agent 的卡片点「推送远程助手」，填 Tailscale 授权密钥重新推送即可免扫码登录。'),
+          );
         } else if (tm.state === 'error') {
           item.appendChild(statusBox('err', `手机端远程助手出错：${tm.error || '到「Agent 与工具」对应行查看'}`));
         } else {
@@ -435,6 +438,35 @@ export async function renderAccessPage2(host: HTMLElement, opts?: { file?: strin
       row.appendChild(button('手机扫码登录', 'primary', () => openTailscaleLoginQr('内置 Tailscale', ts.authUrl)));
       row.appendChild(button('打开登录页面', 'ghost', () => window.open(ts.authUrl, '_blank')));
       box.appendChild(row);
+
+      box.appendChild(
+        el('label', { style: 'display:block;margin-top:12px' }, '登录页打不开？改用授权密钥登录'),
+      );
+      const keyInput = el('input', {
+        type: 'password',
+        placeholder: 'tskey-auth-…（在 Tailscale 后台 Settings → Keys 生成）',
+        autocomplete: 'off',
+      });
+      box.appendChild(keyInput);
+      const keyRow = el('div', { class: 'row', style: 'margin-top:8px' });
+      const keyBtn = button('用授权密钥登录', 'ghost', async () => {
+        const key = keyInput.value.trim();
+        if (!key) {
+          toast('先粘贴授权密钥（tskey-auth-…）', { error: true });
+          return;
+        }
+        setLoading(keyBtn, '正在登录…');
+        const r = await api('/v1/admin/access/tsnet/enable', 'POST', { authKey: key });
+        setLoading(keyBtn, null);
+        if (!r.ok) {
+          toast(r.error || '授权密钥登录失败', { error: true });
+          return;
+        }
+        await redraw();
+      });
+      keyRow.appendChild(keyBtn);
+      box.appendChild(keyRow);
+      box.appendChild(note('需要去 Tailscale 后台 Settings → Keys 生成授权密钥（建议选 reusable）；不用打开登录页也能完成登录。'));
       return box;
     }
 
@@ -449,7 +481,7 @@ export async function renderAccessPage2(host: HTMLElement, opts?: { file?: strin
     }
 
     box.appendChild(el('label', {}, '授权密钥（可选，有的话免登录）'));
-    const keyInput = el('input', { type: 'password', placeholder: 'tskey-auth-…（可留空走网页登录）' });
+    const keyInput = el('input', { type: 'password', placeholder: 'tskey-auth-…（可留空走网页登录）', autocomplete: 'off' });
     box.appendChild(keyInput);
     const row = el('div', { class: 'row', style: 'margin-top:10px' });
     const btn = button('启用内置 Tailscale', 'primary', async () => {

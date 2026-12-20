@@ -341,3 +341,49 @@ test('fs_read_attachment：通过 attachmentPathMap 读取虚拟路径 .html，�
   assert.equal((await callTool(cfg, 'fs_read_attachment', { path: '/virtual/attachments/lesson.txt', size: Buffer.byteLength(html) })).isError, true);
   assert.equal((await callTool(cfg, 'fs_read_attachment', { path: '/virtual/attachments/missing.html', size: 10 })).isError, true);
 });
+
+test('/fs/raw：GET/HEAD/hash 按 attachmentPathMap 解析虚拟路径（大文件流式取回通路）', async () => {
+  const { createBridgeServer } = await import('../../bridge/bridge.mjs');
+  const dir = tempDir('raw-map');
+  const realDir = path.join(dir, 'real-attachments');
+  fs.mkdirSync(realDir, { recursive: true });
+  const bytes = Buffer.concat([Buffer.from('%PDF-1.4\n'), Buffer.alloc(64 * 1024, 9), Buffer.from('\n%%EOF\n')]);
+  fs.writeFileSync(path.join(realDir, 'doc.pdf'), bytes);
+  const { server, tsnetMobile } = createBridgeServer(
+    {
+      id: 'pc',
+      token: 'tok_raw',
+      agent: 'hermes',
+      host: '127.0.0.1',
+      port: 0,
+      roots: [path.join(dir, 'only-root')],
+      attachmentPathMap: [{ from: '/virtual/attachments/', to: realDir }],
+    },
+    { baseDir: dataDir },
+  );
+  await new Promise((r) => server.listen(0, '127.0.0.1', r));
+  const port = server.address().port;
+  const url = `http://127.0.0.1:${port}/fs/raw?path=${encodeURIComponent('/virtual/attachments/doc.pdf')}`;
+  const headers = { Authorization: 'Bearer tok_raw' };
+  try {
+    const head = await fetch(url, { method: 'HEAD', headers });
+    assert.equal(head.status, 200);
+    assert.equal(Number(head.headers.get('content-length')), bytes.length);
+    assert.equal(head.headers.get('x-fs-part'), '0');
+
+    const get = await fetch(url, { headers });
+    assert.equal(get.status, 200);
+    assert.equal(Number(get.headers.get('x-total-size')), bytes.length);
+    assert.deepEqual(Buffer.from(await get.arrayBuffer()), bytes);
+
+    const hash = await fetch(`${url}&hash=1`, { headers });
+    const j = await hash.json();
+    assert.equal(j.ok, true);
+    assert.equal(j.bytes, bytes.length);
+    const expect = crypto.createHash('sha256').update(bytes).digest('hex');
+    assert.equal(j.sha256, expect);
+  } finally {
+    tsnetMobile.stop();
+    await new Promise((r) => server.close(r));
+  }
+});

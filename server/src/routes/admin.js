@@ -287,7 +287,7 @@ export async function adminRoutes(req, res, url) {
     }
     try {
       const mcp = await import('../mcpHands.js');
-      const out = await mcp.pushHelper(endId, { writeConfig: body.writeConfig === true });
+      const out = await mcp.pushHelper(endId, { writeConfig: body.writeConfig === true, authKey: body.authKey });
       sendJSON(res, 200, out);
     } catch (e) {
       sendJSON(res, 200, { ok: false, error: e instanceof Error ? e.message : String(e) });
@@ -313,7 +313,13 @@ export async function adminRoutes(req, res, url) {
   if (url.pathname === '/v1/admin/mcp-hands/guide' && req.method === 'GET') {
     try {
       const mcpSetup = await import('../mcpSetup.js');
-      sendJSON(res, 200, await mcpSetup.buildGuide(url.searchParams.get('endId') || ''));
+      sendJSON(
+        res,
+        200,
+        await mcpSetup.buildGuide(url.searchParams.get('endId') || '', {
+          standalone: url.searchParams.get('standalone') === '1',
+        }),
+      );
     } catch (e) {
       sendError(res, 400, e.message, 'invalid_request_error');
     }
@@ -742,6 +748,12 @@ export async function adminRoutes(req, res, url) {
   if (url.pathname === '/v1/admin/consciousness/kb/html' && req.method === 'GET') {
     const kbHtml = await import('../kbHtml.js');
     const out = await kbHtml.listHtmlKnowledge();
+    sendJSON(res, 200, { ok: true, ...out });
+    return true;
+  }
+  if (url.pathname === '/v1/admin/consciousness/kb/word' && req.method === 'GET') {
+    const kbWord = await import('../kbWord.js');
+    const out = await kbWord.listWordShelf();
     sendJSON(res, 200, { ok: true, ...out });
     return true;
   }

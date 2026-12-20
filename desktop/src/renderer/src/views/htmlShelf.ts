@@ -27,13 +27,15 @@ async function openInDefaultApp(target: string): Promise<boolean> {
   }
 }
 
-/** HTML 书架：列出 40-知识/html知识点/ 下全部 HTML，点击跳转到系统默认软件打开。 */
-export async function renderHtmlShelf(host: HTMLElement): Promise<void> {
+/** HTML 书架：列出 40-知识/html书架/ 下全部 HTML，点击跳转到系统默认软件打开。 */
+export async function renderHtmlShelf(host: HTMLElement, opts?: { embedded?: boolean }): Promise<void> {
   const root = el('div');
   const refreshBtn = button('刷新', 'ghost', () => void load(true));
-  root.appendChild(
-    pageHeader('HTML 书架', '伴学攒下来的 HTML 学习页面；点一张卡片就用系统默认软件打开', [refreshBtn]),
-  );
+  if (!opts?.embedded) {
+    root.appendChild(
+      pageHeader('HTML 书架', '伴学攒下来的 HTML 学习页面；点一张卡片就用系统默认软件打开', [refreshBtn]),
+    );
+  }
   const body = el('div');
   root.appendChild(body);
   host.replaceChildren(root);
@@ -52,7 +54,7 @@ export async function renderHtmlShelf(host: HTMLElement): Promise<void> {
   const paint = (data: HtmlShelfPayload): void => {
     body.replaceChildren();
     const items = Array.isArray(data.items) ? data.items : [];
-    const dirText = data.dir ? `存放目录：${data.dir}` : '存放目录：40-知识/html知识点/';
+    const dirText = data.dir ? `存放目录：${data.dir}` : '存放目录：40-知识/html书架/';
     body.appendChild(
       note(`${dirText}。聊天里单发 .html 附件会自动存进这里；点击卡片由系统默认软件打开，管理端不内嵌预览。`),
     );
@@ -62,6 +64,7 @@ export async function renderHtmlShelf(host: HTMLElement): Promise<void> {
       style: 'justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:10px',
     });
     head.appendChild(el('h3', { style: 'margin:0;font-size:14px' }, esc(`书架里的 HTML（${items.length} 个）`)));
+    if (opts?.embedded) head.appendChild(refreshBtn);
     box.appendChild(head);
 
     if (!items.length) {

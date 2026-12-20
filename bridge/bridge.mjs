@@ -16,7 +16,7 @@ import { fileURLToPath } from 'node:url';
 import readline from 'node:readline';
 import net from 'node:net';
 
-const VERSION = '1.2.1';
+const VERSION = '1.2.3';
 const MAX_BODY_BYTES = 64 * 1024 * 1024;
 const MAX_EXEC_OUTPUT = 64 * 1024;
 
@@ -282,6 +282,7 @@ export function toolDefs(cfg) {
           localPort: { type: 'number', description: '本机监听端口' },
           hostname: { type: 'string', description: '本助手 tailnet 主机名' },
           adapter: { type: 'string', description: '自动改配置适配器（hermes 或空）' },
+          authKey: { type: 'string', description: 'Tailscale 授权密钥（tskey-auth-…，登录页打不开时免扫码登录）' },
         },
         required: ['url', 'remoteHost'],
       },
@@ -611,7 +612,7 @@ export async function callTool(cfg, name, args = {}, runtime = {}) {
       items.sort((a, b) => Number(b.type === 'dir') - Number(a.type === 'dir') || a.name.localeCompare(b.name));
       return toolOk({ path: abs, entries: items });
     }
-    // 内部只读工具（不列入 tools/list，不暴露给模型）：仅代理的附件入库拦截用它读取客户端占位块指向的 .html 文件。
+    // 内部只读工具（不列入 tools/list，不暴露给模型）：仅代理的附件入库拦截用它读取客户端占位块指向的 HTML/文档附件。
     // 路径可以是客户端环境的虚拟路径：按配置 attachmentPathMap 做前缀映射（由 agent 安装时按自己的环境填），
     // 不在代码里硬编码任何客户端。必须有占位块里的字节数校验；sha256 给了就校验（至少 8 位前缀）。
     if (name === 'fs_read_attachment') {
@@ -621,7 +622,7 @@ export async function callTool(cfg, name, args = {}, runtime = {}) {
       if (!rawPath || !path.isAbsolute(rawPath)) return toolError('缺少绝对路径 path');
       if (expectSha && !/^[0-9a-f]{8,64}$/.test(expectSha)) return toolError('sha256 校验至少 8 位十六进制');
       if (!Number.isInteger(expectSize) || expectSize <= 0 || expectSize > 8 * 1024 * 1024) return toolError('size 不合法');
-      if (!/\.(html?|xhtml)$/i.test(rawPath)) return toolError('只允许读取 .html 附件');
+      if (!/\.(html?|xhtml|docx?|rtf|wps|pdf|txt)$/i.test(rawPath)) return toolError('只允许读取 HTML 或文档类附件');
       // 原始绝对路径必须带 sha256 强校验；经 attachmentPathMap 映射的虚拟路径（agent 自配目录）可只凭 size 读取
       const mapped = [];
       for (const m of cfg.attachmentPathMap || []) {
@@ -650,7 +651,8 @@ export async function callTool(cfg, name, args = {}, runtime = {}) {
       const buf = await fs.readFile(abs);
       const hash = crypto.createHash('sha256').update(buf).digest('hex');
       if (expectSha && !hash.startsWith(expectSha)) return toolError('sha256 校验失败');
-      return toolOk({ path: abs, size: buf.length, sha256: hash, content: buf.toString('utf8') });
+      if (/\.(html?|xhtml)$/i.test(rawPath)) return toolOk({ path: abs, size: buf.length, sha256: hash, content: buf.toString('utf8') });
+      return toolOk({ path: abs, size: buf.length, sha256: hash, contentBase64: buf.toString('base64') });
     }
     if (name === 'fs_read') {
       const abs = await resolveInRoots(cfg, args.path);
@@ -755,6 +757,23 @@ function probeTcpPort(host, port, timeoutMs = 400) {
     sock.once('timeout', () => done(false));
     sock.once('error', () => done(false));
   });
+}
+
+/** 读取类 /fs/raw 路径候选：attachmentPathMap 映射优先，其次字面路径（与 fs_read_attachment 一致）。 */
+function rawReadCandidates(cfg, rawPath) {
+  const out = [];
+  const norm = String(rawPath || '').trim().replace(/\\/g, '/');
+  for (const m of cfg.attachmentPathMap || []) {
+    const from = String(m?.from || '').replace(/\\/g, '/').replace(/\/+$/, '');
+    const to = String(m?.to || '').replace(/\\/g, '/').replace(/\/+$/, '');
+    if (!from || !to) continue;
+    if (norm === from || norm.startsWith(`${from}/`)) {
+      const rest = norm.slice(from.length).replace(/^\/+/, '');
+      if (rest) out.push(path.join(to, ...rest.split('/')));
+    }
+  }
+  out.push(path.isAbsolute(rawPath) ? rawPath : path.resolve(cfg.cwd || process.cwd(), rawPath));
+  return [...new Set(out)];
 }
 
 /** 手机侧 tsnet 用户态助手托管：随着桥接进程启动/退出，崩溃自动重启，本机端口已有助手时复用。 */
@@ -1113,6 +1132,8 @@ export function createBridgeServer(overrides = {}, runtime = {}) {
       localPort: Math.max(1, Number(args.localPort) || Number(tm.localPort) || 18787),
       hostname: String(args.hostname || tm.hostname || '').trim(),
     });
+    const authKey = typeof args.authKey === 'string' ? args.authKey.trim() : '';
+    if (authKey) tm.authKey = authKey;
     const adapterArg = typeof args.adapter === 'string' ? args.adapter.trim().toLowerCase() : '';
     // 仅隧道版不传 adapter，不清空之前配好的自动改配置适配器
     if (adapterArg) cfg.connection.adapter = adapterArg;
@@ -1132,6 +1153,7 @@ export function createBridgeServer(overrides = {}, runtime = {}) {
           remotePort: tm.remotePort,
           localPort: tm.localPort,
           hostname: tm.hostname,
+          ...(tm.authKey ? { authKey: tm.authKey } : {}),
         };
         raw.connection = merged;
         await atomicWriteFile(runtime.configPath, `${JSON.stringify(raw, null, 2)}
@@ -1292,8 +1314,18 @@ export function createBridgeServer(overrides = {}, runtime = {}) {
         sendJson(400, { error: 'missing path' });
         return;
       }
-      const targetPath = path.isAbsolute(rawPath) ? rawPath : path.resolve(cfg.cwd || process.cwd(), rawPath);
-      const partPath = `${targetPath}.sp-part`;
+      const literalPath = path.isAbsolute(rawPath) ? rawPath : path.resolve(cfg.cwd || process.cwd(), rawPath);
+      let targetPath = literalPath;
+      if (req.method !== 'PUT') {
+        for (const cand of rawReadCandidates(cfg, rawPath)) {
+          const s = await fs.stat(cand).catch(() => null);
+          if (s && s.isFile()) {
+            targetPath = cand;
+            break;
+          }
+        }
+      }
+      const partPath = `${literalPath}.sp-part`;
       if (req.method === 'HEAD') {
         try {
           const stFinal = await fs.stat(targetPath).catch(() => null);

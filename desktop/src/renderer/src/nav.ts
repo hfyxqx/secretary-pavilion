@@ -4,12 +4,11 @@ import { renderOverview } from './views/overview.js';
 import { renderSessions } from './views/sessions.js';
 import { renderMemory } from './views/memory.js';
 import { renderDevices } from './views/devices.js';
-import { renderSkills } from './views/skills.js';
 import { renderModel } from './views/model.js';
 import { renderIdentity } from './views/identity.js';
 import { renderSettings } from './views/settings.js';
 import { renderKb } from './views/kb.js';
-import { renderHtmlShelf } from './views/htmlShelf.js';
+import { renderShelves } from './views/shelves.js';
 import { renderRecycleBin } from './views/recycleBin.js';
 import { renderOps } from './views/ops.js';
 import { renderMigrate } from './views/migrate.js';
@@ -20,12 +19,11 @@ export type PageKey =
   | 'sessions'
   | 'memory'
   | 'devices'
-  | 'skills'
   | 'model'
   | 'access'
   | 'identity'
   | 'kb'
-  | 'htmlShelf'
+  | 'shelves'
   | 'recycle'
   | 'ops'
   | 'migrate'
@@ -34,6 +32,7 @@ export type PageKey =
 export interface PageOpts {
   file?: string;
   sessionId?: string;
+  shelf?: string;
 }
 
 export interface PageDef {
@@ -45,8 +44,8 @@ export interface PageDef {
 }
 
 export const GROUPS: Array<{ key: 'daily' | 'connect' | 'maintain'; label: string; pages: PageKey[] }> = [
-  { key: 'daily', label: '日常', pages: ['overview', 'sessions', 'memory', 'htmlShelf'] },
-  { key: 'connect', label: '接入', pages: ['devices', 'skills', 'model', 'access'] },
+  { key: 'daily', label: '日常', pages: ['overview', 'sessions', 'memory', 'shelves'] },
+  { key: 'connect', label: '接入', pages: ['devices', 'model', 'access'] },
   { key: 'maintain', label: '维护', pages: ['identity', 'kb', 'ops', 'migrate', 'recycle', 'settings'] },
 ];
 
@@ -55,12 +54,11 @@ export const PAGES: PageDef[] = [
   { key: 'sessions', label: '对话', title: '对话', sub: '代理替你存下的完整对话，能查、能归档、能恢复', render: renderSessions },
   { key: 'memory', label: '它记得什么', title: '它记得什么', sub: '找东西、看每日记忆、手动记一条', render: renderMemory },
   { key: 'devices', label: 'Agent 与工具', title: 'Agent 与工具', sub: '有哪些 agent 在线、每个伸过来哪些工具、怎么再接一个', render: renderDevices },
-  { key: 'skills', label: 'Skill 书架', title: 'Skill 书架', sub: '收着你想留下的技能，也能传给接入的 agent 软件', render: renderSkills },
   { key: 'model', label: '模型', title: '模型', sub: '它用哪个模型、连不连得上', render: renderModel },
   { key: 'access', label: '远程访问', title: '远程访问', sub: '出门在外也能连上代理', render: renderAccessPage2 },
   { key: 'identity', label: '核心文档', title: '核心文档', sub: '人格、做事准则、用户画像、软件提示词与整理日志，以及它对外说的话', render: renderIdentity },
   { key: 'kb', label: '知识库', title: '知识库', sub: '人类可读的那一层', render: renderKb },
-  { key: 'htmlShelf', label: 'HTML 书架', title: 'HTML 书架', sub: '伴学攒下的 HTML 学习页面', render: renderHtmlShelf },
+  { key: 'shelves', label: '书架', title: '书架', sub: '技能、HTML 学习页和 Word 文档', render: renderShelves },
   { key: 'ops', label: '夜间回路与健康', title: '夜间回路与健康', sub: '昨晚跑了什么、跑得怎么样、现在手动跑一次', render: renderOps },
   { key: 'migrate', label: '迁移', title: '迁移', sub: '把别的助手的人格记忆搬进来', render: renderMigrate },
   { key: 'recycle', label: '回收站', title: '回收站', sub: '管理删除留下的备份，可还原、彻底删除或设置自动清除', render: renderRecycleBin },
@@ -84,12 +82,11 @@ const NAV_ICONS: Record<PageKey, IconName> = {
   sessions: 'sessions',
   memory: 'memory',
   devices: 'devices',
-  skills: 'skills',
+  shelves: 'skills',
   model: 'model',
   access: 'access',
   identity: 'identity',
   kb: 'kb',
-  htmlShelf: 'htmlShelf',
   recycle: 'recycle',
   ops: 'ops',
   migrate: 'migrate',

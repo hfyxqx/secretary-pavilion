@@ -236,3 +236,33 @@ test('两波拆分：第一波只带 MCP，第二波助手包按平台/带不带
     else process.env.SECRETARY_TSNET_REMOTE = prevRemote;
   }
 });
+
+test('桥接引导：默认随客户端启动；仅同设备可手动开启关闭客户端后保持连接', async () => {
+  const cfg = await loadTempConfig(dataDir);
+  const { ensureSkeleton } = await import('../src/consciousness/bootstrap.js');
+  await ensureSkeleton();
+  const store = await import('../src/store.js');
+  await store.registerEnd('hermes', 'Hermes');
+  await store.registerEnd('phone', 'Phone');
+  cfg.mcpHands = [
+    { id: 'hermes', name: 'Hermes', url: 'http://127.0.0.1:8765/mcp', token: 'x', enabled: true },
+    { id: 'phone', name: 'Phone', url: 'http://10.0.0.68:8765/mcp', token: 'y', enabled: true },
+  ];
+  const setup = await import('../src/mcpSetup.js');
+
+  const local = await setup.buildGuide('hermes');
+  assert.equal(local.standaloneAllowed, true);
+  assert.equal(local.standalone, false);
+  assert.match(local.prompt, /mcp_servers/, 'Hermes 默认应注册到自身 MCP 配置');
+  assert.match(local.prompt, /--stdio/);
+  assert.match(local.prompt, /不要创建开机自启/);
+  assert.ok(!local.prompt.includes('并配置开机自启'), '默认不再要求配置开机自启');
+
+  const localStandalone = await setup.buildGuide('hermes', { standalone: true });
+  assert.equal(localStandalone.standalone, true);
+  assert.match(localStandalone.prompt, /额外配置后台常驻/);
+
+  const remote = await setup.buildGuide('phone');
+  assert.equal(remote.standaloneAllowed, false);
+  await assert.rejects(() => setup.buildGuide('phone', { standalone: true }), /仅当代理.*同一台设备/);
+});

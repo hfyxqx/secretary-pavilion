@@ -7,13 +7,14 @@ import { dispatchBatch, watchProgress } from './inbound.js';
 import * as mcp from './mcpHands.js';
 import { callUpstreamStream, proxyUpstreamRaw } from './upstream.js';
 import { createMarkerStripper } from './marker.js';
-import { createClientSSE, chunkFrame } from './sse.js';
+import { createClientSSE, chunkFrame, iterateUpstreamSSE } from './sse.js';
 import * as store from './store.js';
 import * as prompt from './prompt.js';
 import { createLoopGuard } from './loopGuard.js';
 import { createLogger, estimateTokens, genId, sendError, sendJSON, stringifyToolResult, truncate } from './util.js';
 import { flushTurn } from './memory/engine.js';
 import * as kbHtml from './kbHtml.js';
+import * as kbWord from './kbWord.js';
 import { resolveClientSessionId } from './sessionIdentity.js';
 
 const log = createLogger('loop');
@@ -176,17 +177,8 @@ function meaningfulUserContent(msg) {
   return null;
 }
 
-/** 单发 .html 附件回执：不建会话、不调模型，按客户端要的流式/非流式格式回一条确认。 */
-async function replyHtmlArchive(res, body, attachments) {
-  let content = '';
-  try {
-    const saved = await kbHtml.storeHtmlAttachments(attachments);
-    content = kbHtml.formatHtmlStoredReply(saved);
-    log.info(`HTML 附件入库：${saved.map((s) => s.relPath).join('、')}`);
-  } catch (e) {
-    content = `已收到文件，但存入知识库失败：${e?.message || e}`;
-    log.warn('HTML 附件入库失败:', e?.message || e);
-  }
+/** 单发附件回执（HTML/Word 等）：不建会话、不调模型，按客户端要的流式/非流式格式回一条确认。 */
+async function sendArchiveReply(res, body, content) {
   if (res.headersSent || res.writableEnded) return;
   const requestId = `chatcmpl-${genId('x')}`;
   const created = Math.floor(Date.now() / 1000);
@@ -216,6 +208,32 @@ async function replyHtmlArchive(res, body, attachments) {
       total_tokens: estimateTokens(content),
     },
   });
+}
+
+async function replyHtmlArchive(res, body, attachments) {
+  let content = '';
+  try {
+    const saved = await kbHtml.storeHtmlAttachments(attachments);
+    content = kbHtml.formatHtmlStoredReply(saved);
+    log.info(`HTML 附件入库：${saved.map((s) => s.relPath).join('、')}`);
+  } catch (e) {
+    content = `已收到文件，但存入知识库失败：${e?.message || e}`;
+    log.warn('HTML 附件入库失败:', e?.message || e);
+  }
+  await sendArchiveReply(res, body, content);
+}
+
+async function replyWordArchive(res, body, attachments) {
+  let content = '';
+  try {
+    const saved = await kbWord.storeWordAttachments(attachments);
+    content = kbWord.formatWordStoredReply(saved);
+    log.info(`文档附件入库：${saved.map((s) => s.relPath).join('、')}`);
+  } catch (e) {
+    content = `已收到文件，但存入知识库失败：${e?.message || e}`;
+    log.warn('文档附件入库失败:', e?.message || e);
+  }
+  await sendArchiveReply(res, body, content);
 }
 
 /** 桥接安装提示词透传：去掉消息开头标记，其余客户端消息原样保留。 */
@@ -276,9 +294,18 @@ const BRIDGE_PASSTHROUGH_KEYS = [
   'prediction',
 ];
 
+/** 去掉 <think>/<thinking> 标记后还剩多少可见正文（纯思考视为空）。 */
+function visibleTextWithoutThinking(text) {
+  return String(text || '')
+    .replace(/<think(?:ing)?>[\s\S]*?(?:<\/think(?:ing)?>|$)/gi, '')
+    .trim();
+}
+
 /**
  * 装桥接提示词：不注入意识/记忆/代理工具，也不建会话、不写记忆/提示词截取；
- * 直接把客户端原请求（保留客户端自己的 system 与本地工具）透传给上游模型，流式/非流式原样回传。
+ * 直接把客户端原请求（保留客户端自己的 system 与本地工具）透传给上游模型。
+ * 透传流式/非流式回传，但补上与主循环一致的空回复保护：上游只输出思考内容时重问一次，
+ * 仍无正文则补一条正文回执，避免客户端（如 Operit）判定“仅输出思考内容”并反复告警。
  */
 async function bridgeSetupPassthrough(res, body) {
   const cfg = getConfig();
@@ -292,7 +319,7 @@ async function bridgeSetupPassthrough(res, body) {
   if (body.stream_options !== undefined && body.stream_options !== null) {
     payload.stream_options = body.stream_options;
   }
-
+  const retryHint = '上一轮没有返回任何正文。请直接在正文里输出回答或调用工具，不要只输出思考内容。';
   const controller = new AbortController();
   let clientClosed = false;
   const onClose = () => {
@@ -300,23 +327,16 @@ async function bridgeSetupPassthrough(res, body) {
     controller.abort();
   };
   res.on('close', onClose);
-  try {
-    const upstream = await proxyUpstreamRaw(payload, { signal: controller.signal, sessionKey: 'bridge-setup' });
-    if (clientClosed) {
-      try {
-        await upstream.body?.cancel?.();
-      } catch {
-        // 客户端已断开
-      }
-      return null;
-    }
+  const passthrough = async (requestPayload) =>
+    proxyUpstreamRaw(requestPayload, { signal: controller.signal, sessionKey: 'bridge-setup' });
+  const pipeRawUpstream = async (upstream) => {
     const headers = { 'Cache-Control': 'no-store' };
     const ct = upstream.headers.get('content-type');
     if (ct) headers['Content-Type'] = ct;
     res.writeHead(upstream.status, headers);
     if (!upstream.body) {
       res.end();
-      return null;
+      return;
     }
     const reader = upstream.body.getReader();
     try {
@@ -334,6 +354,176 @@ async function bridgeSetupPassthrough(res, body) {
       }
     }
     if (!res.writableEnded) res.end();
+  };
+
+  try {
+    if (payload.stream) {
+      const sse = createClientSSE(res);
+      const requestId = `chatcmpl-${genId('x')}`;
+      const model = payload.model;
+      const created = Math.floor(Date.now() / 1000);
+      let started = false;
+      let emptyRetryUsed = false;
+      for (let attempt = 0; attempt < 2; attempt += 1) {
+        const requestPayload =
+          attempt === 0
+            ? payload
+            : { ...payload, messages: [...payload.messages, { role: 'system', content: retryHint }] };
+        const upstream = await passthrough(requestPayload);
+        if (clientClosed) {
+          try {
+            await upstream.body?.cancel?.();
+          } catch {
+            // 客户端已断开
+          }
+          return null;
+        }
+        if (!upstream.ok) {
+          if (!started) {
+            await pipeRawUpstream(upstream);
+            return null;
+          }
+          try {
+            await upstream.body?.cancel?.();
+          } catch {
+            // ignore
+          }
+          break;
+        }
+        if (!started) {
+          sse.start({});
+          sse.data(chunkFrame({ id: requestId, model, created, delta: { role: 'assistant', content: '' } }));
+          started = true;
+        }
+        if (!upstream.body) {
+          if (!emptyRetryUsed) {
+            emptyRetryUsed = true;
+            continue;
+          }
+          break;
+        }
+        let sawToolCalls = false;
+        let attemptContent = '';
+        for await (const frame of iterateUpstreamSSE(upstream.body)) {
+          if (clientClosed) break;
+          const choice = frame?.choices?.[0];
+          if (!choice) continue;
+          const delta = choice.delta || {};
+          const rc = typeof delta.reasoning_content === 'string' ? delta.reasoning_content : '';
+          const r = typeof delta.reasoning === 'string' ? delta.reasoning : '';
+          if (rc || r) {
+            const outDelta = {};
+            if (rc) outDelta.reasoning_content = rc;
+            if (r) outDelta.reasoning = r;
+            if (!rc && r) outDelta.reasoning_content = r;
+            sse.data(chunkFrame({ id: requestId, model, created, delta: outDelta }));
+          }
+          if (delta.content) {
+            attemptContent += delta.content;
+            sse.data(chunkFrame({ id: requestId, model, created, delta: { content: delta.content } }));
+          }
+          if (Array.isArray(delta.tool_calls) && delta.tool_calls.length) {
+            sawToolCalls = true;
+            sse.data(chunkFrame({ id: requestId, model, created, delta: { tool_calls: delta.tool_calls } }));
+          }
+        }
+        if (clientClosed) break;
+        if (sawToolCalls || visibleTextWithoutThinking(attemptContent)) {
+          sse.data(
+            chunkFrame({
+              id: requestId,
+              model,
+              created,
+              delta: {},
+              finishReason: sawToolCalls ? 'tool_calls' : 'stop',
+            }),
+          );
+          sse.done();
+          sse.end();
+          return null;
+        }
+        // 上游只输出了思考内容（或无任何内容）：重问一次；两次都空则补正文回执
+        if (!emptyRetryUsed) {
+          emptyRetryUsed = true;
+          continue;
+        }
+        const fallback = '（模型这次没有返回正文，请重试或换个说法。）';
+        sse.data(chunkFrame({ id: requestId, model, created, delta: { content: fallback } }));
+        sse.data(chunkFrame({ id: requestId, model, created, delta: {}, finishReason: 'stop' }));
+        sse.done();
+        sse.end();
+        return null;
+      }
+      if (started) {
+        const fallback = '（模型这次没有返回正文，请重试或换个说法。）';
+        sse.data(chunkFrame({ id: requestId, model, created, delta: { content: fallback } }));
+        sse.data(chunkFrame({ id: requestId, model, created, delta: {}, finishReason: 'stop' }));
+        sse.done();
+        sse.end();
+      }
+      return null;
+    }
+
+    // 非流式：正常响应原样透传；若只有思考内容/无正文且无工具调用，重问一次或补正文回执
+    const upstream = await passthrough(payload);
+    if (clientClosed) {
+      try {
+        await upstream.body?.cancel?.();
+      } catch {
+        // ignore
+      }
+      return null;
+    }
+    if (!upstream.ok) {
+      await pipeRawUpstream(upstream);
+      return null;
+    }
+    const rawText = await upstream.text();
+    let json = null;
+    try {
+      json = JSON.parse(rawText);
+    } catch {
+      // 非 JSON 原样回传
+    }
+    const message = json?.choices?.[0]?.message;
+    const hasCalls = Array.isArray(message?.tool_calls) && message.tool_calls.length > 0;
+    if (!json || !message || hasCalls || visibleTextWithoutThinking(message.content) || !Array.isArray(json?.choices)) {
+      const headers = { 'Cache-Control': 'no-store' };
+      const ct = upstream.headers.get('content-type');
+      if (ct) headers['Content-Type'] = ct;
+      res.writeHead(upstream.status, headers);
+      res.end(rawText);
+      return null;
+    }
+    const retried = await passthrough({
+      ...payload,
+      messages: [...payload.messages, { role: 'system', content: retryHint }],
+    });
+    let outJson = json;
+    if (retried.ok) {
+      const retryText = await retried.text().catch(() => '');
+      let retryJson = null;
+      try {
+        retryJson = JSON.parse(retryText);
+      } catch {
+        // ignore
+      }
+      const rm = retryJson?.choices?.[0]?.message;
+      const retryHasCalls = Array.isArray(rm?.tool_calls) && rm.tool_calls.length > 0;
+      if (rm && (retryHasCalls || visibleTextWithoutThinking(rm.content))) {
+        outJson = retryJson;
+      }
+    }
+    const finalMsg = outJson?.choices?.[0]?.message;
+    if (
+      finalMsg &&
+      !(Array.isArray(finalMsg.tool_calls) && finalMsg.tool_calls.length) &&
+      !visibleTextWithoutThinking(finalMsg.content)
+    ) {
+      finalMsg.content = '（模型这次没有返回正文，请重试或换个说法。）';
+    }
+    res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
+    res.end(JSON.stringify(outJson));
   } catch (e) {
     if (!res.headersSent) {
       if (clientClosed || e?.name === 'AbortError') return null;
@@ -501,6 +691,19 @@ export async function handleChat(req, res, body) {
       return null;
     }
     log.warn(`HTML 附件未能通过 ${endId} 的桥接读取内容，转普通流程（${htmlAttachments.length} 个）`);
+  }
+
+  // 单发 Word/PDF 等文档附件、不附任何文字：同样直接存入知识库根目录 文本/ 并自动回执。
+  const wordAttachments =
+    kbWord.extractWordAttachments(latestParts) ||
+    (latestUserContent && !latestParts ? kbWord.extractWordAttachments([{ type: 'text', text: latestUserContent }]) : null);
+  if (wordAttachments) {
+    const resolved = await kbWord.resolveWordAttachments(wordAttachments, { endId });
+    if (resolved) {
+      await replyWordArchive(res, body, resolved);
+      return null;
+    }
+    log.warn(`文档附件未能通过 ${endId} 的桥接读取内容，转普通流程（${wordAttachments.length} 个）`);
   }
 
   // 跨手工具按本轮用户原话授权：只有明确点名某只别的手才暴露/允许调用它的工具
@@ -817,7 +1020,7 @@ export async function handleChat(req, res, body) {
       lastCleanContent = cleanContent;
 
       if (!calls.length) {
-        if (!cleanContent.trim()) {
+        if (!visibleTextWithoutThinking(cleanContent)) {
           if (!auxiliary && !emptyRetryUsed) {
             emptyRetryUsed = true;
             emptyRetryPending = true;

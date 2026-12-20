@@ -147,3 +147,145 @@ test('装桥接提示词标记：非流式响应同样原样透传（含错误�
     await mock.close();
   }
 });
+
+test('装桥接直连：上游只输出思考内容时重问一次，补出正文避免客户端“纯思考”警告', async () => {
+  const cfg = await loadTempConfig(dataDir);
+  cfg.consciousness.embedding.provider = 'none';
+  cfg.upstream.model = 'mock-model';
+  cfg.upstream.forceModel = true;
+  const calls = [];
+  const mock = await startMockServer(async (req, res, body) => {
+    calls.push(body);
+    const isRetry = (body.messages || []).some(
+      (m) => m.role === 'system' && typeof m.content === 'string' && m.content.includes('上一轮没有返回任何正文'),
+    );
+    res.writeHead(200, { 'Content-Type': 'text/event-stream; charset=utf-8' });
+    const frame = (delta, finish = null) =>
+      res.write(`data: ${JSON.stringify({ choices: [{ index: 0, delta, finish_reason: finish }] })}\n\n`);
+    if (isRetry) {
+      frame({ content: '这是正文回答' });
+      frame({}, 'stop');
+    } else {
+      frame({ reasoning_content: '只思考了很久' });
+      frame({}, 'stop');
+    }
+    res.write('data: [DONE]\n\n');
+    res.end();
+  });
+  cfg.upstream.baseUrl = mock.url;
+  try {
+    const { ensureSkeleton } = await import('../src/consciousness/bootstrap.js');
+    await ensureSkeleton();
+    const { handleChat } = await import('../src/loop.js');
+    const fmt = await import('../src/prompt.js');
+    const store = await import('../src/store.js');
+    const res = fakeRes();
+    await handleChat(
+      { method: 'POST', headers: { 'x-end-id': 'operit' } },
+      res,
+      {
+        model: '小墨',
+        stream: true,
+        messages: [{ role: 'user', content: `${fmt.BRIDGE_SETUP_MARKER}\n安装桥接` }],
+      },
+    );
+    assert.equal(calls.length, 2, '纯思考应先重问一次');
+    assert.ok(
+      calls[1].messages.some((m) => m.role === 'system' && String(m.content).includes('上一轮没有返回任何正文')),
+      '重问应追加隐藏正文提示',
+    );
+    assert.ok(res.body.includes('只思考了很久'), '思考链应已透传');
+    assert.ok(res.body.includes('这是正文回答'), '重问得到的正文应回传');
+    assert.ok(res.body.includes('"finish_reason":"stop"'));
+    assert.equal((await store.listSessions()).length, 0, '装桥接直连仍不创建会话');
+
+    // 两次都只有思考内容：补一条非空正文回执
+    const mockEmpty = await startMockServer(async (req, res) => {
+      res.writeHead(200, { 'Content-Type': 'text/event-stream; charset=utf-8' });
+      res.write(
+        `data: ${JSON.stringify({ choices: [{ index: 0, delta: { reasoning_content: '还是只想不答' }, finish_reason: null }] })}\n\n`,
+      );
+      res.write('data: [DONE]\n\n');
+      res.end();
+    });
+    cfg.upstream.baseUrl = mockEmpty.url;
+    try {
+      const res2 = fakeRes();
+      await handleChat(
+        { method: 'POST', headers: { 'x-end-id': 'operit' } },
+        res2,
+        {
+          model: '小墨',
+          stream: true,
+          messages: [{ role: 'user', content: `${fmt.BRIDGE_SETUP_MARKER}\n安装桥接` }],
+        },
+      );
+      assert.ok(res2.body.includes('模型这次没有返回正文'), `两次纯思考也应回传非空正文兜底: ${res2.body}`);
+      assert.ok(res2.body.includes('"finish_reason":"stop"'));
+    } finally {
+      await mockEmpty.close();
+    }
+  } finally {
+    await mock.close();
+  }
+});
+
+test('装桥接直连：原生工具调用流式分片原样透传并结束为 tool_calls', async () => {
+  const cfg = await loadTempConfig(dataDir);
+  cfg.consciousness.embedding.provider = 'none';
+  cfg.upstream.model = 'mock-model';
+  cfg.upstream.forceModel = true;
+  const mock = await startMockServer(async (req, res) => {
+    res.writeHead(200, { 'Content-Type': 'text/event-stream; charset=utf-8' });
+    res.write(
+      `data: ${JSON.stringify({
+        choices: [
+          {
+            index: 0,
+            delta: {
+              tool_calls: [
+                { index: 0, id: 'call_1', type: 'function', function: { name: 'package_proxy', arguments: '{"a":' } },
+              ],
+            },
+            finish_reason: null,
+          },
+        ],
+      })}\n\n`,
+    );
+    res.write(
+      `data: ${JSON.stringify({
+        choices: [
+          {
+            index: 0,
+            delta: { tool_calls: [{ index: 0, function: { arguments: '1}' } }] },
+            finish_reason: null,
+          },
+        ],
+      })}\n\n`,
+    );
+    res.write('data: [DONE]\n\n');
+    res.end();
+  });
+  cfg.upstream.baseUrl = mock.url;
+  try {
+    const { ensureSkeleton } = await import('../src/consciousness/bootstrap.js');
+    await ensureSkeleton();
+    const { handleChat } = await import('../src/loop.js');
+    const fmt = await import('../src/prompt.js');
+    const res = fakeRes();
+    await handleChat(
+      { method: 'POST', headers: { 'x-end-id': 'operit' } },
+      res,
+      {
+        model: '小墨',
+        stream: true,
+        messages: [{ role: 'user', content: `${fmt.BRIDGE_SETUP_MARKER}\n安装桥接` }],
+      },
+    );
+    assert.ok(res.body.includes('package_proxy'));
+    assert.ok(res.body.includes('"finish_reason":"tool_calls"'));
+    assert.ok(res.body.includes('data: [DONE]'));
+  } finally {
+    await mock.close();
+  }
+});

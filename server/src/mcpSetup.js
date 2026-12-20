@@ -61,6 +61,19 @@ function safeEndId(v) {
 
 export { lanAddress };
 
+/** 代理与 agent 客户端是否在同一台设备（仅本机回环地址的 MCP 手可手动开启后台保持连接）。 */
+function isLocalConfiguredHand(endId) {
+  const list = Array.isArray(getConfig().mcpHands) ? getConfig().mcpHands : [];
+  const rec = list.find((x) => x && safeEndId(x.id) === endId);
+  if (!rec) return false;
+  try {
+    const host = new URL(String(rec.url || rec.remoteUrl || '')).hostname;
+    return ['127.0.0.1', 'localhost', '::1', '[::1]'].includes(host);
+  } catch {
+    return false;
+  }
+}
+
 /** 已配置的手沿用现有桥接地址里的端口，避免与 agentTokens 历史分配的端口漂移。 */
 function configuredBridgePort(endId) {
   const list = Array.isArray(getConfig().mcpHands) ? getConfig().mcpHands : [];
@@ -248,12 +261,23 @@ async function coreGuide(endIdRaw, opts = {}) {
   const suggestedUrl = `http://${lan}:${bridgePort}/mcp`;
   const localhostUrl = `http://127.0.0.1:${bridgePort}/mcp`;
 
+  const standaloneAllowed = isLocalConfiguredHand(endId);
+  const standalone = opts.standalone === true;
+  if (standalone && !standaloneAllowed) {
+    throw new Error('仅当代理与 agent 客户端在同一台设备时，才可开启“关闭客户端后也保持连接”');
+  }
+  const lifecycleHint = standalone
+    ? '已手动开启“关闭客户端后也保持连接”（仅同设备）：除随客户端启动的配置外，再额外配置后台常驻/开机自启，以不带 --stdio 的方式运行桥接。'
+    : '默认与客户端启动绑定：桥接作为客户端自己的 MCP server 用 --stdio 随客户端启动/退出；不要额外创建开机自启、计划任务或独立后台常驻进程。';
+  const standaloneStep = standalone
+    ? '（手动选项已开启）额外配置后台常驻/开机自启：使用 node bridge.mjs --config config.json（不带 --stdio）在后台运行；Windows 可用启动目录隐藏脚本或计划任务，Linux/macOS 用 systemd/nohup。不需要时在管理端取消该选项并按提示停用。'
+    : '';
   const installStep =
     agent === 'operit'
-      ? '安装位置由 agent 按手机环境自行决定；在 Operit 的 MCP 页面导入本地插件并部署，它会把桥接作为本地 MCP 插件常驻。'
+      ? '安装位置由 agent 按手机环境自行决定；在 Operit 的 MCP 页面导入本地插件并部署，桥接作为本地 MCP 插件随 Operit 启动/退出，不额外配置开机自启或独立后台进程。'
       : agent === 'hermes'
-        ? `${name} 的安装位置由 agent 按当前环境决定并后台常驻；技能目录按实际确认：默认 ~/.hermes/skills，环境变量 HERMES_HOME 存在时为 $HERMES_HOME/skills（config.json 的 skillsDir/roots 可按实际调整）。`
-        : `${name} 的安装目录和常驻方式由 agent 按当前环境决定；在解压目录运行 node bridge.mjs --config config.json。`;
+        ? `${name} 的安装位置由 agent 按当前环境决定；默认把桥接注册为 Hermes 自己的 MCP server（config.yaml 的 mcp_servers.sp-bridge），随 Hermes 客户端启动/退出，不另建开机自启或后台常驻进程；技能目录按实际确认：默认 ~/.hermes/skills，环境变量 HERMES_HOME 存在时为 $HERMES_HOME/skills（config.json 的 skillsDir/roots 可按实际调整）。`
+        : `${name} 的安装目录由 agent 按当前环境决定；默认注册为客户端自己的 MCP server（stdio 方式随客户端启动/退出，不另建开机自启或后台常驻进程）。`;
 
   let tutorial;
   let prompt;
@@ -262,30 +286,39 @@ async function coreGuide(endIdRaw, opts = {}) {
       `确认 ${name} 已经连过代理（能正常和它对话；只接了普通连接也可以先装桥接）。`,
       `第一波只装 MCP 桥接：点「复制给它的提示词」发给 ${name}，或下载桥接压缩包（bridge.mjs + config.json + 说明）。`,
       installStep,
+      lifecycleHint,
+      ...(standaloneStep ? [standaloneStep] : []),
       `桥接跑起来后，连接地址用 ${suggestedUrl}（和代理同一台电脑就用 ${localhostUrl}），令牌已经在压缩包的 config.json 里。`,
       '回到本页点这个 agent 行的「安装桥接…」，看完教程点「好了，已装好桥接」（相当于保存地址并连接）：显示「桥接已连接」就能直接派工具和发技能了。',
       '桥接连上后代理会通过 MCP 只读探测宿主系统与配置可写性，再在设备行里按结果选择推送第二波远程连接助手（不同平台 / 带不带自动改配置）。',
     ];
     const step2 =
       agent === 'hermes'
-        ? `2) 先确认 Hermes 实际技能目录：以你所在环境的 HERMES_HOME 为准（存在则为 $HERMES_HOME/skills，否则默认 ~/.hermes/skills）；config.json 里预填的只是参考，有出入就改成实际目录（并把该目录加进 roots）。进入 <安装目录> 运行 node bridge.mjs --config config.json；确认输出出现 listening 后让它继续在后台运行，并配置开机自启（Linux/macOS 用 nohup/systemd，Windows 用计划任务或后台进程）。`
-        : `2) 进入 <安装目录> 运行 node bridge.mjs --config config.json；确认输出出现 listening 后让它继续在后台运行，并配置开机自启（Linux/macOS 用 nohup/systemd，Windows 用计划任务或后台进程）。config.json 里的 skillsDir/roots/cwd 是代理预填的默认值，路径不存在或不符合当前环境时按实际改成可用目录（改后告诉我）。`;
+        ? `2) 先确认 Hermes 实际技能目录：以你所在环境的 HERMES_HOME 为准（存在则为 $HERMES_HOME/skills，否则默认 ~/.hermes/skills）；config.json 里预填的只是参考，有出入就改成实际目录（并把该目录加进 roots）。默认和 Hermes 客户端启动绑定：把桥接注册进 Hermes 的 config.yaml（路径按 HERMES_HOME 实际位置：存在则 $HERMES_HOME/config.yaml，否则默认 ~/.hermes/config.yaml）的 mcp_servers 段，改前先备份原文件、保留其它配置和注释，加入：
+mcp_servers:
+  sp-bridge:
+    command: node
+    args: ["<安装目录>/bridge.mjs", "--config", "<安装目录>/config.json", "--stdio"]
+Hermes 启动时会拉起桥接，退出时关闭桥接；不要创建开机自启、计划任务或独立后台常驻进程。确认桥接输出出现 listening。`
+        : `2) 默认和客户端启动绑定：把桥接注册为当前客户端自己的 MCP server（如果有 MCP 配置入口，填 command: node，args: ["<安装目录>/bridge.mjs", "--config", "<安装目录>/config.json", "--stdio"]，随客户端启动/退出）；如果客户端没有自动启动入口，也只在客户端运行期间用 --stdio 启动，不要创建开机自启、计划任务或独立后台常驻进程。config.json 里的 skillsDir/roots/cwd 是代理预填的默认值，路径不存在或不符合当前环境时按实际改成可用目录（改后告诉我）。`;
     const downloadNote = '下载地址是电脑的局域网地址，仅当前设备与电脑在同一局域网时可直接下载';
     prompt =
       agent === 'operit'
         ? [
-            `在这台设备上（当前客户端：${name}）帮我安装并常驻「秘书阁桥接程序」（第一波：只装本地 MCP 插件，同时对外监听 ${bridgePort} 供秘书阁连接；暂不带远程助手）。`,
+            `在这台设备上（当前客户端：${name}）帮我安装「秘书阁桥接程序」并让它${standalone ? '随 Operit 启动并额外后台常驻（已手动开启同设备保持连接）' : '随 Operit 启动/退出（默认不要后台常驻）'}（第一波：只装本地 MCP 插件，同时对外监听 ${bridgePort} 供秘书阁连接；暂不带远程助手）。`,
             `1) 选一个当前环境里可写、适合常驻的目录作为安装目录（下称 <安装目录>），建好后下载安装包并解压进去：用当前环境可用的方式下载 "${publicBundleUrl}"（${downloadNote}，例如 curl -fsSL "${publicBundleUrl}" -o sp-bridge.zip；连不上或失败就让我从秘书阁管理端下载 zip 放到设备后告诉你路径），应得到 bridge.mjs、config.json。`,
             `2) 在 Operit 的 MCP 页面用“配置导入”加入本地插件并启用/部署（把下面 JSON 里的 <安装目录> 换成你实际选的目录）：`,
             JSON.stringify({ mcpServers: { 'sp-bridge': { command: 'node', args: ['<安装目录>/bridge.mjs', '--config', '<安装目录>/config.json', '--stdio'] } } }, null, 2),
+            `2b) ${lifecycleHint}${standaloneStep ? ` ${standaloneStep}` : ''}`,
             `3) 确认插件显示运行中；不要改 config.json 的 id/token/port。config.json 里的 skillsDir/roots/cwd 是代理预填的默认值，如果路径不存在或不符合当前环境，按实际改成可用目录（改后告诉我）。${bridgePort} 被占用就告诉我，不要擅自换端口（管理端按这个端口找桥接）。`,
             `4) 自适配（重要）：你比代理更清楚当前客户端的环境，自行决定本地路径/常驻方式/技能目录，并创建一个配置改写脚本。把 config.json 的 connection 设为 {"adapter":"custom","command":"运行该脚本的命令"}；脚本读取环境变量 SP_BASE_URL、SP_API_KEY、SP_MODEL（另有 SP_CONNECTION_JSON），先备份再改写当前客户端的模型接口配置，成功退出码 0。若当前客户端把附件写成消息里的本机/虚拟路径（不是随消息带内容的文件块），且该路径在桥接环境不能直接读到，就在 config.json 的 attachmentPathMap 里加前缀映射（[{"from":"客户端报出的路径前缀/","to":"桥接环境实际可读目录/"}]），代理只按这条通用契约读取。代理只按此契约调用，不要求你迁就任何固定格式；完成后重启桥接并简述平台/配置路径/脚本命令。`,
             `5) 完成后告诉我：桥接已运行、监听地址 http://<设备局域网IP>:<port>/mcp、你实际使用的安装目录与技能目录；并提醒我回秘书阁管理端「Agent 与工具」里 ${name} 那一行点「安装桥接…」→「好了，已装好桥接」保存桥接地址（否则管理端仍显示未装桥接）。后续管理端会通过 MCP 探测环境并按需推送第二波远程连接助手（tsnetMobile/connection 由代理或配置脚本维护）。`,
           ].join('\n')
         : [
-            `在这台设备上（当前客户端：${name}）帮我安装并常驻「秘书阁桥接程序」（第一波：只装 MCP server，让秘书阁可以无对话调用本机工具、读写文件、执行命令并接收技能；暂不带远程助手）。`,
+            `在这台设备上（当前客户端：${name}）帮我安装「秘书阁桥接程序」并让它${standalone ? '随客户端启动并额外后台常驻（已手动开启同设备保持连接）' : '随客户端启动/退出（默认不要后台常驻）'}（第一波：只装 MCP server，让秘书阁可以无对话调用本机工具、读写文件、执行命令并接收技能；暂不带远程助手）。`,
             `1) 选一个当前环境里可写、适合常驻的目录作为安装目录（下称 <安装目录>），建好后下载安装包并解压进去：用当前环境可用的方式下载 "${publicBundleUrl}"（${downloadNote}，例如 curl -fsSL "${publicBundleUrl}" -o sp-bridge.zip，Windows 可用 Invoke-WebRequest -Uri "${publicBundleUrl}" -OutFile sp-bridge.zip；连不上或失败就让我从秘书阁管理端下载 zip 后告诉你 zip 路径），应得到 bridge.mjs、config.json。`,
             step2,
+            `2b) ${lifecycleHint}${standaloneStep ? ` ${standaloneStep}` : ''}`,
             `3) 不要修改 config.json 的 id/token/port；${bridgePort} 端口被占用就告诉我，不要擅自换端口（管理端按这个端口找桥接）。这个 token 就是当前客户端的专属口令（和普通连接用的是同一个）。`,
             `4) 自适配（重要）：你比代理更清楚当前客户端的环境，自行决定本地路径/常驻方式/技能目录，并创建一个配置改写脚本。把 config.json 的 connection 设为 {"adapter":"custom","command":"运行该脚本的命令"}；脚本读取环境变量 SP_BASE_URL、SP_API_KEY、SP_MODEL（另有 SP_CONNECTION_JSON），先备份再改写当前客户端的模型接口配置，成功退出码 0。若当前客户端把附件写成消息里的本机/虚拟路径（不是随消息带内容的文件块），且该路径在桥接环境不能直接读到，就在 config.json 的 attachmentPathMap 里加前缀映射（[{"from":"客户端报出的路径前缀/","to":"桥接环境实际可读目录/"}]），代理只按这条通用契约读取。代理只按此契约调用，不要求你迁就任何固定格式；完成后重启桥接并简述平台/配置路径/脚本命令。`,
             `5) 完成后告诉我：桥接已运行、监听地址 http://<本机局域网IP>:<port>/mcp、你实际使用的安装目录与技能目录；并提醒我回秘书阁管理端「Agent 与工具」里 ${name} 那一行点「安装桥接…」→「好了，已装好桥接」保存桥接地址（否则管理端仍显示未装桥接）。后续管理端会通过 MCP 探测环境并按需推送第二波远程连接助手（tsnetMobile/connection 由代理或配置脚本维护）。`,
@@ -334,6 +367,8 @@ async function coreGuide(endIdRaw, opts = {}) {
     adapter,
     config,
     tsnetMobile,
+    standaloneAllowed,
+    standalone,
     hasHelperBinary,
     bundleName,
     installDir: defs.installDir,

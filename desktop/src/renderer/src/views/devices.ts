@@ -264,8 +264,15 @@ async function openPushHelper(id: string, name: string, probe: EnvironmentProbe 
   tunnelLabel.appendChild(tunnelBox);
   tunnelLabel.appendChild(el('span', {}, '仅隧道版（不碰 agent 配置，只提供 127.0.0.1 通道）'));
   body.appendChild(tunnelLabel);
+  body.appendChild(el('label', { style: 'display:block;margin-top:10px' }, '授权密钥（可选，登录页打不开时免扫码）'));
+  const keyInput = el('input', {
+    type: 'password',
+    placeholder: 'tskey-auth-…（留空则走扫码/网页登录）',
+    autocomplete: 'off',
+  });
+  body.appendChild(keyInput);
   body.appendChild(
-    note('推送后桥接会自己下载对应平台助手并启动；首次需在设备行点「Tailscale 登录」完成一次授权。'),
+    note('推送后桥接会自己下载对应平台助手并启动；首次需在设备行点「Tailscale 登录」完成一次授权，填了授权密钥就直接登录（老桥接不认授权密钥时，先在设备行点「更新桥接部件」）。'),
   );
   const ok = await modal({
     title: `推送第二波远程助手 · ${name}`,
@@ -275,7 +282,12 @@ async function openPushHelper(id: string, name: string, probe: EnvironmentProbe 
   });
   if (!ok) return;
   const writeConfig = writeBox.checked && !writeBox.disabled;
-  const r = await api<PushHelperResult>('/v1/admin/mcp-hands/push-helper', 'POST', { endId: id, writeConfig });
+  const authKey = keyInput.value.trim();
+  const r = await api<PushHelperResult>('/v1/admin/mcp-hands/push-helper', 'POST', {
+    endId: id,
+    writeConfig,
+    ...(authKey ? { authKey } : {}),
+  });
   if (r.ok && r.data?.ok && r.data.result?.ok !== false) {
     const res = r.data.result;
     let applyNote = '';
@@ -388,7 +400,9 @@ function build(
       meta.appendChild(tmPill);
       if (tm.state === 'auth_required' && tm.authUrl) {
         const authUrl = tm.authUrl;
-        meta.appendChild(button('扫码登录', 'ghost', () => openTailscaleLoginQr(String(info.name || id), authUrl)));
+        const authBtn = button('扫码登录', 'ghost', () => openTailscaleLoginQr(String(info.name || id), authUrl));
+        authBtn.title = '登录页打不开？点「推送远程助手」并填 Tailscale 授权密钥重新推送';
+        meta.appendChild(authBtn);
       }
       if (b?.autoApply) {
         const pendingPill = pill(tm.ready ? '正在下发模型配置' : '待自动下发模型配置', 'warn');

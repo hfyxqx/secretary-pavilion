@@ -112,14 +112,23 @@ function fileToBase64(file: File): Promise<string> {
   });
 }
 
-export async function renderSkills(host: HTMLElement, opts?: { file?: string; sessionId?: string }): Promise<void> {
-  void opts;
+export async function renderSkills(host: HTMLElement, opts?: { file?: string; sessionId?: string; embedded?: boolean }): Promise<void> {
   const root = el('div');
   const refreshBtn = button('刷新', 'ghost', () => void load(false));
   const importBtn = button('导入 ZIP 技能', 'ghost');
   const fileInput = el('input', { type: 'file', accept: '.zip,application/zip' }) as HTMLInputElement;
   fileInput.style.display = 'none';
-  root.appendChild(pageHeader('Skill 书架', '收着你想留下的技能，也能传给接入的 agent 软件', [importBtn, refreshBtn]));
+  if (opts?.embedded) {
+    const bar = el('div', { class: 'row', style: 'justify-content:space-between;align-items:center;gap:8px;margin-bottom:10px;flex-wrap:wrap' });
+    bar.appendChild(note('收着你想留下的技能，也能传给接入的 agent 软件'));
+    const acts = el('div', { class: 'row', style: 'gap:8px' });
+    acts.appendChild(importBtn);
+    acts.appendChild(refreshBtn);
+    bar.appendChild(acts);
+    root.appendChild(bar);
+  } else {
+    root.appendChild(pageHeader('Skill 书架', '收着你想留下的技能，也能传给接入的 agent 软件', [importBtn, refreshBtn]));
+  }
   root.appendChild(fileInput);
   const body = el('div');
   root.appendChild(body);
