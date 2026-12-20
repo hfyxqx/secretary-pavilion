@@ -1,6 +1,7 @@
 import { api, el, esc } from '../shared.js';
 import { advanced, badge, button, card, field, modal, note, setLoading, skeleton, statusBox, toast } from '../ui.js';
 import { recordLlmTest } from '../state.js';
+import { UPSTREAM_PRESETS } from '../upstreamPresets.js';
 
 interface UpstreamEntry {
   id?: string;
@@ -21,13 +22,6 @@ interface UpstreamsAnswer {
   upstreams?: UpstreamEntry[];
   error?: string;
 }
-
-const PRESETS: Array<{ label: string; baseUrl: string; model: string }> = [
-  { label: 'DeepSeek', baseUrl: 'https://api.deepseek.com/v1', model: 'deepseek-chat' },
-  { label: 'OpenAI', baseUrl: 'https://api.openai.com/v1', model: 'gpt-4o-mini' },
-  { label: 'OpenCode Go', baseUrl: 'https://opencode.ai/inference/go/v1', model: '' },
-  { label: '本机 Ollama', baseUrl: 'http://127.0.0.1:11434/v1', model: 'qwen2.5' },
-];
 
 function headersToText(headers: Record<string, string> | undefined): string {
   return Object.entries(headers || {})
@@ -117,7 +111,7 @@ export function renderUpstreamsPanel(onSaved?: () => void): UpstreamsPanelHandle
     }
   };
 
-  for (const preset of PRESETS) {
+  for (const preset of UPSTREAM_PRESETS) {
     const b = el('button', { class: 'chip', type: 'button', title: preset.baseUrl }, esc(preset.label));
     b.addEventListener('click', () => {
       const target = entries.find((e) => e.id && e.id === defaultId) || entries[0];

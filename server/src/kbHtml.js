@@ -6,11 +6,20 @@ import { StringDecoder } from 'node:string_decoder';
 import { vaultRoot } from './consciousness/store.js';
 import { atomicWrite, createLogger, ensureDir, sha256 } from './util.js';
 import { streamHandAttachmentToTemp } from './kbAttachStream.js';
+import {
+  FILE_PART_TYPES,
+  firstString,
+  safeBaseName as safeBaseNameShared,
+  descriptorFrom as descriptorFromShared,
+  parseAttachmentDescriptorText as parseAttachmentDescriptorTextShared,
+  extractAttachmentsFromParts,
+  verifyAttachmentBytes,
+  cleanupTempFiles,
+} from './attachments/descriptor.js';
 
 const log = createLogger('kbHtml');
 
 export const HTML_KNOWLEDGE_SUBDIR = '40-知识/html书架';
-const FILE_PART_TYPES = new Set(['file', 'input_file', 'document', 'attachment']);
 
 export function htmlKnowledgeDir() {
   return path.join(vaultRoot(), '40-知识', 'html书架');
@@ -52,23 +61,8 @@ export async function listHtmlKnowledge() {
   return { dir, items: out };
 }
 
-function firstString(...vals) {
-  for (const v of vals) {
-    if (typeof v === 'string' && v.trim()) return v.trim();
-  }
-  return '';
-}
-
 function safeBaseName(raw) {
-  let s = String(raw || '')
-    .replace(/[<>:"/\\|?*\u0000-\u001f]/g, ' ')
-    .replace(/\s+/g, ' ')
-    .trim()
-    .replace(/^\.+|\.+$/g, '')
-    .trim();
-  if (s.length > 80) s = s.slice(0, 80).trim();
-  if (/^(con|prn|aux|nul|com\d|lpt\d)$/i.test(s)) s = `${s}-html`;
-  return s;
+  return safeBaseNameShared(raw, '-html');
 }
 
 const NAMED_ENTITIES = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", nbsp: ' ' };
@@ -155,156 +149,24 @@ function parseAttachmentPart(part) {
   return { filename, html };
 }
 
-function parseKeyValueAttrs(attrText) {
-  const attrs = {};
-  const re = /([A-Za-z_][\w:-]*)\s*=\s*(?:"([^"]*)"|'([^']*)')/g;
-  for (const m of String(attrText || '').matchAll(re)) attrs[m[1].toLowerCase()] = m[2] ?? m[3] ?? '';
-  return attrs;
-}
-
 function isHtmlName(name) {
-  return /\.(html?|xhtml)$/i.test(String(name || '').trim());
+  return /.(html?|xhtml)$/i.test(String(name || '').trim());
 }
 
-/**
- * 从一条「附件描述」的属性或括号内文本里提取 filename/path/size/sha256（不依赖某个客户端的固定格式）。
- * attrs 优先；没有时从 quoted 字符串与文本里按结构推断。
- */
 function descriptorFrom({ attrs = {}, inner = '' } = {}) {
-  const quoted = [...String(inner || '').matchAll(/["'`]([^"'`]+)["'`]/g)].map((m) => m[1].trim()).filter(Boolean);
-  let filename = '';
-  let remotePath = '';
-  for (const key of ['filename', 'name', 'file', 'title']) {
-    const v = String(attrs[key] || '').trim();
-    if (isHtmlName(v)) {
-      filename = v;
-      break;
-    }
-  }
-  for (const key of ['path', 'fullpath', 'file', 'src', 'url', 'id']) {
-    const v = String(attrs[key] || '').trim();
-    if (isHtmlName(v) && /[\\/]/.test(v)) {
-      remotePath = v;
-      break;
-    }
-  }
-  if (!filename || !remotePath) {
-    for (const q of quoted) {
-      if (!isHtmlName(q)) continue;
-      if (/[\\/]/.test(q)) {
-        if (!remotePath) remotePath = q;
-      } else if (!filename) {
-        filename = q;
-      }
-    }
-  }
-  if (!remotePath) {
-    for (const key of ['path', 'fullpath', 'src', 'url', 'id']) {
-      const v = String(attrs[key] || '').trim();
-      if (v) {
-        remotePath = v;
-        break;
-      }
-    }
-  }
-  if (!filename && remotePath) filename = remotePath.replace(/\\/g, '/').split('/').pop() || '';
-  let size = 0;
-  for (const key of ['size', 'bytes', 'length']) {
-    const n = Number(attrs[key]);
-    if (Number.isFinite(n) && n > 0) {
-      size = n;
-      break;
-    }
-  }
-  if (!size) {
-    const m = /(\d+)\s*(?:bytes?\b|字节)/i.exec(String(inner || ''));
-    if (m) size = Number(m[1]);
-  }
-  let sha256Prefix = String(attrs.sha256 || attrs.hash || attrs.checksum || '').trim().toLowerCase();
-  if (!sha256Prefix) {
-    const m = /(?:sha-?256|hash)\s*[:=]\s*([0-9a-f]{8,64})/i.exec(String(inner || ''));
-    if (m) sha256Prefix = m[1].toLowerCase();
-  }
-  if (!isHtmlName(filename)) return null;
-  if (!remotePath || !Number.isInteger(size) || size <= 0) return null;
-  if (sha256Prefix && !/^[0-9a-f]{8,64}$/.test(sha256Prefix)) return null;
-  return { filename, html: null, remotePath, size, sha256Prefix };
+  const base = descriptorFromShared({ attrs, inner }, { matchName: isHtmlName });
+  if (!base) return null;
+  return { filename: base.filename, html: null, remotePath: base.remotePath, size: base.size, sha256Prefix: base.sha256Prefix };
 }
 
-/**
- * 解析整条文字消息是否只是「本机已保存的 .html 附件」的占位描述（不绑定具体客户端格式）：
- * 允许整条消息由 XML 元素（属性带 filename/path/size）或多个方括号描述块组成，且不含其它文字。
- * 内容稍后用当前手的桥接读取。
- */
 export function parseAttachmentDescriptorText(text) {
-  const raw = String(text || '').trim();
-  if (!raw) return null;
-  const out = [];
-  // 形态 1：一个或多个 <tag ...>...</tag>（或自闭合 <tag .../>）
-  const elRe = /<([A-Za-z][\w:.-]*)\b([^>]*?)(?:\/>|>([\s\S]*?)<\/\1>)/g;
-  const els = [...raw.matchAll(elRe)];
-  if (els.length) {
-    if (raw.replace(elRe, '').trim()) return null; // 夹带了别的文字 → 不算单发附件
-    for (const m of els) {
-      const att = descriptorFrom({ attrs: parseKeyValueAttrs(m[2]), inner: m[3] || '' });
-      if (!att) return null;
-      out.push(att);
-    }
-    return out;
-  }
-  // 形态 2：整条消息只有方括号描述块（可多个）
-  const brRe = /\[[^\[\]]*\]/g;
-  const brs = [...raw.matchAll(brRe)];
-  if (brs.length) {
-    if (raw.replace(brRe, '').trim()) return null;
-    for (const m of brs) {
-      const att = descriptorFrom({ inner: m[0].slice(1, -1) });
-      if (!att) return null;
-      out.push(att);
-    }
-    return out;
-  }
-  return null;
+  return parseAttachmentDescriptorTextShared(text, descriptorFrom);
 }
 
-/**
- * 若这条 user 消息只有 .html 附件（没有任何文字、也没有图片等其它内容），返回附件列表；
- * 支持 OpenAI 兼容 file/input_file/document part（内容随请求带来），也支持客户端把文件存到本机后
- * 只发本机路径占位描述的形态（内容稍后用当前手的桥接读取）。
- * 否则返回 null（走正常模型流程）。
- */
 export function extractHtmlAttachments(parts) {
-  if (!Array.isArray(parts) || !parts.length) return null;
-  const texts = [];
-  const out = [];
-  for (const p of parts) {
-    if (!p || typeof p !== 'object') return null;
-    if (p.type === 'text') {
-      if (typeof p.text === 'string' && p.text.trim()) texts.push(p.text.trim());
-      continue;
-    }
-    if (!FILE_PART_TYPES.has(p.type)) return null;
-    const att = parseAttachmentPart(p);
-    if (!att) return null;
-    out.push(att);
-  }
-  if (out.length) {
-    if (texts.length) return null; // 同时带文字/附件外的文本，不算单发附件
-    return out;
-  }
-  if (texts.length === 1) return parseAttachmentDescriptorText(texts[0]);
-  if (texts.length > 1) return parseAttachmentDescriptorText(texts.join('\n'));
-  return null;
+  return extractAttachmentsFromParts(parts, { parseAttachmentPart, parseDescriptorText: parseAttachmentDescriptorText });
 }
 
-function verifyAttachmentBytes(buf, size, shaPrefix) {
-  if (!buf || !buf.length) return false;
-  if (Number.isFinite(size) && size > 0 && buf.length !== size) return false;
-  const hash = sha256(buf).toLowerCase();
-  return hash.startsWith(String(shaPrefix || '').toLowerCase());
-}
-
-/** 通过当前手的 MCP 桥接读取本机 HTML 附件（只用受限的 fs_read_attachment / fs_read，不再经 exec 读文件）。 */
 async function readRemoteAttachment(att, endId) {
   const id = String(endId || '').toLowerCase();
   if (!id || !att?.remotePath) return null;
@@ -329,11 +191,6 @@ async function readRemoteAttachment(att, endId) {
   return null;
 }
 
-function cleanupTempFiles(list) {
-  for (const att of list || []) {
-    if (att?.tempPath) void fs.rm(att.tempPath, { force: true }).catch(() => {});
-  }
-}
 
 /** 把占位式附件（html 为空、带 remotePath）通过当前手读取；大文件经 /fs/raw 流式直写临时文件，任一失败返回 null。 */
 export async function resolveHtmlAttachments(

@@ -1,4 +1,4 @@
-import { api, el, esc, fmtTime } from '../shared.js';
+import { api, el, esc, fmtTime, getSettings } from '../shared.js';
 import {
   badge,
   button,
@@ -47,6 +47,34 @@ interface ToolInfo {
   name: string;
   description?: string;
   paramCount?: number;
+}
+
+function versionOlder(a: string, b: string): boolean {
+  const pa = String(a || '')
+    .split('.')
+    .map((n) => parseInt(n, 10) || 0);
+  const pb = String(b || '')
+    .split('.')
+    .map((n) => parseInt(n, 10) || 0);
+  for (let i = 0; i < Math.max(pa.length, pb.length); i += 1) {
+    const x = pa[i] || 0;
+    const y = pb[i] || 0;
+    if (x !== y) return x < y;
+  }
+  return false;
+}
+
+function saveDownloadBlob(data: Uint8Array, filename: string): void {
+  const bytes = data instanceof Uint8Array ? data : new Uint8Array(data);
+  const buf = bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer;
+  const href = URL.createObjectURL(new Blob([buf], { type: 'application/zip' }));
+  const a = document.createElement('a');
+  a.href = href;
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(href), 1000);
 }
 
 function endsOf(s: ProxyState): Array<[string, EndInfo]> {
@@ -384,7 +412,7 @@ function build(
     if (remoteOnly) bridgePill.title = '桥接已禁用：只保留发消息与传文件，调用工具和后续桥接功能不可用';
     meta.appendChild(bridgePill);
     if (b?.bridgeVersion && !remoteOnly) {
-      const verPill = latestBridgeVersion && b.bridgeVersion !== latestBridgeVersion
+      const verPill = latestBridgeVersion && versionOlder(b.bridgeVersion, latestBridgeVersion)
         ? pill(`桥接 v${b.bridgeVersion}（可更新）`, 'warn')
         : pill(`桥接 v${b.bridgeVersion}`, 'off');
       verPill.title = latestBridgeVersion
@@ -439,6 +467,18 @@ function build(
         void openPushHelper(id, String(info.name || id), b?.probe || null, onBridgeChanged),
       );
       actions.appendChild(pushBtn);
+      const probeBtn = button('重新探测', 'ghost', async () => {
+        setLoading(probeBtn, '探测中…');
+        const r = await api<{ ok?: boolean; error?: string }>('/v1/admin/mcp-hands/probe', 'POST', { endId: id });
+        setLoading(probeBtn, null);
+        if (r.ok && r.data?.ok !== false) {
+          toast('已重新探测该 agent 的环境与配置可写性');
+          onBridgeChanged();
+        } else {
+          toast(r.data?.error || r.error || '重新探测失败', { error: true });
+        }
+      });
+      actions.appendChild(probeBtn);
       const applyBtn = button('下发远程配置', 'ghost', async () => {
         setLoading(applyBtn, '下发中…');
         const r = await api<{
@@ -457,6 +497,24 @@ function build(
       actions.appendChild(applyBtn);
     }
     if (b?.configured) {
+      const downloadHelperBtn = button('下载助手更新包', 'ghost', async () => {
+        const s = getSettings();
+        const platform = String(b?.probe?.platformKey || 'linux-arm64');
+        const adapter = String(b?.probe?.recommendedAdapter || '');
+        const path =
+          `/v1/admin/mcp-hands/helper-bundle?endId=${encodeURIComponent(id)}&platform=${encodeURIComponent(platform)}` +
+          `&writeConfig=${adapter ? 1 : 0}&adapter=${encodeURIComponent(adapter)}`;
+        setLoading(downloadHelperBtn, '下载中…');
+        const res = await window.secretaryPavilion.download({ baseUrl: s.baseUrl, token: s.token, path }).catch(() => null);
+        setLoading(downloadHelperBtn, null);
+        if (!res?.ok || !res.data) {
+          toast(`下载失败（${res?.error || '未知错误'}）`, { error: true });
+          return;
+        }
+        saveDownloadBlob(res.data, res.filename || `sp-helper-${id}.zip`);
+        toast(`助手更新包已下载（${platform}${adapter ? ' · 自动改配置版' : ' · 仅隧道版'}）`);
+      });
+      actions.appendChild(downloadHelperBtn);
       const updateBridgeBtn = button('更新桥接部件', 'ghost', async () => {
         setLoading(updateBridgeBtn, '更新中…');
         const r = await api<{

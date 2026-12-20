@@ -94,6 +94,22 @@ const REPLACE_INSTRUCTION = [
 let debounceTimer = null;
 let running = false;
 let dirty = false;
+let capturesCache = null;
+let keepsCache = null;
+
+function invalidateCaptureCaches() {
+  capturesCache = null;
+  keepsCache = null;
+}
+
+async function promptFilesSignature(names) {
+  const parts = [];
+  for (const name of [...names].sort()) {
+    const st = await fs.stat(path.join(PROMPTS_DIR, name)).catch(() => null);
+    if (st) parts.push(`${name}:${st.mtimeMs}:${st.size}`);
+  }
+  return parts.join('|');
+}
 
 export async function capture(endId, systemContents, meta = {}) {
   await ensureDir(PROMPTS_DIR);
@@ -149,6 +165,7 @@ export async function capture(endId, systemContents, meta = {}) {
     rec.history = rec.history.slice().sort((a, b) => (Number(b.capturedAt) || 0) - (Number(a.capturedAt) || 0));
     rec.updatedAt = Date.now();
     await atomicWrite(file, JSON.stringify(rec, null, 2));
+    invalidateCaptureCaches();
     scheduleUnify();
   }
   return changed;
@@ -219,9 +236,11 @@ export async function latestCaptures() {
   } catch {
     return {};
   }
+  const relevant = files.filter((f) => f.endsWith('.json') && f !== 'unified.meta.json');
+  const sig = await promptFilesSignature(relevant);
+  if (capturesCache && capturesCache.sig === sig) return capturesCache.value;
   const out = {};
-  for (const f of files) {
-    if (!f.endsWith('.json') || f === 'unified.meta.json') continue;
+  for (const f of relevant) {
     const text = await readFileIfExists(path.join(PROMPTS_DIR, f));
     if (!text) continue;
     try {
@@ -237,6 +256,7 @@ export async function latestCaptures() {
       // skip
     }
   }
+  capturesCache = { sig, value: out };
   return out;
 }
 
@@ -296,6 +316,7 @@ export async function migrateLegacyDesktopCaptures() {
   rec.history = remain;
   rec.updatedAt = Date.now();
   await atomicWrite(srcFile, JSON.stringify(rec, null, 2));
+  invalidateCaptureCaches();
   return { moved };
 }
 
@@ -311,6 +332,7 @@ export async function removeEndPromptData(endId) {
       if (e.code !== 'ENOENT') throw e;
     }
   }
+  if (removed) invalidateCaptureCaches();
   return removed;
 }
 
@@ -321,13 +343,17 @@ export async function latestKeeps() {
   } catch {
     return {};
   }
+  const relevant = files.filter((f) => /^keep-(.+)\.md$/.test(f));
+  const sig = await promptFilesSignature(relevant);
+  if (keepsCache && keepsCache.sig === sig) return keepsCache.value;
   const out = {};
-  for (const f of files) {
+  for (const f of relevant) {
     const m = /^keep-(.+)\.md$/.exec(f);
     if (!m) continue;
     const text = await readFileIfExists(path.join(PROMPTS_DIR, f));
     if (text && text.trim()) out[m[1]] = text.trim();
   }
+  keepsCache = { sig, value: out };
   return out;
 }
 
@@ -338,6 +364,7 @@ export async function readKeep(endId) {
 export async function writeKeep(endId, content) {
   await ensureDir(PROMPTS_DIR);
   await atomicWrite(path.join(PROMPTS_DIR, `keep-${sanitizeEnd(endId)}.md`), String(content ?? ''));
+  invalidateCaptureCaches();
   scheduleUnify();
 }
 

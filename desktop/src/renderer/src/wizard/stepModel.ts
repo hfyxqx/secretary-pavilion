@@ -1,4 +1,5 @@
 import { api, el, esc } from '../shared.js';
+import { UPSTREAM_PRESETS } from '../upstreamPresets.js';
 import { bigButton, ghostButton, markStep, statusBox, stepActions, type WizardCtx } from './run.js';
 
 interface UpstreamRow {
@@ -20,13 +21,6 @@ interface UpstreamsAnswer {
   error?: string;
 }
 
-const PRESETS = [
-  { label: 'DeepSeek', baseUrl: 'https://api.deepseek.com/v1', model: 'deepseek-chat' },
-  { label: 'OpenAI', baseUrl: 'https://api.openai.com/v1', model: 'gpt-4o-mini' },
-  { label: 'OpenCode Go', baseUrl: 'https://opencode.ai/inference/go/v1', model: '' },
-  { label: '本机 Ollama', baseUrl: 'http://127.0.0.1:11434/v1', model: 'qwen2.5' },
-];
-
 function buildApiCard(ctx: WizardCtx, row: UpstreamRow, opts: { isDefault: boolean; onRemove?: () => void }) {
   const card = el('div', { class: `api-card${opts.isDefault ? ' default' : ''}` });
   const head = el('div', { class: 'api-card-head' });
@@ -45,7 +39,7 @@ function buildApiCard(ctx: WizardCtx, row: UpstreamRow, opts: { isDefault: boole
 
   if (opts.isDefault) {
     const presetRow = el('div', { class: 'chip-row' });
-    for (const preset of PRESETS) {
+    for (const preset of UPSTREAM_PRESETS) {
       const chip = el('button', { class: 'chip', type: 'button', title: preset.baseUrl }, esc(preset.label));
       chip.addEventListener('click', () => {
         row.baseUrl = preset.baseUrl;
@@ -133,7 +127,6 @@ export function renderStepModel(ctx: WizardCtx): void {
   const extraArea = el('div', { class: 'api-extra-area', style: 'display:none' });
   p.appendChild(extraArea);
   let extrasOpen = false;
-  let extraCount = 0;
 
   const moreBtn = ghostButton('一次性多存几个');
   const moreRow = el('div', { class: 'row', style: 'margin-top:6px' });
@@ -189,7 +182,6 @@ export function renderStepModel(ctx: WizardCtx): void {
     const plus = el('button', { class: 'api-plus', type: 'button', title: '再加一个 API' }, '＋');
     plus.addEventListener('click', () => {
       entries.push({ baseUrl: '', model: '', apiKey: '' });
-      extraCount += 1;
       drawExtras();
     });
     extraArea.appendChild(plus);
@@ -208,7 +200,6 @@ export function renderStepModel(ctx: WizardCtx): void {
     moreBtn.textContent = extrasOpen ? '收起多存' : '一次性多存几个';
     if (extrasOpen && entries.length === 1) {
       entries.push({ baseUrl: '', model: '', apiKey: '' });
-      extraCount += 1;
     }
     if (extrasOpen) drawExtras();
   });
@@ -314,6 +305,5 @@ export function renderStepModel(ctx: WizardCtx): void {
     if (entries.length && entries[0].baseUrl.trim() && entries[0].model.trim()) {
       nextRow.style.display = '';
     }
-    void loaded;
   })();
 }

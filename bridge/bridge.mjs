@@ -17,6 +17,7 @@ import readline from 'node:readline';
 import net from 'node:net';
 
 const VERSION = '1.3.0';
+const CONFIG_VERSION = 2;
 const MAX_BODY_BYTES = 64 * 1024 * 1024;
 const MAX_EXEC_OUTPUT = 64 * 1024;
 
@@ -1513,7 +1514,7 @@ export function createBridgeServer(overrides = {}, runtime = {}) {
       return;
     }
     if (url.pathname === '/health' && req.method === 'GET') {
-      sendJson(200, { ok: true, id: cfg.id, name: cfg.name, agent: cfg.agent, platform: process.platform, skillsDir: cfg.skillsDir, roots: cfg.roots, skillsDirWarning: cfg.skillsDirWarning || '', allowExec: cfg.allowExec, allowArbitraryPaths: cfg.allowArbitraryPaths === true, fsRawContained: true, remoteOnly: cfg.remoteOnly === true, tools: toolDefs(cfg).map((d) => d.name), version: VERSION, tsnetMobile: tsnetMobile.status() });
+      sendJson(200, { ok: true, id: cfg.id, name: cfg.name, agent: cfg.agent, platform: process.platform, skillsDir: cfg.skillsDir, roots: cfg.roots, skillsDirWarning: cfg.skillsDirWarning || '', allowExec: cfg.allowExec, allowArbitraryPaths: cfg.allowArbitraryPaths === true, fsRawContained: true, configVersion: CONFIG_VERSION, capabilities: { fsRawContained: true, attachmentPathMap: true, tsnetAuthKey: true, allowArbitraryPaths: cfg.allowArbitraryPaths === true }, remoteOnly: cfg.remoteOnly === true, tools: toolDefs(cfg).map((d) => d.name), version: VERSION, tsnetMobile: tsnetMobile.status() });
       return;
     }
     if (url.pathname.startsWith('/mcp') && req.method !== 'POST') {

@@ -137,6 +137,16 @@ export function el<K extends keyof HTMLElementTagNameMap>(tag: K, attrs: Record<
   return node;
 }
 
+/** 交给主进程用系统默认软件打开本地目录或文档（只允许数据/仓库目录内的目录与文档类型）。 */
+export async function openLocalPath(target: string): Promise<boolean> {
+  try {
+    if (typeof window.secretaryPavilion?.openPath !== 'function') return false;
+    return (await window.secretaryPavilion.openPath(target)) === true;
+  } catch {
+    return false;
+  }
+}
+
 export function clipText(text: string, max: number): string {
   return text.length > max ? `${text.slice(0, max)}…` : text;
 }
@@ -168,4 +178,3 @@ export function esc(text: unknown): string {
     .replace(/"/g, '&quot;');
 }
 
-export const CORE_FILES = ['SOUL.md', 'AGENTS.md', 'USER.md', 'MEMORY.md', 'DREAMS.md', 'tools.md'];

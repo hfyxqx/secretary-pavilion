@@ -657,8 +657,8 @@ export async function renderSessions(host: HTMLElement, opts?: { sessionId?: str
     }
     const res = r.data;
     toast(
-      `已清理 ${res.matched ?? matched} 条：知识库导出 ${res.removed?.kbFiles ?? 0} 篇、索引源 ${res.removed?.indexSources ?? 0} 个已同步；备份在 ${res.backupDir || '数据目录 backups'}`,
-      { sticky: true },
+      `已清理 ${res.matched ?? matched} 条：知识库导出 ${res.removed?.kbFiles ?? 0} 篇、索引源 ${res.removed?.indexSources ?? 0} 个已同步；备份在 ${res.backupDir || '数据目录 backups'}，可在回收站还原`,
+      { sticky: true, action: { label: '去回收站', onClick: () => navigate('recycle') } },
     );
     st.selectedId = '';
     st.token += 1;

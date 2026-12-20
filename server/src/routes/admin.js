@@ -33,7 +33,10 @@ const ALLOWED_CONFIG_KEYS = [
   'host',
   'port',
   'authToken',
+  'allowedHosts',
   'upstream',
+  'upstreams',
+  'defaultUpstreamId',
   'mcpHands',
   'maxRounds',
   'toolTimeoutMs',
@@ -81,6 +84,16 @@ function filteredPatch(body) {
         return { ...h, token: old?.token || '' };
       }
       return h;
+    });
+  }
+  if (Array.isArray(patch.upstreams)) {
+    const cur = getConfig().upstreams || [];
+    patch.upstreams = patch.upstreams.map((u) => {
+      if (u && typeof u === 'object' && u.apiKey === '******') {
+        const old = cur.find((x) => x && x.id === u.id);
+        return { ...u, apiKey: old?.apiKey || '' };
+      }
+      return u;
     });
   }
   return patch;
@@ -262,10 +275,8 @@ export async function adminRoutes(req, res, url) {
   }
 
   if (url.pathname === '/v1/admin/mcp-hands' && req.method === 'GET') {
+    // 只读缓存状态：发现/探活由后台定时器或显式 /refresh、/probe 触发，轮询本接口不再扫网段或逐手探测
     const mcp = await import('../mcpHands.js');
-    await mcp.autoDiscoverHands().catch(() => {});
-    await mcp.refreshBridgeHealths().catch(() => {});
-    await mcp.refreshHandProbes().catch(() => {});
     const hands = mcp.getMcpHandsStatus();
     const now = Date.now();
     const statusById = new Map(hands.map((h) => [h.id, h]));
@@ -652,12 +663,41 @@ export async function adminRoutes(req, res, url) {
       if (provider === 'layer') {
         sendJSON(res, 200, { ok: false, error: 'layer 模式已移除：意识机制默认内置（data/consciousness + data/wiki）' });
       } else if (provider === 'mem0') {
-        const baseUrl = String(body.baseUrl || getConfig().consciousness?.mem0?.baseUrl || '');
+        const baseUrl = String(body.baseUrl || getConfig().consciousness?.mem0?.baseUrl || '').trim();
         const all = await identity.readAll();
         const docs = identity.CORE_FILES.map((f) => toDocStat(f, all[f], true, isPlaceholderText(all[f])));
+        let ready = false;
+        let error = '';
+        let httpStatus = 0;
+        if (!baseUrl) {
+          error = '还没填写 Mem0 地址';
+        } else if (!/^https?:\/\//i.test(baseUrl)) {
+          error = 'Mem0 地址需要以 http:// 或 https:// 开头';
+        } else {
+          try {
+            const probeRes = await fetch(baseUrl, { method: 'GET', signal: AbortSignal.timeout(4000) });
+            httpStatus = probeRes.status;
+            ready = true;
+            try {
+              await probeRes.body?.cancel?.();
+            } catch {
+              // ignore
+            }
+          } catch (e) {
+            error = e?.name === 'TimeoutError' || e?.name === 'AbortError'
+              ? '连接 Mem0 超时（4 秒）：请确认地址可达、服务已启动'
+              : `连接不上 Mem0：${e?.message || String(e)}`;
+          }
+        }
         sendJSON(res, 200, {
           ok: true,
-          info: { id: 'mem0', label: 'Mem0 记忆服务', ready: Boolean(baseUrl), details: { baseUrl } },
+          info: {
+            id: 'mem0',
+            label: 'Mem0 记忆服务',
+            ready,
+            ...(error ? { error } : {}),
+            details: { baseUrl, ...(httpStatus ? { httpStatus } : {}) },
+          },
           docs,
           environment: identity.ENV_DESCRIPTION,
         });
@@ -985,25 +1025,6 @@ export async function adminRoutes(req, res, url) {
         latencyMs: Date.now() - t0,
         error: redact(rawMsg),
       });
-    }
-    return true;
-  }
-
-  if (url.pathname === '/v1/admin/prompts/analyze/stream' && req.method === 'POST') {
-    const body = await readJSON(req).catch(() => ({}));
-    if (!body.end) {
-      sendError(res, 400, '缺少 end');
-      return true;
-    }
-    const sse = createClientSSE(res, { hello: false });
-    sse.start();
-    const emit = (evt) => sse.commentEvent(evt);
-    try {
-      await prompt.analyzeSegmentationStreaming(body.end, emit);
-    } catch (e) {
-      emit({ type: 'error', error: e.message });
-    } finally {
-      sse.end();
     }
     return true;
   }

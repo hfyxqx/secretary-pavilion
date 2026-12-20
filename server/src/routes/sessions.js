@@ -27,9 +27,10 @@ export async function sessionRoutes(req, res, url) {
   const agentId = String(req.agentAuth || '');
   if (url.pathname === '/v1/sessions' && req.method === 'GET') {
     const all = await listSessions();
+    const nodeMap = new Map(sessionNodes.allNodes().map((n) => [n.current_session_id, n]));
     const sessions = [];
     for (const item of all) {
-      const node = sessionNodes.nodeBySessionId(item.id);
+      const node = nodeMap.get(item.id) || null;
       if (agentId) {
         const ends = Array.isArray(item.ends) ? item.ends : Object.keys(item.ends || {});
         if (!ends.includes(agentId) && node?.end_id !== agentId) continue;

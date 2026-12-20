@@ -180,7 +180,7 @@
 
 > **桥接 1.3.0 路径与附件约束**：隐藏只读工具 `fs_read_attachment`（不列入 `tools/list`、不暴露给模型）用于代理的单发附件入库拦截，**必须带占位描述里的 `size` 与 `sha256`（至少 8 位十六进制）**；路径只能是 `attachmentPathMap` 映射后的路径或落在 `roots` 内（显式 `allowArbitraryPaths:true` 才放开任意绝对路径，默认 false），映射剩余路径不得含 `..`。`/fs/raw` 的 GET/HEAD/PUT 同样只允许 `roots` 与 `attachmentPathMap` 目标目录内（同样由 `allowArbitraryPaths` 放开）。支持 HTML 与 .docx/.doc/.rtf/.wps/.pdf/.txt 附件（非 HTML 返回 `contentBase64`），`/fs/raw` 的 GET/HEAD/hash 按 `attachmentPathMap` 解析虚拟路径。代理对占位描述只做与客户端无关的**结构识别**（OpenAI 兼容 file/input_file/document part；或整条消息只是一段/多段 XML 元素或方括号描述块，含 filename/path/size/sha256）；**代理不再用 `exec dd` 等命令读附件**，旧桥接（`/health.version < 1.3.0` 且未声明 `fsRawContained`）不调用 `/fs/raw` 流式读取，只尝试 `fs_read_attachment`/`fs_read`，失败则按普通消息处理。若客户端报出的是虚拟/应用私有路径，由桥接配置 `attachmentPathMap`（`[{from,to}]` 路径前缀映射，agent 安装时按自身环境填写）在桥接侧转成实际路径。
 
-`tsnetMobile` 配置：`{ enabled, binary, hostname, remoteHost, remotePort, localHost, localPort, stateDir, authKey }`（相对路径按 config.json 所在目录解析；默认关闭）。**两波安装**：第一波 `/v1/mcp-bridge/bundle` / `sp-bridge-*.zip` 只含 `bridge.mjs + config.json + README.txt`（`tsnetMobile.enabled=false`、`connection.adapter=''`）；第一波安装引导默认要求桥接与客户端启动绑定（Hermes 写入自身 `config.yaml` 的 `mcp_servers.sp-bridge` 并用 `--stdio` 随客户端启停，其它客户端注册为本机 MCP server；默认不建开机自启/计划任务/独立后台常驻）。仅当代理与客户端在同一台设备（配置 URL 为本机回环地址）时，可在安装引导里手动勾选“关闭客户端后也保持连接”，`GET /v1/admin/mcp-hands/guide?endId=&standalone=1` 才会生成后台常驻/自启步骤，非本机端返回 400。连上后 `GET /v1/admin/mcp-hands` 会刷新 `/health` 并调 `probe_environment` 存 `probe`，管理端agent 行显示目标平台并可「推送远程助手」：`POST /v1/admin/mcp-hands/push-helper {endId, writeConfig, authKey?}` 按探测的 `platformKey`/`recommendedAdapter` 选择变体，经 MCP `install_remote_helper`（可选 `authKey` 写入 `tsnetMobile.authKey`，登录页打不开时免扫码登录）让桥接从 `/v1/mcp-bridge/helper?code=<一次性短码>` 下载助手（短码绑定端与平台、5 分钟过期、单次使用），更新并持久化 `config.json` 后启动；也可下载 `/v1/admin/mcp-hands/helper-bundle?endId=&platform=&writeConfig=&adapter=` 更新包覆盖安装。平台映射：linux-arm64、linux-x64、win32-x64、darwin-arm64、darwin-x64（`npm run build:tsnet-mobile:all` 或 `scripts/build-tsnet.js --target=<平台>` 构建）；带自动改配置版写入 `connection.adapter`（Hermes），仅隧道版留空。每个 agent 的桥接端口与 `tsnetMobile.localPort` 由 `agentTokens#ensureAgentPorts` 独立分配（首个 8765/18787，之后顺延），同设备多 agent 不共用助手/端口。启用后桥接托管手机侧 `tsnet-mobile` 子进程（`TSNET_MODE=client`，本机 `localHost:localPort` → 经 tailnet 拨号电脑端 `remoteHost:remotePort`；`TSNET_EXIT_ON_STDIN_EOF=1` 防孤儿），崩溃退避重启；本机端口已有同助手监听时 `reused` 复用、释放后接管。`/v1/admin/mcp-hands` 返回的 `ends[].tsnetMobile`、`ends[].probe` 供管理端显示与打开首次 `AUTH_URL`。`POST /v1/admin/mcp-hands/probe {endId}` 可手动重新探测。
+`tsnetMobile` 配置：`{ enabled, binary, hostname, remoteHost, remotePort, localHost, localPort, stateDir, authKey }`（相对路径按 config.json 所在目录解析；默认关闭）。**两波安装**：第一波 `/v1/mcp-bridge/bundle` / `sp-bridge-*.zip` 只含 `bridge.mjs + config.json + README.txt`（`tsnetMobile.enabled=false`、`connection.adapter=''`）；第一波安装引导默认要求桥接与客户端启动绑定（Hermes 写入自身 `config.yaml` 的 `mcp_servers.sp-bridge` 并用 `--stdio` 随客户端启停，其它客户端注册为本机 MCP server；默认不建开机自启/计划任务/独立后台常驻）。仅当代理与客户端在同一台设备（配置 URL 为本机回环地址）时，可在安装引导里手动勾选“关闭客户端后也保持连接”，`GET /v1/admin/mcp-hands/guide?endId=&standalone=1` 才会生成后台常驻/自启步骤，非本机端返回 400。连上后由后台定时器每 60 秒刷新 `/health` 并调 `probe_environment` 存 `probe`（`GET /v1/admin/mcp-hands` 只读缓存；需要立即刷新用 `POST /v1/admin/mcp-hands/refresh` / `probe`），管理端agent 行显示目标平台并可「推送远程助手」：`POST /v1/admin/mcp-hands/push-helper {endId, writeConfig, authKey?}` 按探测的 `platformKey`/`recommendedAdapter` 选择变体，经 MCP `install_remote_helper`（可选 `authKey` 写入 `tsnetMobile.authKey`，登录页打不开时免扫码登录）让桥接从 `/v1/mcp-bridge/helper?code=<一次性短码>` 下载助手（短码绑定端与平台、5 分钟过期、单次使用），更新并持久化 `config.json` 后启动；也可下载 `/v1/admin/mcp-hands/helper-bundle?endId=&platform=&writeConfig=&adapter=` 更新包覆盖安装。平台映射：linux-arm64、linux-x64、win32-x64、darwin-arm64、darwin-x64（`npm run build:tsnet-mobile:all` 或 `scripts/build-tsnet.js --target=<平台>` 构建）；带自动改配置版写入 `connection.adapter`（Hermes），仅隧道版留空。每个 agent 的桥接端口与 `tsnetMobile.localPort` 由 `agentTokens#ensureAgentPorts` 独立分配（首个 8765/18787，之后顺延），同设备多 agent 不共用助手/端口。启用后桥接托管手机侧 `tsnet-mobile` 子进程（`TSNET_MODE=client`，本机 `localHost:localPort` → 经 tailnet 拨号电脑端 `remoteHost:remotePort`；`TSNET_EXIT_ON_STDIN_EOF=1` 防孤儿），崩溃退避重启；本机端口已有同助手监听时 `reused` 复用、释放后接管。`/v1/admin/mcp-hands` 返回的 `ends[].tsnetMobile`、`ends[].probe` 供管理端显示与打开首次 `AUTH_URL`。`POST /v1/admin/mcp-hands/probe {endId}` 可手动重新探测。
 
 **Skill 书架 zip 化与手动导入**：书架目录 `data/wiki/10-素材/技能书架/`（旧 `data/consciousness/skills/` 自动迁移） 统一保存为 `<技能名>.zip`（含 `SKILL.md` 与资源文件，UTF-8 文件名，deflate/store 标准 zip）；旧的 `<技能名>/` 目录在 `scanShelf` 时自动打包成 zip 并把原目录移入隐藏 `.legacy-dirs/`。`POST /v1/admin/skills/import` 接收 `{filename, dataBase64, overwrite?}`：校验 zip 路径安全、过滤密钥/垃圾文件、要求根目录或单个顶层文件夹内有 `SKILL.md`；同名返回 409 `{conflict:true,name}`，`overwrite:true` 时旧 zip 备份到隐藏 `.backups/` 后覆盖；返回 `{ok,name,displayName,files,bytes,overwritten}`。传送/端领取改为从 zip 按文件读取。`GET /v1/admin/skills` 的技能项增加 `category` 字段（`.shelf.json` 的 `category` > `SKILL.md` frontmatter 的 `category/categories` > 关键词自动分类，兜底「其他」），管理端据此做分类筛选、搜索与排序。
 **桥接部件更新/禁用**：桥接新增 `remoteOnly` 配置（持久化到 config.json）。`POST /bridge-component/uninstall`（桥接侧，Bearer token）把 `remoteOnly=true`：`/mcp` 的 `tools/list` 返回空、`tools/call` 拒绝，`toolDefs` 为空；隧道（tsnet-mobile）与 `/fs/raw` 继续工作，因此远程仅保留发消息与传文件。`POST /bridge-component/update` 接收 `{content}`（最新 `bridge.mjs`）原子写回自身脚本（保留 `.bak-*` 备份）并把 `remoteOnly=false` 恢复工具；`/health` 响应增加 `remoteOnly`。代理端 `POST /v1/admin/mcp-hands/update-bridge {endId}` / `POST /v1/admin/mcp-hands/uninstall-bridge {endId}` 经桥接控制端点执行禁用（不经 MCP 工具，禁用后仍可用），`GET /v1/admin/mcp-hands` 的 `ends[].mcpRemoteOnly` 与管理端设备行据此显示「桥接已禁用」。`proxy__transfer_file` 不再依赖 MCP 工具探测，只走 `/fs/raw`，卸载后传文件仍可用。
@@ -201,7 +201,7 @@
 
 | 接口 | 说明 |
 |---|---|
-| `GET/PUT /v1/admin/config` | 配置读写（敏感值掩码）；`upstream` 与默认上游保持同步 |
+| `GET/PUT /v1/admin/config` | 配置读写（敏感值掩码）；`upstream` 与默认上游保持同步；PUT 白名单含 `upstreams`/`defaultUpstreamId`/`allowedHosts`，GET→改一项→PUT 不丢其它字段（星号掩码的密钥/token 会按 id 还原为原值） |
 | `GET /v1/admin/vault-adapters` | 知识库外部编辑器适配器列表、当前适配器（`consciousness.vaultEditor.adapter`，默认 `obsidian-isolated`）与就绪状态 |
 | `POST /v1/admin/vault-adapters/:id/prepare` | 准备指定适配器环境（独立 Obsidian：调用 `setup-obsidian.ps1` 复用副本/私有档案） |
 | `POST /v1/admin/vault-adapters/:id/open` | 用指定适配器打开知识库（独立 Obsidian：带隔离环境变量拉起 `Obsidian.exe`） |
@@ -213,23 +213,25 @@
 | `POST /v1/admin/onboarding/assist` | 首次引导 AI 帮写核心文档 `{file, instruction, content?}`（走默认主 API，独立帮写系统提示词，不落盘） |
 | `POST /v1/admin/onboarding/prompts/save` | 首次引导保存截取的系统提示词到 tools.md 分节 `{end, content?, software?}` |
 | `GET /v1/admin/overview` | 总览（健康、端、工具、会话统计） |
-| `POST /v1/admin/setup/probe` | 探测候选连接（设置页保存前验证地址与口令） |
-| `POST /v1/admin/consciousness/test` | 测试候选意识 provider（builtin / mem0） |
-| `POST /v1/admin/prompts/analyze/stream` | 系统提示词分段标注（SSE `:evt` 流式） |
+| `POST /v1/admin/setup/probe` | 首次引导连接步骤的本机自检（用当前局域网地址与口令探测 `/v1/health`） |
+| `POST /v1/admin/consciousness/test` | 测试候选意识 provider（builtin / mem0）：mem0 会真实请求其 baseUrl（4 秒超时），不可达返回 `ready:false` 与原因 |
 | `GET /v1/admin/migration/sources` | 扫描可迁移的意识源（OpenClaw / packed） |
 | `POST /v1/admin/migration/plan` | 生成迁移计划（返回 planId） |
 | `POST /v1/admin/migration/apply` | 按计划应用迁移 `{planId, ids}`（技能条目整份复制进 skill 书架） |
 | `GET /v1/admin/skills` | Skill 书架列表（技能、已接入端、传送记录） |
+| `POST /v1/admin/skills/import` | 手动导入技能 zip `{filename, dataBase64, overwrite?}`（路径安全校验、过滤密钥/垃圾文件、同名 409，覆盖先备份 `.backups/`） |
+| `GET /v1/admin/embedding/status` | 内置/远端嵌入模型与运行态状态 |
+| `POST /v1/admin/embedding/install` | 触发内置嵌入模型下载安装 `{model?}` |
 | `POST /v1/admin/skills/deliver` | 把书架技能排给某个已接入端传送 `{skill, end}`（目标为已连接 MCP 手时直接经 `install_skill` 送达） |
 | `DELETE /v1/admin/skills/:name` | 删除书架技能：zip 先备份到隐藏 `.backups/`、清 `.shelf.json` 元数据、取消该技能未送达的传送记录（已送达历史保留） |
-| `GET /v1/admin/mcp-hands` | MCP 手连接状态与工具清单 + 已接入端列表（供生成桥接安装引导） |
+| `GET /v1/admin/mcp-hands` | MCP 手连接状态与工具清单 + 已接入端列表（只读缓存；后台每 60 秒刷新健康与只读探测，不再因轮询扫网段） |
 | `POST /v1/admin/mcp-hands/refresh` | 重连全部 MCP 手并补发其遗留的 pending 技能传送 |
-| `POST /v1/admin/mcp-hands/probe` | 对已连接桥接执行只读 `probe_environment`，返回平台/架构/可写配置候选 |
+| `POST /v1/admin/mcp-hands/probe` | 对已连接桥接立即执行只读 `probe_environment`，返回平台/架构/可写配置候选（管理端「重新探测」按钮） |
 | `POST /v1/admin/mcp-hands/apply-connection` | 代理端触发已连接桥接的 `apply_connection`，自动把该 agent 模型接口切到本机通道 `{endId}` |
 | `POST /v1/admin/mcp-hands/push-helper` | 第二波：按探测结果推送远程助手 `{endId, writeConfig}`（带自动改配置/仅隧道），桥接自行下载并启动 |
 | `GET /v1/admin/mcp-hands/helper-bundle` | 第二波更新包 zip（`endId/platform/writeConfig/adapter`；覆盖安装用） |
 | `GET /v1/mcp-bridge/helper?code=` | 公开助手二进制下载（免代理 authToken；一次性短码绑定端与平台，5 分钟过期、单次使用） |
-| `GET /v1/admin/mcp-hands/guide?endId=` | 桥接安装助手：返回教程步骤、建议连接地址、稳定令牌与给该 agent 软件的安装提示词 |
+| `GET /v1/admin/mcp-hands/guide?endId=` | 桥接安装助手：返回教程步骤、建议连接地址、稳定令牌与给该 agent 软件的安装提示词（全部客户端统一通用教程/提示词，不含具体客户端专属适配） |
 | `GET /v1/admin/mcp-hands/bundle?endId=` | 下载该端的桥接打包 zip（bridge.mjs + config.json + README.txt） |
 | `POST /v1/admin/mcp-hands/activate` | 安装引导完成后自动写入该端的桥接连接配置 `{endId, url?}`（复用专属口令，保存到 `mcpHands` 并立即重连） |
 | `GET /v1/mcp-bridge/bundle?code=` | 供 agent 自行下载的打包 zip（免代理 authToken；一次性短码绑定端，5 分钟过期、单次使用；安装提示词里的地址即使用该短码） |

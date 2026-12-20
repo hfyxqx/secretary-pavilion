@@ -1,5 +1,6 @@
 import { spawn, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
+import http from 'node:http';
 import net from 'node:net';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -40,6 +41,31 @@ function portOpen(port) {
     socket.on('connect', () => done(true));
     socket.on('timeout', () => done(false));
     socket.on('error', () => done(false));
+  });
+}
+
+/** 端口开放不等于代理在跑：请求 /v1/health 确认是秘书阁代理（返回 ok + uptime）才算已在运行。 */
+function proxyHealthy(port) {
+  return new Promise((resolve) => {
+    const req = http.get({ host: '127.0.0.1', port, path: '/v1/health', timeout: 900 }, (res) => {
+      let raw = '';
+      res.on('data', (c) => {
+        if (raw.length < 2000) raw += c;
+      });
+      res.on('end', () => {
+        try {
+          const j = JSON.parse(raw);
+          resolve(res.statusCode === 200 && Boolean(j) && j.ok === true && typeof j.uptime === 'number');
+        } catch {
+          resolve(false);
+        }
+      });
+    });
+    req.on('timeout', () => {
+      req.destroy();
+      resolve(false);
+    });
+    req.on('error', () => resolve(false));
   });
 }
 
@@ -156,6 +182,12 @@ function isAdminProcess(pid) {
 
 async function maybeStart(name, port, argv, label) {
   if (port && (await portOpen(port))) {
+    if (name === 'proxy' && !(await proxyHealthy(port))) {
+      console.log(
+        `[代理] 端口 ${port} 已被其他程序占用（不是秘书阁代理）：请关闭占用端口的程序，或修改 ${path.relative(root, configFile) || 'server/config.json'} 里的 port 后重试。`,
+      );
+      return;
+    }
     console.log(`${label}已在运行 (${port})，跳过`);
     return;
   }

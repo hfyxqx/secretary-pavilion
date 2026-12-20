@@ -4,11 +4,20 @@ import { promises as fs } from 'node:fs';
 import { vaultRoot } from './consciousness/store.js';
 import { atomicWrite, ensureDir, sha256 } from './util.js';
 import { streamHandAttachmentToTemp } from './kbAttachStream.js';
+import {
+  FILE_PART_TYPES,
+  firstString,
+  safeBaseName as safeBaseNameShared,
+  descriptorFrom as descriptorFromShared,
+  parseAttachmentDescriptorText as parseAttachmentDescriptorTextShared,
+  extractAttachmentsFromParts,
+  verifyAttachmentBytes,
+  cleanupTempFiles,
+} from './attachments/descriptor.js';
 
 export const WORD_SHELF_SUBDIR = '文本';
 const WORD_EXT_RE = /\.(docx?|rtf|wps|pdf|txt)$/i;
 const BINARY_EXTS = new Set(['doc', 'docx', 'wps', 'pdf']);
-const FILE_PART_TYPES = new Set(['file', 'input_file', 'document', 'attachment']);
 const MIME_EXT = {
   'application/pdf': 'pdf',
   'application/msword': 'doc',
@@ -28,23 +37,8 @@ function isWordName(name) {
   return WORD_EXT_RE.test(String(name || '').trim());
 }
 
-function firstString(...vals) {
-  for (const v of vals) {
-    if (typeof v === 'string' && v.trim()) return v.trim();
-  }
-  return '';
-}
-
 function safeBaseName(raw) {
-  let s = String(raw || '')
-    .replace(/[<>:"/\\|?*\u0000-\u001f]/g, ' ')
-    .replace(/\s+/g, ' ')
-    .trim()
-    .replace(/^\.+|\.+$/g, '')
-    .trim();
-  if (s.length > 80) s = s.slice(0, 80).trim();
-  if (/^(con|prn|aux|nul|com\d|lpt\d)$/i.test(s)) s = `${s}-doc`;
-  return s;
+  return safeBaseNameShared(raw, '-doc');
 }
 
 function timestampSlug(d = new Date()) {
@@ -125,135 +119,20 @@ function parseAttachmentPart(part) {
   return { filename, buffer: buf };
 }
 
-function parseKeyValueAttrs(attrText) {
-  const attrs = {};
-  const re = /([A-Za-z_][\w:-]*)\s*=\s*(?:"([^"]*)"|'([^']*)')/g;
-  for (const m of String(attrText || '').matchAll(re)) attrs[m[1].toLowerCase()] = m[2] ?? m[3] ?? '';
-  return attrs;
-}
-
 function descriptorFrom({ attrs = {}, inner = '' } = {}) {
-  const quoted = [...String(inner || '').matchAll(/["'`]([^"'`]+)["'`]/g)].map((m) => m[1].trim()).filter(Boolean);
-  let filename = '';
-  let remotePath = '';
-  for (const key of ['filename', 'name', 'file', 'title']) {
-    const v = String(attrs[key] || '').trim();
-    if (isWordName(v)) {
-      filename = v;
-      break;
-    }
-  }
-  for (const key of ['path', 'fullpath', 'file', 'src', 'url', 'id']) {
-    const v = String(attrs[key] || '').trim();
-    if (isWordName(v) && /[\\/]/.test(v)) {
-      remotePath = v;
-      break;
-    }
-  }
-  if (!filename || !remotePath) {
-    for (const q of quoted) {
-      if (!isWordName(q)) continue;
-      if (/[\\/]/.test(q)) {
-        if (!remotePath) remotePath = q;
-      } else if (!filename) {
-        filename = q;
-      }
-    }
-  }
-  if (!remotePath) {
-    for (const key of ['path', 'fullpath', 'src', 'url', 'id']) {
-      const v = String(attrs[key] || '').trim();
-      if (v) {
-        remotePath = v;
-        break;
-      }
-    }
-  }
-  if (!filename && remotePath) filename = remotePath.replace(/\\/g, '/').split('/').pop() || '';
-  let size = 0;
-  for (const key of ['size', 'bytes', 'length']) {
-    const n = Number(attrs[key]);
-    if (Number.isFinite(n) && n > 0) {
-      size = n;
-      break;
-    }
-  }
-  if (!size) {
-    const m = /(\d+)\s*(?:bytes?\b|字节)/i.exec(String(inner || ''));
-    if (m) size = Number(m[1]);
-  }
-  let sha256Prefix = String(attrs.sha256 || attrs.hash || attrs.checksum || '').trim().toLowerCase();
-  if (!sha256Prefix) {
-    const m = /(?:sha-?256|hash)\s*[:=]\s*([0-9a-f]{8,64})/i.exec(String(inner || ''));
-    if (m) sha256Prefix = m[1].toLowerCase();
-  }
-  if (!isWordName(filename)) return null;
-  if (!remotePath || !Number.isInteger(size) || size <= 0) return null;
-  if (sha256Prefix && !/^[0-9a-f]{8,64}$/.test(sha256Prefix)) return null;
-  return { filename, buffer: null, remotePath, size, sha256Prefix };
+  const base = descriptorFromShared({ attrs, inner }, { matchName: isWordName });
+  if (!base) return null;
+  return { filename: base.filename, buffer: null, remotePath: base.remotePath, size: base.size, sha256Prefix: base.sha256Prefix };
 }
 
 export function parseAttachmentDescriptorText(text) {
-  const raw = String(text || '').trim();
-  if (!raw) return null;
-  const out = [];
-  const elRe = /<([A-Za-z][\w:.-]*)\b([^>]*?)(?:\/>|>([\s\S]*?)<\/\1>)/g;
-  const els = [...raw.matchAll(elRe)];
-  if (els.length) {
-    if (raw.replace(elRe, '').trim()) return null;
-    for (const m of els) {
-      const att = descriptorFrom({ attrs: parseKeyValueAttrs(m[2]), inner: m[3] || '' });
-      if (!att) return null;
-      out.push(att);
-    }
-    return out;
-  }
-  const brRe = /\[[^\[\]]*\]/g;
-  const brs = [...raw.matchAll(brRe)];
-  if (brs.length) {
-    if (raw.replace(brRe, '').trim()) return null;
-    for (const m of brs) {
-      const att = descriptorFrom({ inner: m[0].slice(1, -1) });
-      if (!att) return null;
-      out.push(att);
-    }
-    return out;
-  }
-  return null;
+  return parseAttachmentDescriptorTextShared(text, descriptorFrom);
 }
 
 export function extractWordAttachments(parts) {
-  if (!Array.isArray(parts) || !parts.length) return null;
-  const texts = [];
-  const out = [];
-  for (const p of parts) {
-    if (!p || typeof p !== 'object') return null;
-    if (p.type === 'text') {
-      if (typeof p.text === 'string' && p.text.trim()) texts.push(p.text.trim());
-      continue;
-    }
-    if (!FILE_PART_TYPES.has(p.type)) return null;
-    const att = parseAttachmentPart(p);
-    if (!att) return null;
-    out.push(att);
-  }
-  if (out.length) {
-    if (texts.length) return null;
-    return out;
-  }
-  if (texts.length === 1) return parseAttachmentDescriptorText(texts[0]);
-  if (texts.length > 1) return parseAttachmentDescriptorText(texts.join('\n'));
-  return null;
+  return extractAttachmentsFromParts(parts, { parseAttachmentPart, parseDescriptorText: parseAttachmentDescriptorText });
 }
 
-function verifyAttachmentBytes(buf, size, shaPrefix) {
-  if (!buf || !buf.length) return false;
-  if (Number.isFinite(size) && size > 0 && buf.length !== size) return false;
-  const hash = sha256(buf).toLowerCase();
-  return hash.startsWith(String(shaPrefix || '').toLowerCase());
-}
-
-/** 通过当前手的 MCP 桥接读取本机文档附件内容（只用 fs_read_attachment，不再经 exec 读文件）。 */
 async function readRemoteAttachment(att, endId) {
   const id = String(endId || '').toLowerCase();
   if (!id || !att?.remotePath) return null;
@@ -277,11 +156,6 @@ async function readRemoteAttachment(att, endId) {
   return null;
 }
 
-function cleanupTempFiles(list) {
-  for (const att of list || []) {
-    if (att?.tempPath) void fs.rm(att.tempPath, { force: true }).catch(() => {});
-  }
-}
 
 export async function resolveWordAttachments(
   attachments,

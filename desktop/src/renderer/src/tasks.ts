@@ -5,23 +5,22 @@ import { clipText } from './shared.js';
 export interface TaskMeta {
   key: string;
   label: string;
-  when: string;
   action: string;
   desc: string;
 }
 
 export const TASKS: TaskMeta[] = [
-  { key: 'events', label: '事件消费', when: '每 15 分钟', action: '立即消费', desc: '把知识库事件流处理完，失败的进死信。' },
-  { key: 'tidy', label: '会话整理', when: '每天 23:00', action: '立即整理', desc: '按「会话整理策略」归档闲置会话。' },
-  { key: 'knowledge', label: '知识库维护', when: '每天 23:15', action: '立即维护', desc: '补漏、双向对齐、注册表自愈、索引清理与主题派生。' },
-  { key: 'dream', label: '梦境整理', when: '每天 23:30', action: '立即整理', desc: '从近两天对话里提炼值得长期记住的事。' },
-  { key: 'health', label: '健康巡检', when: '每天 08:30', action: '立即巡检', desc: '只读检查并生成报告，不改任何内容。' },
-  { key: 'profile', label: '画像回顾', when: '每周日 22:00', action: '立即回顾', desc: '回顾你的偏好并更新用户画像。' },
-  { key: 'backup', label: '备份', when: '每 3 天', action: '立即备份', desc: '备份状态库与知识库，并保留最近几份。' },
+  { key: 'events', label: '事件消费', action: '立即消费', desc: '把知识库事件流处理完，失败的进死信。' },
+  { key: 'tidy', label: '会话整理', action: '立即整理', desc: '按「会话整理策略」归档闲置会话。' },
+  { key: 'knowledge', label: '知识库维护', action: '立即维护', desc: '补漏、双向对齐、注册表自愈、索引清理与主题派生。' },
+  { key: 'dream', label: '梦境整理', action: '立即整理', desc: '从近两天对话里提炼值得长期记住的事。' },
+  { key: 'health', label: '健康巡检', action: '立即巡检', desc: '只读检查并生成报告，不改任何内容。' },
+  { key: 'profile', label: '画像回顾', action: '立即回顾', desc: '回顾你的偏好并更新用户画像。' },
+  { key: 'backup', label: '备份', action: '立即备份', desc: '备份状态库与知识库，并保留最近几份。' },
 ];
 
 export function taskMeta(key: string): TaskMeta {
-  return TASKS.find((t) => t.key === key) || { key, label: key, when: '', action: '立即执行', desc: '' };
+  return TASKS.find((t) => t.key === key) || { key, label: key, action: '立即执行', desc: '' };
 }
 
 /** 服务端把结果 JSON.stringify 存进 lastRuns[task].result（超长会截断成非法 JSON）。 */

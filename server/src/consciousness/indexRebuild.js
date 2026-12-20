@@ -267,10 +267,18 @@ export function verifyCounts() {
   return { sources, chunks, fts, vecExpected, vecRows, vec0, vec0Expected, pathsFts, equal, ready: true };
 }
 
+let statsCache = { at: 0, value: null };
+
+export function invalidateIndexStatsCache() {
+  statsCache = { at: 0, value: null };
+}
+
 export function indexStats() {
   if (!db.isReady()) return { sources: 0, chunks: 0, fts: 0, vecRows: 0, backend: vec.vectorBackend(), meta: {}, lastRun: null };
+  const now = Date.now();
+  if (statsCache.value && now - statsCache.at < 30000) return statsCache.value;
   const h = db.getDb();
-  return {
+  const value = {
     sources: Number(h.prepare('SELECT COUNT(*) AS n FROM memory_index_sources').get().n),
     ...verifyCounts(),
     backend: vec.vectorBackend(),
@@ -285,6 +293,8 @@ export function indexStats() {
       }
     })(),
   };
+  statsCache = { at: now, value };
+  return value;
 }
 
 /**

@@ -108,6 +108,7 @@ function structKey(st: AccessStatus): unknown[] {
     ts.state,
     ts.helperBuilding,
     ts.helperBuilt,
+    ts.buildError,
     ts.error,
     ts.authUrl,
     ts.remoteUrl,
@@ -116,6 +117,7 @@ function structKey(st: AccessStatus): unknown[] {
     ts.ip,
     cf.state,
     cf.downloading,
+    cf.downloadError,
     cf.installed,
     cf.error,
     cf.url,
@@ -123,7 +125,7 @@ function structKey(st: AccessStatus): unknown[] {
   ];
 }
 
-export async function renderAccessPage2(host: HTMLElement, opts?: { file?: string; sessionId?: string }): Promise<void> {
+export async function renderAccessPage(host: HTMLElement, opts?: { file?: string; sessionId?: string }): Promise<void> {
   void opts;
   let access: AccessStatus | null = null;
   let accessError: { ok: boolean; status: number; error?: string } | null = null;
@@ -135,6 +137,33 @@ export async function renderAccessPage2(host: HTMLElement, opts?: { file?: strin
   let freshToken = '';
   let lastKey = '';
   const expandedAgents = new Set<string>();
+  // 远程通道首次准备（编译 tsnet / 下载 cloudflared）完成后自动续上刚才那一步
+  let wantTs: { authKey?: string } | null = null;
+  let wantCf: { mode: 'quick' | 'named'; token?: string } | null = null;
+  let prevTsBuilding = false;
+  let prevCfDownloading = false;
+
+  const tryAutoContinue = (): void => {
+    if (!access) return;
+    const ts = access.tailscale;
+    const cf = access.cloudflared;
+    if (wantTs && prevTsBuilding && !ts.helperBuilding) {
+      const opts = wantTs;
+      wantTs = null;
+      if (ts.helperBuilt && !ts.buildError && ts.state !== 'starting' && ts.state !== 'ready') {
+        void api('/v1/admin/access/tsnet/enable', 'POST', opts.authKey ? { authKey: opts.authKey } : {}).then(() => redraw());
+      }
+    }
+    if (wantCf && prevCfDownloading && !cf.downloading) {
+      const payload = wantCf;
+      wantCf = null;
+      if (cf.installed && !cf.downloadError && cf.state === 'stopped') {
+        void api('/v1/admin/access/cloudflared/start', 'POST', payload).then(() => redraw());
+      }
+    }
+    prevTsBuilding = ts.helperBuilding;
+    prevCfDownloading = cf.downloading;
+  };
 
   const redraw = async (): Promise<void> => {
     accessLoading = true;
@@ -446,6 +475,7 @@ export async function renderAccessPage2(host: HTMLElement, opts?: { file?: strin
         type: 'password',
         placeholder: 'tskey-auth-…（在 Tailscale 后台 Settings → Keys 生成）',
         autocomplete: 'off',
+        'data-wp-key': 'tsnet-authkey-login',
       });
       box.appendChild(keyInput);
       const keyRow = el('div', { class: 'row', style: 'margin-top:8px' });
@@ -456,12 +486,13 @@ export async function renderAccessPage2(host: HTMLElement, opts?: { file?: strin
           return;
         }
         setLoading(keyBtn, '正在登录…');
-        const r = await api('/v1/admin/access/tsnet/enable', 'POST', { authKey: key });
+        const r = await api<{ ok?: boolean; pendingBuild?: boolean; error?: string }>('/v1/admin/access/tsnet/enable', 'POST', { authKey: key });
         setLoading(keyBtn, null);
         if (!r.ok) {
           toast(r.error || '授权密钥登录失败', { error: true });
           return;
         }
+        if (r.data?.pendingBuild) wantTs = { authKey: key };
         await redraw();
       });
       keyRow.appendChild(keyBtn);
@@ -474,6 +505,7 @@ export async function renderAccessPage2(host: HTMLElement, opts?: { file?: strin
       box.appendChild(statusBox('waiting', '首次使用正在准备内置组件（下载编译，约几分钟），完成后会自动继续。'));
       return box;
     }
+    if (ts.buildError) box.appendChild(statusBox('err', `内置组件准备失败：${ts.buildError}`));
 
     if (ts.state === 'error') box.appendChild(statusBox('err', ts.error || '启动失败'));
     if (!ts.helperBuilt) {
@@ -481,18 +513,28 @@ export async function renderAccessPage2(host: HTMLElement, opts?: { file?: strin
     }
 
     box.appendChild(el('label', {}, '授权密钥（可选，有的话免登录）'));
-    const keyInput = el('input', { type: 'password', placeholder: 'tskey-auth-…（可留空走网页登录）', autocomplete: 'off' });
+    const keyInput = el('input', {
+      type: 'password',
+      placeholder: 'tskey-auth-…（可留空走网页登录）',
+      autocomplete: 'off',
+      'data-wp-key': 'tsnet-authkey-enable',
+    });
     box.appendChild(keyInput);
     const row = el('div', { class: 'row', style: 'margin-top:10px' });
     const btn = button('启用内置 Tailscale', 'primary', async () => {
       setLoading(btn, '正在启用…');
       const key = keyInput.value.trim();
-      const r = await api('/v1/admin/access/tsnet/enable', 'POST', key ? { authKey: key } : {});
+      const r = await api<{ ok?: boolean; pendingBuild?: boolean; error?: string }>(
+        '/v1/admin/access/tsnet/enable',
+        'POST',
+        key ? { authKey: key } : {},
+      );
       setLoading(btn, null);
       if (!r.ok) {
         toast(r.error || '启用失败', { error: true });
         return;
       }
+      if (r.data?.pendingBuild) wantTs = key ? { authKey: key } : {};
       await redraw();
     });
     row.appendChild(btn);
@@ -547,6 +589,7 @@ export async function renderAccessPage2(host: HTMLElement, opts?: { file?: strin
     }
 
     if (cf.state === 'error') box.appendChild(statusBox('err', cf.error || '启动失败'));
+    if (cf.downloadError) box.appendChild(statusBox('err', `cloudflared 下载失败：${cf.downloadError}`));
     if (cf.downloading) box.appendChild(statusBox('waiting', '正在下载 cloudflared，完成后会自动继续启动。'));
 
     const row = el('div', { class: 'row', style: 'margin-top:10px' });
@@ -562,6 +605,7 @@ export async function renderAccessPage2(host: HTMLElement, opts?: { file?: strin
         toast(r.error || '启动失败', { error: true });
         return;
       }
+      if (r.data?.pendingDownload) wantCf = { mode: 'quick' };
       await redraw();
     });
     row.appendChild(btn);
@@ -571,7 +615,12 @@ export async function renderAccessPage2(host: HTMLElement, opts?: { file?: strin
     adv.body.appendChild(
       note('已有 Cloudflare 后台生成的隧道 Token 时，可以直接用命名隧道启动（地址固定，不随重启变化）。'),
     );
-    const tokenIn = el('input', { type: 'password', placeholder: '粘贴命名隧道 Token', autocomplete: 'off' });
+    const tokenIn = el('input', {
+      type: 'password',
+      placeholder: '粘贴命名隧道 Token',
+      autocomplete: 'off',
+      'data-wp-key': 'cf-named-token',
+    });
     adv.body.appendChild(tokenIn);
     const namedBtn = button('用命名隧道启动', 'ghost', async () => {
       const token = tokenIn.value.trim();
@@ -580,7 +629,7 @@ export async function renderAccessPage2(host: HTMLElement, opts?: { file?: strin
         return;
       }
       setLoading(namedBtn, '正在启动…');
-      const r = await api<{ ok?: boolean; error?: string }>('/v1/admin/access/cloudflared/start', 'POST', {
+      const r = await api<{ ok?: boolean; pendingDownload?: boolean; error?: string }>('/v1/admin/access/cloudflared/start', 'POST', {
         mode: 'named',
         token,
       });
@@ -589,6 +638,7 @@ export async function renderAccessPage2(host: HTMLElement, opts?: { file?: strin
         toast(r.error || '启动失败', { error: true });
         return;
       }
+      if (r.data?.pendingDownload) wantCf = { mode: 'named', token };
       toast('命名隧道启动中，就绪后状态会自动更新');
       await redraw();
     });
@@ -623,6 +673,7 @@ export async function renderAccessPage2(host: HTMLElement, opts?: { file?: strin
 
   function paint(force = false): void {
     if (!host.isConnected) return;
+    if (access) tryAutoContinue();
     const key = JSON.stringify([
       access ? structKey(access) : null,
       accessError ? [accessError.status, accessError.error || ''] : null,
@@ -651,9 +702,10 @@ export async function renderAccessPage2(host: HTMLElement, opts?: { file?: strin
     ]);
     if (!force && key === lastKey) return;
 
-    const oldInputs = Array.from(body.querySelectorAll<HTMLInputElement>('input[type="password"]'));
-    const drafts = oldInputs.map((i) => i.value);
-    const focusedIdx = oldInputs.indexOf(document.activeElement as HTMLInputElement);
+    const oldInputs = Array.from(body.querySelectorAll<HTMLInputElement>('input[type="password"][data-wp-key]'));
+    const drafts = new Map(oldInputs.filter((i) => i.value).map((i) => [i.getAttribute('data-wp-key') || '', i.value]));
+    const focusedKey =
+      document.activeElement instanceof HTMLInputElement ? document.activeElement.getAttribute('data-wp-key') : null;
 
     body.replaceChildren();
     if (!access) {
@@ -683,11 +735,13 @@ export async function renderAccessPage2(host: HTMLElement, opts?: { file?: strin
     body.appendChild(adminTokenCard(access));
     body.appendChild(guideCard());
 
-    const nextInputs = Array.from(body.querySelectorAll<HTMLInputElement>('input[type="password"]'));
-    nextInputs.forEach((inp, i) => {
-      if (drafts[i]) inp.value = drafts[i];
+    const nextInputs = Array.from(body.querySelectorAll<HTMLInputElement>('input[type="password"][data-wp-key]'));
+    nextInputs.forEach((inp) => {
+      const k = inp.getAttribute('data-wp-key') || '';
+      const draft = drafts.get(k);
+      if (draft) inp.value = draft;
     });
-    if (focusedIdx >= 0 && nextInputs[focusedIdx]) nextInputs[focusedIdx].focus();
+    if (focusedKey) nextInputs.find((inp) => inp.getAttribute('data-wp-key') === focusedKey)?.focus();
     lastKey = key;
   }
 

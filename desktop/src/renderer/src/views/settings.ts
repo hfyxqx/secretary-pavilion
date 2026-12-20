@@ -1,4 +1,4 @@
-import { api, el, esc, getSettings, saveSettings } from '../shared.js';
+import { api, el, esc, getSettings, openLocalPath, saveSettings } from '../shared.js';
 import { errorState } from '../errors.js';
 import { getState, subscribe } from '../state.js';
 import { writeClipboard } from '../clipboard.js';
@@ -147,20 +147,9 @@ async function copyText(text: string): Promise<boolean> {
  * 所以改为主进程用 shell.openPath 打开，再把结果告诉页面。
  * 桥缺失 / IPC 断线 / 主进程打不开，一律当失败，由调用方给兜底提示。
  */
-async function openDirInSystem(dir: string): Promise<boolean> {
-  // 全局 Window 声明（shared.ts）里没有这一条通道，这里按 preload 实际暴露的形状收窄。
-  const bridge = window.secretaryPavilion as unknown as { openPath?: (dir: string) => Promise<boolean> };
-  if (typeof bridge?.openPath !== 'function') return false;
-  try {
-    return (await bridge.openPath(dir)) === true;
-  } catch {
-    return false;
-  }
-}
-
 async function openDataDir(dir: string): Promise<void> {
   // 真的打开了就什么都不说：文件管理器窗口自己会弹出来。
-  if (await openDirInSystem(dir)) return;
+  if (await openLocalPath(dir)) return;
   const copied = await copyText(dir);
   toast(copied ? '没能直接打开目录，路径已复制。' : '没能打开目录，也没能复制路径。', { error: true });
 }

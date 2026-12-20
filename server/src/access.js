@@ -332,7 +332,8 @@ export async function stopTunnel({ silent } = {}) {
   cloudflare.proc = null;
   cloudflare.state = 'stopped';
   cloudflare.url = '';
-  if (!silent) await saveAccessState({});
+  // 手动停止时清掉上次保存的隧道模式/Token（静默停止只用于重启前清理，不抹保存状态）
+  if (!silent) await saveAccessState({ cloudflaredMode: undefined, namedToken: undefined });
   return { ok: true, wasRunning: had };
 }
 
@@ -396,6 +397,15 @@ export async function resumeAccessOnBoot() {
       log.info('已按上次状态恢复内置 Tailscale');
     } catch (e) {
       log.warn('恢复内置 Tailscale 失败:', e.message);
+    }
+  }
+  if (saved.cloudflaredMode === 'named' && saved.namedToken && fs.existsSync(CLOUDFLARED_EXE)) {
+    try {
+      const r = await startTunnel({ mode: 'named', token: saved.namedToken });
+      if (r?.ok) log.info('已按上次状态恢复 Cloudflare 命名隧道');
+      else log.warn('恢复 Cloudflare 命名隧道未成功:', r?.error || r?.state || '未知原因');
+    } catch (e) {
+      log.warn('恢复 Cloudflare 命名隧道失败:', e.message);
     }
   }
 }

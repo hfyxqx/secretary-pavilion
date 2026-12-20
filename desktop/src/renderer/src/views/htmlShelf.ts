@@ -1,4 +1,4 @@
-import { api, el, esc, fmtBytes, fmtTime } from '../shared.js';
+import { api, el, esc, fmtBytes, fmtTime, openLocalPath } from '../shared.js';
 import { errorState } from '../errors.js';
 import { button, card, emptyState, note, pageHeader, skeleton, toast } from '../ui.js';
 
@@ -15,16 +15,6 @@ interface HtmlShelfPayload {
   ok?: boolean;
   dir?: string;
   items?: HtmlItem[];
-}
-
-async function openInDefaultApp(target: string): Promise<boolean> {
-  const bridge = window.secretaryPavilion as unknown as { openPath?: (t: string) => Promise<boolean> };
-  if (typeof bridge?.openPath !== 'function') return false;
-  try {
-    return (await bridge.openPath(target)) === true;
-  } catch {
-    return false;
-  }
 }
 
 /** HTML 书架：列出 40-知识/html书架/ 下全部 HTML，点击跳转到系统默认软件打开。 */
@@ -78,7 +68,7 @@ export async function renderHtmlShelf(host: HTMLElement, opts?: { embedded?: boo
       const titleText = it.title || it.name.replace(/\.html?$/i, '');
       const openTarget = it.fullPath || it.path;
       const open = async (): Promise<void> => {
-        const ok = await openInDefaultApp(openTarget);
+        const ok = await openLocalPath(openTarget);
         if (!ok) toast('没能用默认软件打开这个文件，请检查系统关联或文件是否存在', { error: true });
       };
       const item = el('button', {

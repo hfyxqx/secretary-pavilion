@@ -12,7 +12,7 @@ import { renderShelves } from './views/shelves.js';
 import { renderRecycleBin } from './views/recycleBin.js';
 import { renderOps } from './views/ops.js';
 import { renderMigrate } from './views/migrate.js';
-import { renderAccessPage2 } from './views/access.js';
+import { renderAccessPage } from './views/access.js';
 
 export type PageKey =
   | 'overview'
@@ -55,7 +55,7 @@ export const PAGES: PageDef[] = [
   { key: 'memory', label: '它记得什么', title: '它记得什么', sub: '找东西、看每日记忆、手动记一条', render: renderMemory },
   { key: 'devices', label: 'Agent 与工具', title: 'Agent 与工具', sub: '有哪些 agent 在线、每个伸过来哪些工具、怎么再接一个', render: renderDevices },
   { key: 'model', label: '模型', title: '模型', sub: '它用哪个模型、连不连得上', render: renderModel },
-  { key: 'access', label: '远程访问', title: '远程访问', sub: '出门在外也能连上代理', render: renderAccessPage2 },
+  { key: 'access', label: '远程访问', title: '远程访问', sub: '出门在外也能连上代理', render: renderAccessPage },
   { key: 'identity', label: '核心文档', title: '核心文档', sub: '人格、做事准则、用户画像、软件提示词与整理日志，以及它对外说的话', render: renderIdentity },
   { key: 'kb', label: '知识库', title: '知识库', sub: '人类可读的那一层', render: renderKb },
   { key: 'shelves', label: '书架', title: '书架', sub: '技能、HTML 学习页和 Word 文档', render: renderShelves },

@@ -49,16 +49,60 @@ export function renderProxyDown(host: HTMLElement, retry: () => void): void {
   const wrap = el('div', { class: 'boot-screen' });
   wrap.appendChild(el('div', { class: 'title' }, '代理还没有启动'));
   wrap.appendChild(el('div', {}, '双击桌面上的「秘书阁」图标（或运行 start-all.bat）启动本地服务，然后点重试。'));
+  wrap.appendChild(
+    el('div', { class: 'muted', style: 'font-size:12px;margin-top:6px' }, '如果端口被其他程序占用，代理会启动失败；可打开日志目录查看 logs/proxy.log。'),
+  );
+  const row = el('div', { class: 'row', style: 'margin-top:10px;justify-content:center' });
   const btn = button('重试', 'primary', retry);
-  btn.style.marginTop = '10px';
-  wrap.appendChild(btn);
+  row.appendChild(btn);
+  let logsDir = '';
+  try {
+    const cfgFile = String(window.secretaryPavilion?.getLocalConfig?.()?.configFile || '');
+    if (cfgFile) {
+      const sep = cfgFile.includes('\\') ? '\\' : '/';
+      const parts = cfgFile.split(/[\\/]/);
+      parts.pop();
+      if (parts[parts.length - 1] === 'server') parts.pop();
+      logsDir = `${parts.join(sep)}${sep}logs`;
+    }
+  } catch {
+    logsDir = '';
+  }
+  const hint = el('div', { class: 'muted', style: 'font-size:12px;margin-top:6px;max-width:420px;text-align:center' });
+  if (logsDir) {
+    const logBtn = button('打开日志目录', 'ghost', async () => {
+      let ok = false;
+      try {
+        ok = (await window.secretaryPavilion.openPath(logsDir)) === true;
+      } catch {
+        ok = false;
+      }
+      if (!ok) {
+        try {
+          await navigator.clipboard.writeText(logsDir);
+          hint.textContent = `没能打开目录，日志目录路径已复制：${logsDir}`;
+        } catch {
+          hint.textContent = `日志目录：${logsDir}`;
+        }
+      }
+    });
+    row.appendChild(logBtn);
+  }
+  wrap.appendChild(row);
+  wrap.appendChild(hint);
   host.replaceChildren(wrap);
 }
 
 export function renderNeedToken(host: HTMLElement, onSubmit: (token: string) => void): void {
   const wrap = el('div', { class: 'boot-screen' });
   wrap.appendChild(el('div', { class: 'title' }, '需要访问口令'));
-  wrap.appendChild(el('div', {}, '本机窗口通常会自动读取口令；没自动进入时，把「远程访问」里生成的口令粘贴到这里。'));
+  wrap.appendChild(
+    el(
+      'div',
+      { style: 'max-width:520px;line-height:1.7' },
+      '本机窗口通常会自动读取口令。没读到的话：在这台电脑上打开 server/config.json，复制 authToken 里那串粘贴到这里（能打开管理台时也可在「远程访问 → 管理口令」查看）。',
+    ),
+  );
   const input = el('input', { type: 'password', placeholder: '粘贴访问口令', style: 'max-width:320px;text-align:center' });
   input.value = getSettings().token || '';
   wrap.appendChild(input);

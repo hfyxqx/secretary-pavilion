@@ -168,6 +168,71 @@ export async function renderOps(host: HTMLElement): Promise<void> {
       loopCard.appendChild(statusBox('err', `状态库不可用，夜间任务不会启动${sched.db.reason ? `：${sched.db.reason}` : ''}`));
     }
 
+    // 自动回路开关与时间（写 consciousness.schedule.* 与 backup.everyDays）
+    const schedTimes = {
+      ...(sched.times || {}),
+      ...(consCfg.schedule && typeof consCfg.schedule === 'object' ? consCfg.schedule : {}),
+    };
+    const schedEditRow = el('label', { style: 'display:flex;align-items:center;gap:6px;font-size:12.5px;margin-top:8px' });
+    const schedEnabled = el('input', { type: 'checkbox' });
+    schedEnabled.checked = sched.enabled !== false;
+    schedEditRow.appendChild(schedEnabled);
+    schedEditRow.appendChild(el('span', {}, '启用夜间自动回路（到点自动跑）'));
+    loopCard.appendChild(schedEditRow);
+    const schedAdv = advanced('调整自动回路时间');
+    const schedGrid = el('div', { class: 'row', style: 'gap:10px;flex-wrap:wrap;margin-top:8px' });
+    const timeInputs: Record<string, HTMLInputElement> = {};
+    const timeFields: Array<[string, string, string]> = [
+      ['tidy', '会话整理', '23:00'],
+      ['knowledge', '知识库维护', '23:15'],
+      ['dream', '梦境整理', '23:30'],
+      ['health', '健康巡检', '08:30'],
+      ['profile', '画像回顾（周几 HH:MM）', 'Sun 22:00'],
+    ];
+    for (const [key, label, fallback] of timeFields) {
+      const inp = el('input', { type: 'text', placeholder: fallback });
+      inp.style.width = '110px';
+      inp.value = String(schedTimes[key] || '');
+      timeInputs[key] = inp;
+      schedGrid.appendChild(field(label, inp).root);
+    }
+    const evInp = el('input', { type: 'number', min: '1' });
+    evInp.style.width = '90px';
+    evInp.value = String(Number(schedTimes.eventsMinutes ?? sched.eventsMinutes ?? 15) || 15);
+    schedGrid.appendChild(field('事件消费（分钟）', evInp).root);
+    const bkInp = el('input', { type: 'number', min: '1' });
+    bkInp.style.width = '90px';
+    bkInp.value = String(Number(consCfg.backup?.everyDays) || 3);
+    schedGrid.appendChild(field('备份间隔（天）', bkInp).root);
+    schedAdv.body.appendChild(schedGrid);
+    const schedSaveRow = el('div', { class: 'row', style: 'margin-top:10px' });
+    const schedSaveBtn = button('保存自动回路设置', 'ghost', async () => {
+      setLoading(schedSaveBtn, '保存中…');
+      const schedule: Record<string, unknown> = {
+        enabled: schedEnabled.checked,
+        eventsMinutes: Math.max(1, Math.floor(Number(evInp.value) || 15)),
+      };
+      for (const [key, , fallback] of timeFields) {
+        schedule[key] = (timeInputs[key].value || '').trim() || fallback;
+      }
+      const r = await api('/v1/admin/config', 'PUT', {
+        consciousness: {
+          schedule,
+          backup: { everyDays: Math.max(1, Math.floor(Number(bkInp.value) || 3)) },
+        },
+      });
+      setLoading(schedSaveBtn, null);
+      if (!r.ok) {
+        toast(r.error || '保存自动回路设置失败', { error: true });
+        return;
+      }
+      toast('自动回路设置已保存');
+      await load(false);
+    });
+    schedSaveRow.appendChild(schedSaveBtn);
+    schedAdv.body.appendChild(schedSaveRow);
+    loopCard.appendChild(schedAdv.root);
+
     const runs = sched.lastRuns || {};
     for (const t of TASKS) {
       const rec = runs[t.key];

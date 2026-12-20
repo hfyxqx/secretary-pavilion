@@ -12,6 +12,8 @@ const hands = new Map();
 let rpcSeq = 1;
 let retryTimer = null;
 let retryRunning = false;
+let refreshTimer = null;
+let refreshRunning = false;
 const applying = new Set();
 
 function safeId(v) {
@@ -466,6 +468,22 @@ export async function initMcpHs() {
     }, 30000);
     if (retryTimer.unref) retryTimer.unref();
   }
+  // 健康与只读探测放到后台低频刷新（60 秒），管理端 GET /v1/admin/mcp-hands 只读缓存
+  if (!refreshTimer) {
+    refreshTimer = setInterval(() => {
+      if (refreshRunning) return;
+      refreshRunning = true;
+      (async () => {
+        await refreshBridgeHealths().catch(() => {});
+        await refreshHandProbes().catch(() => {});
+      })()
+        .catch(() => {})
+        .finally(() => {
+          refreshRunning = false;
+        });
+    }, 60000);
+    if (refreshTimer.unref) refreshTimer.unref();
+  }
   return getMcpHandsStatus();
 }
 
@@ -479,17 +497,23 @@ export async function refreshMcpHs() {
 export function stopMcpHs() {
   if (retryTimer) clearInterval(retryTimer);
   retryTimer = null;
+  if (refreshTimer) clearInterval(refreshTimer);
+  refreshTimer = null;
   hands.clear();
 }
 
-/** 仓库内最新桥接部件版本（读 bridge/bridge.mjs 的 VERSION 常量）。 */
+let latestVersionCache = null;
+
+/** 仓库内最新桥接部件版本（读 bridge/bridge.mjs 的 VERSION 常量，进程内只读一次）。 */
 export function bridgeLatestVersion() {
+  if (latestVersionCache !== null) return latestVersionCache;
   try {
     const content = fs.readFileSync(path.join(REPO_ROOT, 'bridge', 'bridge.mjs'), 'utf8');
-    return /const VERSION = '([^']+)'/.exec(content)?.[1] || '';
+    latestVersionCache = /const VERSION = '([^']+)'/.exec(content)?.[1] || '';
   } catch {
-    return '';
+    latestVersionCache = '';
   }
+  return latestVersionCache;
 }
 
 export function getMcpHandsStatus() {
@@ -724,6 +748,8 @@ export function getHandBridgeMeta(id) {
     version: String(h?.serverInfo?.version || health?.version || ''),
     fsRawContained: health?.fsRawContained === true,
     allowArbitraryPaths: health?.allowArbitraryPaths === true,
+    configVersion: Number(health?.configVersion) || 0,
+    capabilities: health?.capabilities && typeof health.capabilities === 'object' ? health.capabilities : null,
   };
 }
 

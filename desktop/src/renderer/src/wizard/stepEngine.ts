@@ -139,7 +139,7 @@ export async function renderStepEngineView(ctx: WizardCtx): Promise<void> {
     api<{ config?: { maxRounds?: number } }>('/v1/admin/config'),
   ]);
   const data: ConsciousnessData = c.data || {};
-  const maxRounds = Number(cfgRes.data?.config?.maxRounds) || 8;
+  const maxRounds = Number(cfgRes.data?.config?.maxRounds) || 12;
   const engine = await ensureEngine(ctx, data);
   const prov = engine.provider;
   const docs = engine.docs || [];
