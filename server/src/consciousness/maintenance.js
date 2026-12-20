@@ -25,8 +25,8 @@ export async function lintStructure() {
   const root = store.vaultRoot();
   const findings = { L1: [], L2: [], L3: [], L4: [], L5: [] };
   for (const layer of store.KB_LAYERS) {
-    // 00-规则（规则）与 90-系统（可重建的自动区）免检；README 是导航指针
-    if (layer === '00-规则' || layer === '90-系统') continue;
+    // 00-规则（规则）与 70-系统（可重建的自动区）免检；README 是导航指针
+    if (layer === '00-规则' || layer === '70-系统') continue;
     for (const full of await vault.listMd(path.join(root, layer))) {
       if (path.basename(full).toLowerCase() === 'readme.md') continue;
       const text = await readFileIfExists(full);
@@ -284,7 +284,7 @@ export async function runDailyMaintenance({ date = todayStr(), dryRun = false } 
     } else if (dryRun) {
       result.steps.themes = { ok: true, dryRun: true };
     } else {
-      const inputs = (await scanLayers(['40-知识', '50-文献']))
+      const inputs = (await scanLayers(['40-知识', '60-文献']))
         .filter((item) => path.basename(item.rel).toLowerCase() !== 'readme.md')
         .sort((a, b) => b.mtime - a.mtime)
         .slice(0, 6);
@@ -332,7 +332,7 @@ export async function runDailyMaintenance({ date = todayStr(), dryRun = false } 
           }
           const safeTitle = title.replace(/[\\/:*?"<>|]/g, '-').trim();
           const res = await kbGateway.writeObject({
-            relPath: `45-派生/Synthesis/${safeTitle}.md`,
+            relPath: `50-派生/Synthesis/${safeTitle}.md`,
             content: String(page?.content || ''),
             type: 'derived',
             source: 'derived',
@@ -359,7 +359,7 @@ export async function runDailyMaintenance({ date = todayStr(), dryRun = false } 
     );
     // 清单 §5.3：双向对齐/维护报告每轮一份，保留
     try {
-      const reportsDir = path.join(store.vaultRoot(), '90-系统', 'reports');
+      const reportsDir = path.join(store.vaultRoot(), '70-系统', 'reports');
       await ensureDir(reportsDir);
       await fs.appendFile(
         path.join(reportsDir, `maintenance-${todayStr()}.jsonl`),

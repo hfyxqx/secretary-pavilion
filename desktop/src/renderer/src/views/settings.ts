@@ -100,6 +100,15 @@ interface ConsciousnessInfo {
   error?: string;
   config?: { root?: string; vault?: string; db?: string };
   maintenance?: { schedule?: { db?: { ready?: boolean; file?: string } } };
+  paths?: {
+    repoRoot?: string;
+    configFile?: string;
+    dataDir?: string;
+    logsDir?: string;
+    root?: string;
+    vault?: string;
+    db?: string;
+  };
 }
 
 interface ApiResult<T> {
@@ -205,14 +214,14 @@ async function probeCandidate(baseUrl: string, token: string): Promise<{ ok: boo
 }
 
 /**
- * 「重新打开引导 / 重置引导」共用动作：确认 → 清掉「引导已完成」标记 → 打开分步引导。
- * 外壳只有在引导未完成时才渲染向导，所以先 POST {completed:false}（只改 setup.json，不删数据）；
- * 失败就只给提示、不派发事件——否则界面会原地重连、什么都不发生。
+ * 「重新打开引导 / 重置引导」共用动作：确认 → 调对应接口 → 打开分步引导。
+ * 外壳只有在引导未完成时才渲染向导；失败就只给提示、不派发事件——否则界面会原地重连、什么都不发生。
  */
 async function runOnboardingReset(
   copy: { title: string; body: string | HTMLElement; confirmLabel: string },
   failPrefix: string,
-): Promise<boolean> {
+  req: { path: string; body: Record<string, unknown> } = { path: '/v1/admin/setup', body: { completed: false } },
+): Promise<{ ok: boolean; data?: { backupDir?: string; removedAgents?: string[] } }> {
   const confirmed = await modal({
     title: copy.title,
     body: copy.body,
@@ -220,21 +229,23 @@ async function runOnboardingReset(
     cancelLabel: '取消',
     danger: true,
   });
-  if (!confirmed) return false;
+  if (!confirmed) return { ok: false };
 
-  const r = await api<{ ok?: boolean; error?: string }>('/v1/admin/setup', 'POST', { completed: false }).catch(
-    () => null,
-  );
+  const r = await api<{ ok?: boolean; error?: string; backupDir?: string; removedAgents?: string[] }>(
+    req.path,
+    'POST',
+    req.body,
+  ).catch(() => null);
   if (!r) {
     toast(`${failPrefix}：连不上代理。`, { error: true });
-    return false;
+    return { ok: false };
   }
   if (!isOkBody(r)) {
     toast(responseError(r), { error: true });
-    return false;
+    return { ok: false };
   }
   openWizard();
-  return true;
+  return { ok: true, data: r.data || undefined };
 }
 
 async function reopenOnboarding(): Promise<void> {
@@ -419,25 +430,28 @@ async function loadPaths(body: HTMLElement): Promise<void> {
 
   const cfg = r.data.config || {};
   const db = r.data.maintenance?.schedule?.db;
-  const dbFile = db?.file || cfg.db || '';
-  const dataDir = dataDirOf(dbFile);
+  const paths = r.data.paths || {};
+  const dbFile = paths.db || db?.file || cfg.db || '';
+  const dataDir = paths.dataDir || dataDirOf(dbFile);
 
   body.replaceChildren();
   body.appendChild(
     kvList([
-      ['意识根', cfg.root || '（未配置）'],
-      ['知识库', cfg.vault || '（未配置）'],
+      ['仓库根目录', paths.repoRoot || '（未提供）'],
+      ['意识根', paths.root || cfg.root || '（未配置）'],
+      ['知识库', paths.vault || cfg.vault || '（未配置）'],
       ['状态库', dbFile || '（未配置）'],
       ['索引', '和状态库在同一个文件里，没有单独目录'],
-      ['日志目录', 'logs'],
+      ['配置', paths.configFile || '（未提供）'],
+      ['日志目录', paths.logsDir || '（未提供）'],
     ]),
   );
-  body.appendChild(note('相对路径以仓库根目录为准。'));
+  body.appendChild(note('以上是代理实际解析后的路径（随安装位置、环境变量与配置变化）。'));
   if (db && db.ready === false) {
     body.appendChild(note('状态库现在还没准备好，上面的路径可能还没有对应文件。', 'warn'));
   }
   if (dataDir) {
-    body.appendChild(copyField('数据目录', dataDir, '按状态库位置推算；打开的就是这个目录。'));
+    body.appendChild(copyField('数据目录', dataDir, paths.dataDir ? '代理实际使用的数据目录（随安装位置或 INTELLIGENT_PROXY_DATA 设置）。' : '按状态库位置推算；打开的就是这个目录。'));
     const row = el('div', { class: 'row' });
     row.appendChild(button('打开数据目录', 'ghost', () => void openDataDir(dataDir)));
     body.appendChild(row);
@@ -480,22 +494,34 @@ import { isOkBody, responseError } from '../shared.js';
 async function resetOnboarding(): Promise<void> {
   const body = el('div');
   body.appendChild(
-    el('p', { style: 'margin:0 0 8px' }, esc('会把「引导已完成」的标记清掉，然后直接打开分步引导。')),
+    el(
+      'p',
+      { style: 'margin:0 0 8px' },
+      esc('会清掉引导状态和所有 agent 接入记录：设备登记、专属口令、桥接配置、截取的系统提示词、tools.md 的 end:* 分节、技能传送记录、转发表。'),
+    ),
   );
   body.appendChild(
-    el('p', { style: 'margin:0' }, esc('对话、记忆、知识库都不会被删除。想恢复原样，随时可以在这一页再走一遍引导。')),
+    el(
+      'p',
+      { style: 'margin:0 0 8px' },
+      esc('删除前会自动把这些文件备份到数据目录下的 backups/reset-时间戳/，可找回；聊天记录、记忆、知识库、核心文档和模型配置保留。'),
+    ),
   );
-  const done = await runOnboardingReset(
+  body.appendChild(el('p', { style: 'margin:0' }, esc('完成后直接打开分步引导，可以重新测一遍接入全流程。')));
+  const res = await runOnboardingReset(
     { title: '重置引导状态？', body, confirmLabel: '重置引导' },
     '重置没成功',
+    { path: '/v1/admin/setup/reset', body: {} },
   );
-  if (done) toast('已重置引导状态');
+  if (res.ok) {
+    toast(res.data?.backupDir ? `已重置引导与接入记录（备份在 ${res.data.backupDir}）` : '已重置引导与接入记录');
+  }
 }
 
 function dangerSection(): HTMLElement {
   const wrap = el('div', { style: 'margin-top:16px' });
   wrap.appendChild(
-    dangerZone('重置引导状态', '不会删除任何数据，只是让你重新走一遍分步引导。', {
+    dangerZone('重置引导状态', '清空引导状态和所有 agent 接入记录（先自动备份，可找回），用来重新测一遍全流程。', {
       label: '重置引导',
       onClick: resetOnboarding,
     }),

@@ -482,6 +482,16 @@ export function stopMcpHs() {
   hands.clear();
 }
 
+/** 仓库内最新桥接部件版本（读 bridge/bridge.mjs 的 VERSION 常量）。 */
+export function bridgeLatestVersion() {
+  try {
+    const content = fs.readFileSync(path.join(REPO_ROOT, 'bridge', 'bridge.mjs'), 'utf8');
+    return /const VERSION = '([^']+)'/.exec(content)?.[1] || '';
+  } catch {
+    return '';
+  }
+}
+
 export function getMcpHandsStatus() {
   const specs = configuredHands();
   const configuredIds = new Set(specs.map((s) => s.id));
@@ -495,6 +505,7 @@ export function getMcpHandsStatus() {
       toolCount: h?.tools?.length || 0,
       tools: (h?.tools || []).map((t) => t.name),
       serverInfo: h?.serverInfo || null,
+      bridgeVersion: h?.serverInfo?.version || h?.bridgeHealth?.version || '',
       bridgeHealth: h?.bridgeHealth || null,
       tsnetMobile: h?.bridgeHealth?.tsnetMobile || null,
       probe: h?.probe || null,
@@ -506,7 +517,14 @@ export function getMcpHandsStatus() {
   }).concat(
     [...hands.entries()]
       .filter(([id]) => !configuredIds.has(id))
-      .map(([id, h]) => ({ id, name: h.spec?.name || id, status: h.status, toolCount: 0, tools: [] })),
+      .map(([id, h]) => ({
+        id,
+        name: h.spec?.name || id,
+        status: h.status,
+        toolCount: 0,
+        tools: [],
+        bridgeVersion: h.serverInfo?.version || h.bridgeHealth?.version || '',
+      })),
   );
 }
 
@@ -604,6 +622,22 @@ export async function pushHelper(endId, { writeConfig = false } = {}) {
       applyError: '',
     },
   };
+}
+
+/** 移除一手的桥接配置并断开运行态（后台重连随之停止），同步电脑侧转发表。 */
+export async function removeHandConfig(endId) {
+  const id = safeId(endId);
+  if (!id) return false;
+  const list = Array.isArray(getConfig().mcpHands) ? getConfig().mcpHands.slice() : [];
+  const next = list.filter((x) => !x || safeId(x.id) !== id);
+  const changed = next.length !== list.length;
+  if (changed) await updateConfig({ mcpHands: next });
+  hands.delete(id);
+  if (changed) {
+    const access = await import('./access.js');
+    await access.syncTsnetForwards().catch(() => {});
+  }
+  return changed;
 }
 
 async function patchHandConfig(id, patch) {
@@ -838,11 +872,43 @@ export async function updateBridgeComponent(endId) {
   } catch (e) {
     return { ok: false, error: `读取本机桥接脚本失败：${e?.message || e}` };
   }
+  const fileVersion = bridgeLatestVersion();
   const out = await bridgeControl(id, '/bridge-component/update', { content });
-  if (!out.ok) return out;
+  if (!out.ok) {
+    if (/not found/i.test(String(out.error || ''))) {
+      return { ok: false, error: '远端桥接版本过旧，没有在线更新接口（not found）；需要手动更新一次桥接部件' };
+    }
+    return out;
+  }
   const spec = specById(id);
   if (spec) await connectHand(spec).catch(() => {});
-  return { ok: true, result: out.result, hands: getMcpHandsStatus() };
+  const updated = out.result?.updated === true;
+  const runningVersion = hands.get(id)?.serverInfo?.version || '';
+  const restartRequired =
+    out.result?.restartRequired === true ||
+    (Boolean(fileVersion) && Boolean(runningVersion) && runningVersion !== fileVersion);
+  let message;
+  if (updated) {
+    message = restartRequired
+      ? `更新成功：桥接部件已写入 v${fileVersion || '?'}，重启桥接/客户端插件后生效`
+      : `更新成功：桥接部件已是 v${fileVersion || '?'} 并已恢复工具`;
+  } else if (restartRequired) {
+    message = `桥接部件文件已是最新 v${fileVersion || '?'}，但远端仍在运行旧版 ${runningVersion || '?'}，重启桥接/客户端插件后生效`;
+  } else {
+    message = `桥接部件已是最新（v${fileVersion || runningVersion || '?'}）并已恢复工具`;
+  }
+  return {
+    ok: true,
+    message,
+    result: {
+      ...(out.result && typeof out.result === 'object' ? out.result : {}),
+      updated,
+      restartRequired,
+      version: fileVersion,
+      runningVersion,
+    },
+    hands: getMcpHandsStatus(),
+  };
 }
 
 /** 卸载远程桥接部件：只保留远程消息（隧道）与传文件（/fs/raw），关闭 MCP 工具与后续桥接功能。 */

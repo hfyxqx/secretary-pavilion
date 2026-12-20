@@ -95,6 +95,8 @@ export const DEFAULTS = {
   },
   consolidateIntervalMs: 1800000,
   contextLimit: 128000,
+  // 回收站：data/backups 下清理/删除备份的自动永久删除天数（0 = 不自动删除）
+  recycleBin: { retentionDays: 30 },
 };
 
 let config = structuredClone(DEFAULTS);

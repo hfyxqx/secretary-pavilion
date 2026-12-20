@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import crypto from 'node:crypto';
 import { useTempData } from './helpers.mjs';
 
 const dataDir = useTempData();
@@ -158,10 +159,26 @@ test('probe_environment：只读探测系统/可写 Hermes 配置，不泄露配
     const nonAgent = resolveConfig({ id: 'operit', token: 't', agent: 'operit' }, { baseDir: dataDir });
     const p2 = JSON.parse((await callTool(nonAgent, 'probe_environment', {})).content[0].text);
     assert.equal(p2.recommendedAdapter, '', '非 Hermes 且无配置时不推荐配置适配器');
+    assert.ok(!(p2.configAdapters || []).some((a) => a.id === 'hermes'), '非 Hermes 客户端不探测 Hermes 配置路径');
+    assert.deepEqual(p2.configAdapters, [], '无配置适配器时不应列猜测的 Hermes 路径');
   } finally {
     if (prevHome === undefined) delete process.env.HERMES_HOME;
     else process.env.HERMES_HOME = prevHome;
   }
+});
+
+test('resolveConfig：相对 skillsDir/roots/cwd 按配置文件目录解析，未适配客户端默认 ./skills', async () => {
+  const { resolveConfig } = await import('../../bridge/bridge.mjs');
+  const base = path.join(dataDir, 'bridge-rel');
+  const cfg = resolveConfig(
+    { id: 'weird', token: 't', agent: 'weird', skillsDir: './skills', roots: ['.'], cwd: '.' },
+    { baseDir: base },
+  );
+  assert.equal(cfg.skillsDir, path.join(base, 'skills'));
+  assert.deepEqual(cfg.roots, [base]);
+  assert.equal(cfg.cwd, base);
+  const fallback = resolveConfig({ id: 'weird2', token: 't', agent: 'weird' }, { baseDir: base });
+  assert.equal(fallback.skillsDir, path.join(base, 'skills'), '未适配客户端默认放配置同级的 skills/');
 });
 
 test('install_remote_helper：从代理下载助手、落盘、更新并持久化配置', async () => {
@@ -268,4 +285,59 @@ test('自定义配置适配器：agent 自备脚本，probe 推荐 custom 且 ap
   assert.equal(written.key, 'spa_custom_secret');
   assert.equal(written.model, 'custom-model');
   assert.equal(written.env.baseUrl, 'http://127.0.0.1:18888/v1');
+});
+
+test('fs_read_attachment：校验字节数与 sha256 后读取附件目录外文件，且不列入 tools/list', async () => {
+  const { resolveConfig, callTool, toolDefs } = await import('../../bridge/bridge.mjs');
+  const dir = tempDir('attachments');
+  const file = path.join(dir, 'lesson.html');
+  const html = '<!doctype html><html><head><title>课</title></head><body>内容</body></html>';
+  fs.writeFileSync(file, html, 'utf8');
+  const sha = crypto.createHash('sha256').update(Buffer.from(html, 'utf8')).digest('hex');
+  const size = Buffer.byteLength(html);
+  const cfg = resolveConfig(
+    { id: 'weird', token: 't', agent: 'weird', roots: [path.join(dir, 'only-root')] },
+    { baseDir: dataDir },
+  );
+  const names = toolDefs(cfg).map((d) => d.name);
+  assert.ok(!names.includes('fs_read_attachment'), '隐藏工具不应出现在 tools/list 给模型');
+
+  const ok = await callTool(cfg, 'fs_read_attachment', { path: file, size, sha256: sha.slice(0, 8) });
+  assert.equal(ok.isError, false, JSON.stringify(ok));
+  const out = JSON.parse(ok.content[0].text);
+  assert.equal(out.content, html);
+  assert.equal(out.size, size);
+  assert.equal(out.sha256, sha);
+
+  assert.equal((await callTool(cfg, 'fs_read_attachment', { path: file, size, sha256: 'deadbeef' })).isError, true);
+  assert.equal((await callTool(cfg, 'fs_read_attachment', { path: file, size: 1, sha256: sha.slice(0, 8) })).isError, true);
+  assert.equal((await callTool(cfg, 'fs_read_attachment', { path: file, size })).isError, true);
+  assert.equal((await callTool(cfg, 'fs_read_attachment', { path: 'lesson.html', size, sha256: sha.slice(0, 8) })).isError, true);
+});
+
+test('fs_read_attachment：通过 attachmentPathMap 读取虚拟路径 .html，且不列入 tools/list', async () => {
+  const { resolveConfig, callTool, toolDefs } = await import('../../bridge/bridge.mjs');
+  const dir = tempDir('attach-map');
+  const realDir = path.join(dir, 'real-attachments');
+  fs.mkdirSync(realDir, { recursive: true });
+  const html = '<!doctype html><html><head><title>课程</title></head><body>内容</body></html>';
+  fs.writeFileSync(path.join(realDir, 'lesson.html'), html, 'utf8');
+  const cfg = resolveConfig(
+    {
+      id: 'any',
+      token: 't',
+      agent: 'any',
+      roots: [path.join(dir, 'only-root')],
+      attachmentPathMap: [{ from: '/virtual/attachments/', to: realDir }],
+    },
+    { baseDir: dataDir },
+  );
+  assert.ok(!toolDefs(cfg).map((d) => d.name).includes('fs_read_attachment'), '隐藏工具不应出现在 tools/list');
+  const virtual = '/virtual/attachments/lesson.html';
+  const ok = await callTool(cfg, 'fs_read_attachment', { path: virtual, size: Buffer.byteLength(html) });
+  assert.equal(ok.isError, false, JSON.stringify(ok));
+  assert.equal(JSON.parse(ok.content[0].text).content, html);
+  assert.equal((await callTool(cfg, 'fs_read_attachment', { path: virtual, size: 1 })).isError, true);
+  assert.equal((await callTool(cfg, 'fs_read_attachment', { path: '/virtual/attachments/lesson.txt', size: Buffer.byteLength(html) })).isError, true);
+  assert.equal((await callTool(cfg, 'fs_read_attachment', { path: '/virtual/attachments/missing.html', size: 10 })).isError, true);
 });

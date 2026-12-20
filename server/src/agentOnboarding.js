@@ -1,8 +1,12 @@
 // 新 agent 客户端的“已连接并发送过测试”收尾：挑主系统提示词、纠正软件名、写入 tools.md 对应分节
+import path from 'node:path';
+import { promises as fs } from 'node:fs';
+import { DATA_DIR, CONFIG_FILE, getConfig } from './config.js';
+import { atomicWrite, ensureDir, readFileIfExists } from './util.js';
 import * as prompt from './prompt.js';
 import * as store from './store.js';
 import * as toolsDoc from './toolsDoc.js';
-import { cleanAgentId, ensureAgentToken, listAgentTokens, markAgentConfirmed } from './agentTokens.js';
+import { cleanAgentId, ensureAgentToken, listAgentTokens, markAgentConfirmed, removeAgentToken } from './agentTokens.js';
 
 /**
  * 统一新旧连接：注册表里已连过代理、但还没有专属口令记录的端（例如早期用全局 authToken 连的 Operit）
@@ -40,6 +44,89 @@ export async function backfillAgentConnections() {
     }
   }
   return { created, confirmed };
+}
+
+/**
+ * 彻底移除一个 agent 的连接与相关记录：口令、桥接配置与转发表、设备登记、截取的提示词、
+ * tools.md 分节、技能传送记录。先删登记再删口令，避免期间刷新列表触发 backfill 复活；
+ * 聊天会话与知识库内容不动。
+ */
+export async function removeAgentConnection(endIdRaw) {
+  const id = cleanAgentId(endIdRaw);
+  if (!id) throw new Error('缺少 agent id');
+  const cleaned = {};
+  cleaned.end = await store.removeEnd(id);
+  cleaned.token = await removeAgentToken(id);
+  const mcp = await import('./mcpHands.js');
+  cleaned.hand = await mcp.removeHandConfig(id);
+  cleaned.captures = await prompt.removeEndPromptData(id);
+  const sec = await toolsDoc.removeSection(`end:${id}`);
+  cleaned.toolsSection = sec.removed;
+  const deliver = await import('./skills/deliver.js');
+  cleaned.deliveries = await deliver.removeDeliveriesForEnd(id);
+  return { ok: true, id, cleaned };
+}
+
+/**
+ * 重置引导状态 + 清空全部 agent 接入记录（用于重测全流程）：引导步骤/完成标记复位，
+ * 所有端的口令、桥接配置与转发表、设备登记、截取提示词、tools.md 的 end:* 分节、
+ * 技能传送记录、统一提示词一起清理；聊天、记忆、知识库、核心文档、模型配置不动。
+ * 清理前把受影响文件备份到 data/backups/reset-<时间戳>/，可找回。
+ */
+export async function resetOnboardingData() {
+  const stamp = new Date().toISOString().replace(/[:.]/g, '-');
+  const backupDir = path.join(DATA_DIR, 'backups', `reset-${stamp}`);
+  await ensureDir(backupDir);
+  const backupFile = async (rel, src) => {
+    const text = await readFileIfExists(src).catch(() => null);
+    if (text === null) return;
+    const dst = path.join(backupDir, rel);
+    await ensureDir(path.dirname(dst));
+    await atomicWrite(dst, text);
+  };
+  await backupFile('setup.json', path.join(DATA_DIR, 'setup.json'));
+  await backupFile('agent-tokens.json', path.join(DATA_DIR, 'agent-tokens.json'));
+  await backupFile('registry.json', path.join(DATA_DIR, 'registry.json'));
+  await backupFile('skill-deliveries.json', path.join(DATA_DIR, 'skill-deliveries.json'));
+  await backupFile('tools.md', path.join(DATA_DIR, 'consciousness', 'tools.md'));
+  await backupFile('config.json', CONFIG_FILE);
+  const promptsDir = path.join(DATA_DIR, 'prompts');
+  const promptFiles = await fs.readdir(promptsDir).catch(() => []);
+  for (const f of promptFiles) {
+    if (/\.(json|md)$/i.test(f)) {
+      await backupFile(path.join('prompts', f), path.join(promptsDir, f)).catch(() => {});
+    }
+  }
+
+  const ids = new Set();
+  for (const id of Object.keys(store.getRegistry().ends || {})) ids.add(String(id).toLowerCase());
+  for (const rec of await listAgentTokens()) if (rec?.id) ids.add(String(rec.id).toLowerCase());
+  for (const h of Array.isArray(getConfig().mcpHands) ? getConfig().mcpHands : []) {
+    if (h && h.id) ids.add(String(h.id).toLowerCase());
+  }
+  for (const f of promptFiles) {
+    const m = /^(.+)\.json$/i.exec(f);
+    if (!m || m[1] === 'unified.meta') continue;
+    ids.add(m[1].toLowerCase());
+  }
+  const removedAgents = [];
+  for (const id of [...ids].sort()) {
+    try {
+      const out = await removeAgentConnection(id);
+      if (out?.ok) removedAgents.push(id);
+    } catch {
+      // 单个失败不阻断其余清理
+    }
+  }
+  for (const sec of await toolsDoc.listSections().catch(() => [])) {
+    if (String(sec.key || '').startsWith('end:')) await toolsDoc.removeSection(sec.key).catch(() => {});
+  }
+  for (const id of ids) await prompt.removeEndPromptData(id).catch(() => {});
+  for (const f of ['unified.md', 'unified.meta.json']) await fs.unlink(path.join(promptsDir, f)).catch(() => {});
+  store.clearAuthFails();
+  await fs.unlink(path.join(DATA_DIR, 'setup.json')).catch(() => {});
+  const backupRel = path.relative(DATA_DIR, backupDir).replace(/\\/g, '/');
+  return { ok: true, backupDir: backupRel, removedAgents };
 }
 
 export async function confirmNewAgent(endIdRaw) {

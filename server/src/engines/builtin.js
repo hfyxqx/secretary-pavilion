@@ -108,8 +108,8 @@ export async function kbTree() {
   return vault.listKbLayers();
 }
 
-export async function kbList(layerName) {
-  return vault.kbList(layerName);
+export async function kbList(layerName, dir = '') {
+  return vault.kbList(layerName, dir);
 }
 
 export async function kbRead(relPath) {

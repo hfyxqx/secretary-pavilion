@@ -16,6 +16,7 @@ declare global {
     secretaryPavilion: {
       request: (opts: { baseUrl: string; token?: string; path: string; method?: string; body?: unknown; headers?: Record<string, string>; timeoutMs?: number }) => Promise<ApiResult>;
       getLocalToken: () => Promise<string>;
+      getLocalConfig?: () => { baseUrl?: string; token?: string; port?: number; configFile?: string; dataDir?: string };
       appVersion?: () => Promise<string>;
       startStream: (opts: { id: string; baseUrl: string; token?: string; path: string; method?: string; body?: unknown; headers?: Record<string, string> }) => Promise<unknown>;
       stopStream: (id: string) => Promise<unknown>;
@@ -29,20 +30,43 @@ const SETTINGS_KEY = 'secretary-pavilion.settings';
 // 旧键迁移链（字面量保留，勿改）
 const LEGACY_SETTINGS_KEYS = ['intelligent-proxy.settings', 'xiaomo.settings'];
 
+/** 默认连接信息来自主进程按实际安装位置 / 配置解析出的本机代理地址与口令。 */
+function defaultSettings(): ProxySettings {
+  try {
+    const local = window.secretaryPavilion?.getLocalConfig?.();
+    if (local && typeof local.baseUrl === 'string' && local.baseUrl) {
+      return { baseUrl: local.baseUrl, token: typeof local.token === 'string' ? local.token : '' };
+    }
+  } catch {
+    // 预加载桥缺失时退回默认端口
+  }
+  return { baseUrl: 'http://127.0.0.1:18787', token: '' };
+}
+
+function normalizeSettings(raw: unknown, fallback: ProxySettings): ProxySettings {
+  const parsed = raw && typeof raw === 'object' ? (raw as Partial<ProxySettings>) : null;
+  if (!parsed) return fallback;
+  return {
+    baseUrl: typeof parsed.baseUrl === 'string' && parsed.baseUrl ? parsed.baseUrl : fallback.baseUrl,
+    token: typeof parsed.token === 'string' ? parsed.token : fallback.token,
+  };
+}
+
 export function getSettings(): ProxySettings {
+  const fallback = defaultSettings();
   try {
     const raw = localStorage.getItem(SETTINGS_KEY);
-    if (raw) return JSON.parse(raw) as ProxySettings;
+    if (raw) return normalizeSettings(JSON.parse(raw), fallback);
     for (const key of LEGACY_SETTINGS_KEYS) {
       const legacy = localStorage.getItem(key);
       if (legacy) {
         localStorage.setItem(SETTINGS_KEY, legacy);
-        return JSON.parse(legacy) as ProxySettings;
+        return normalizeSettings(JSON.parse(legacy), fallback);
       }
     }
-    return { baseUrl: 'http://127.0.0.1:18787', token: '' };
+    return fallback;
   } catch {
-    return { baseUrl: 'http://127.0.0.1:18787', token: '' };
+    return fallback;
   }
 }
 

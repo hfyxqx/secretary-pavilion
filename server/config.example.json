@@ -75,5 +75,6 @@
     }
   },
   "consolidateIntervalMs": 1800000,
-  "contextLimit": 128000
+  "contextLimit": 128000,
+  "recycleBin": { "retentionDays": 30 }
 }

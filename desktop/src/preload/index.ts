@@ -13,6 +13,7 @@ interface RequestOptions {
 contextBridge.exposeInMainWorld('secretaryPavilion', {
   request: (opts: RequestOptions) => ipcRenderer.invoke('proxy:request', opts),
   getLocalToken: () => ipcRenderer.invoke('proxy:local-token'),
+  getLocalConfig: () => ipcRenderer.sendSync('proxy:local-config'),
   appVersion: () => ipcRenderer.invoke('app:version'),
   startStream: (opts: RequestOptions & { id: string }) => ipcRenderer.invoke('proxy:stream:start', opts),
   stopStream: (id: string) => ipcRenderer.invoke('proxy:stream:stop', id),

@@ -7,19 +7,19 @@ import * as store from './store.js';
 const log = createLogger('consciousness:events');
 
 export function eventsDir() {
-  return path.join(store.vaultRoot(), '90-系统', 'Events');
+  return path.join(store.vaultRoot(), '70-系统', 'Events');
 }
 
 export function failedDir() {
-  return path.join(store.vaultRoot(), '90-系统', 'Logs', 'failed');
+  return path.join(store.vaultRoot(), '70-系统', 'Logs', 'failed');
 }
 
 export function componentsDir() {
-  return path.join(store.vaultRoot(), '90-系统', 'Logs', 'components');
+  return path.join(store.vaultRoot(), '70-系统', 'Logs', 'components');
 }
 
 export function llmDir() {
-  return path.join(store.vaultRoot(), '90-系统', 'Logs', 'llm');
+  return path.join(store.vaultRoot(), '70-系统', 'Logs', 'llm');
 }
 
 /** 模型调用日志（清单：Logs/llm，含 task/stage/model/耗时/结果）。 */
@@ -186,7 +186,7 @@ export async function rollComponents(days = 90) {
 
 /** 健康报告滚动（清单 retention：Health 滚动 180 天）。 */
 export async function rollHealth(days = 180) {
-  const dir = path.join(store.vaultRoot(), '90-系统', 'Health');
+  const dir = path.join(store.vaultRoot(), '70-系统', 'Health');
   let files = [];
   try {
     files = await fs.readdir(dir);

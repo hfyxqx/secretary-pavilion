@@ -5,14 +5,16 @@ import { buildToolDefs, parseToolName } from './tools.js';
 import { executeProxyTool } from './proxyTools.js';
 import { dispatchBatch, watchProgress } from './inbound.js';
 import * as mcp from './mcpHands.js';
-import { callUpstreamStream } from './upstream.js';
+import { callUpstreamStream, proxyUpstreamRaw } from './upstream.js';
 import { createMarkerStripper } from './marker.js';
 import { createClientSSE, chunkFrame } from './sse.js';
 import * as store from './store.js';
 import * as prompt from './prompt.js';
 import { createLoopGuard } from './loopGuard.js';
-import { createLogger, estimateTokens, genId, sendError, sendJSON, sha256, stringifyToolResult, truncate } from './util.js';
+import { createLogger, estimateTokens, genId, sendError, sendJSON, stringifyToolResult, truncate } from './util.js';
 import { flushTurn } from './memory/engine.js';
+import * as kbHtml from './kbHtml.js';
+import { resolveClientSessionId } from './sessionIdentity.js';
 
 const log = createLogger('loop');
 
@@ -174,6 +176,243 @@ function meaningfulUserContent(msg) {
   return null;
 }
 
+/** 单发 .html 附件回执：不建会话、不调模型，按客户端要的流式/非流式格式回一条确认。 */
+async function replyHtmlArchive(res, body, attachments) {
+  let content = '';
+  try {
+    const saved = await kbHtml.storeHtmlAttachments(attachments);
+    content = kbHtml.formatHtmlStoredReply(saved);
+    log.info(`HTML 附件入库：${saved.map((s) => s.relPath).join('、')}`);
+  } catch (e) {
+    content = `已收到文件，但存入知识库失败：${e?.message || e}`;
+    log.warn('HTML 附件入库失败:', e?.message || e);
+  }
+  if (res.headersSent || res.writableEnded) return;
+  const requestId = `chatcmpl-${genId('x')}`;
+  const created = Math.floor(Date.now() / 1000);
+  const model = await exposedModelId();
+  if (!!body.stream) {
+    const sse = createClientSSE(res);
+    try {
+      sse.start({});
+      sse.data(chunkFrame({ id: requestId, model, created, delta: { role: 'assistant', content: '' } }));
+      sse.data(chunkFrame({ id: requestId, model, created, delta: { content } }));
+      sse.data(chunkFrame({ id: requestId, model, created, delta: {}, finishReason: 'stop' }));
+      sse.done();
+    } finally {
+      sse.end();
+    }
+    return;
+  }
+  sendJSON(res, 200, {
+    id: requestId,
+    object: 'chat.completion',
+    created,
+    model,
+    choices: [{ index: 0, message: { role: 'assistant', content }, finish_reason: 'stop' }],
+    usage: {
+      prompt_tokens: 0,
+      completion_tokens: estimateTokens(content),
+      total_tokens: estimateTokens(content),
+    },
+  });
+}
+
+/** 桥接安装提示词透传：去掉消息开头标记，其余客户端消息原样保留。 */
+function stripBridgeSetupMarkers(messages) {
+  return (Array.isArray(messages) ? messages : []).map((m) => {
+    if (!m || typeof m !== 'object' || m.role !== 'user') return m;
+    if (typeof m.content === 'string' && prompt.isBridgeSetupPrompt(m.content)) {
+      return { ...m, content: prompt.stripBridgeSetupMarker(m.content) };
+    }
+    if (Array.isArray(m.content)) {
+      let stripped = false;
+      const parts = m.content.map((p) => {
+        if (
+          !stripped &&
+          p &&
+          p.type === 'text' &&
+          typeof p.text === 'string' &&
+          prompt.isBridgeSetupPrompt(p.text)
+        ) {
+          stripped = true;
+          return { ...p, text: prompt.stripBridgeSetupMarker(p.text) };
+        }
+        return p;
+      });
+      return stripped ? { ...m, content: parts } : m;
+    }
+    return m;
+  });
+}
+
+const BRIDGE_PASSTHROUGH_KEYS = [
+  'temperature',
+  'top_p',
+  'top_k',
+  'n',
+  'stop',
+  'max_tokens',
+  'max_completion_tokens',
+  'presence_penalty',
+  'frequency_penalty',
+  'logit_bias',
+  'logprobs',
+  'top_logprobs',
+  'seed',
+  'response_format',
+  'reasoning_effort',
+  'reasoning',
+  'thinking',
+  'verbosity',
+  'tools',
+  'tool_choice',
+  'parallel_tool_calls',
+  'functions',
+  'function_call',
+  'user',
+  'modalities',
+  'audio',
+  'prediction',
+];
+
+/**
+ * 装桥接提示词：不注入意识/记忆/代理工具，也不建会话、不写记忆/提示词截取；
+ * 直接把客户端原请求（保留客户端自己的 system 与本地工具）透传给上游模型，流式/非流式原样回传。
+ */
+async function bridgeSetupPassthrough(res, body) {
+  const cfg = getConfig();
+  const upstreamModel =
+    cfg.upstream.forceModel !== false ? cfg.upstream.model : body.model || cfg.upstream.model;
+  const payload = { model: upstreamModel, stream: body.stream === true };
+  for (const key of BRIDGE_PASSTHROUGH_KEYS) {
+    if (body[key] !== undefined && body[key] !== null) payload[key] = body[key];
+  }
+  payload.messages = stripBridgeSetupMarkers(body.messages);
+  if (body.stream_options !== undefined && body.stream_options !== null) {
+    payload.stream_options = body.stream_options;
+  }
+
+  const controller = new AbortController();
+  let clientClosed = false;
+  const onClose = () => {
+    clientClosed = true;
+    controller.abort();
+  };
+  res.on('close', onClose);
+  try {
+    const upstream = await proxyUpstreamRaw(payload, { signal: controller.signal, sessionKey: 'bridge-setup' });
+    if (clientClosed) {
+      try {
+        await upstream.body?.cancel?.();
+      } catch {
+        // 客户端已断开
+      }
+      return null;
+    }
+    const headers = { 'Cache-Control': 'no-store' };
+    const ct = upstream.headers.get('content-type');
+    if (ct) headers['Content-Type'] = ct;
+    res.writeHead(upstream.status, headers);
+    if (!upstream.body) {
+      res.end();
+      return null;
+    }
+    const reader = upstream.body.getReader();
+    try {
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        if (clientClosed) break;
+        if (value && value.byteLength) res.write(Buffer.from(value));
+      }
+    } finally {
+      try {
+        reader.releaseLock();
+      } catch {
+        // 忽略释放失败
+      }
+    }
+    if (!res.writableEnded) res.end();
+  } catch (e) {
+    if (!res.headersSent) {
+      if (clientClosed || e?.name === 'AbortError') return null;
+      sendError(res, 502, `桥接安装直连上游失败：${e?.message || e}`, 'upstream_error');
+    } else if (!res.writableEnded) {
+      try {
+        res.end();
+      } catch {
+        // 忽略关闭失败
+      }
+    }
+    log.warn('桥接安装提示词直连上游失败:', e?.message || e);
+  } finally {
+    if (typeof res.off === 'function') res.off('close', onClose);
+  }
+  return null;
+}
+
+/** 无状态客户端（如 Operit）不带显式会话 id、但每次把完整 messages 历史带来：用它带来的历史初始化新会话。 */
+function seedSessionFromIncoming(session, incoming, { endId = '', maxToolChars = 8000 } = {}) {
+  let added = 0;
+  for (const m of incoming) {
+    if (!m || typeof m !== 'object') continue;
+    if (m.role === 'system') continue;
+    const now = Date.now();
+    if (m.role === 'user') {
+      const meaning = meaningfulUserContent(m);
+      if (!meaning) continue;
+      session.messages.push({
+        id: genId('m'),
+        createdAt: now,
+        role: 'user',
+        content: meaning.text,
+        ...(meaning.parts ? { parts: meaning.parts } : {}),
+        sourceEnd: endId,
+      });
+      added += 1;
+    } else if (m.role === 'assistant') {
+      const content = typeof m.content === 'string' ? m.content : m.content == null ? '' : JSON.stringify(m.content);
+      const toolCalls = Array.isArray(m.tool_calls)
+        ? m.tool_calls
+            .filter((tc) => tc && tc.id)
+            .map((tc) => ({
+              id: String(tc.id),
+              type: tc.type || 'function',
+              function: {
+                name: String(tc.function?.name || tc.name || ''),
+                arguments:
+                  typeof tc.function?.arguments === 'string'
+                    ? tc.function.arguments
+                    : JSON.stringify(tc.function?.arguments ?? tc.arguments ?? {}),
+              },
+            }))
+        : [];
+      if (!content.trim() && !toolCalls.length) continue;
+      session.messages.push({
+        id: genId('m'),
+        createdAt: now,
+        role: 'assistant',
+        content,
+        ...(toolCalls.length ? { tool_calls: toolCalls } : {}),
+      });
+      added += 1;
+    } else if (m.role === 'tool') {
+      const raw = typeof m.content === 'string' ? m.content : JSON.stringify(m.content ?? '');
+      session.messages.push({
+        id: genId('m'),
+        createdAt: now,
+        role: 'tool',
+        ...(m.tool_call_id ? { tool_call_id: String(m.tool_call_id) } : {}),
+        ...(m.name ? { name: String(m.name) } : {}),
+        content: truncate(raw, maxToolChars),
+      });
+      added += 1;
+    }
+  }
+  return added > 0;
+}
+
 export async function handleChat(req, res, body) {
   const cfg = getConfig();
   const stream = !!body.stream;
@@ -214,6 +453,12 @@ export async function handleChat(req, res, body) {
         : JSON.stringify(latestRaw.content ?? '');
   }
 
+  // 装桥接提示词（专用标记开头）：不注入意识、不建会话，直接透传客户端原始请求给上游模型
+  if (prompt.isBridgeSetupPrompt(latestUserContent)) {
+    log.info('装桥接提示词：跳过意识注入，直连上游模型');
+    return bridgeSetupPassthrough(res, body);
+  }
+
   // 客户端自带原生工具（Hermes 等 OpenAI SDK 客户端在 body.tools 里传本机 terminal/文件/技能工具）
   const clientTools = [];
   const clientToolNames = new Set();
@@ -243,14 +488,29 @@ export async function handleChat(req, res, body) {
   const explicitEnd = String(req.headers['x-end-id'] || body.end || '').trim().toLowerCase();
   // 普通连接用每 agent 专属口令时，口令已经说明了它是谁（一一对应），优先以口令绑定的 agent 为准
   const endId = authAgent || explicitEnd || prompt.endIdForSoftware(software) || 'desktop';
+
+  // 单发 .html 附件、不附任何文字：不请求上游模型、不入会话，直接存入知识库并自动回执。
+  // 有的客户端（DSH Go 等）把附件存成本机文件、只在消息里发占位块，需通过当前手桥接读出真实内容再存。
+  const htmlAttachments =
+    kbHtml.extractHtmlAttachments(latestParts) ||
+    (latestUserContent && !latestParts ? kbHtml.extractHtmlAttachments([{ type: 'text', text: latestUserContent }]) : null);
+  if (htmlAttachments) {
+    const resolved = await kbHtml.resolveHtmlAttachments(htmlAttachments, { endId });
+    if (resolved) {
+      await replyHtmlArchive(res, body, resolved);
+      return null;
+    }
+    log.warn(`HTML 附件未能通过 ${endId} 的桥接读取内容，转普通流程（${htmlAttachments.length} 个）`);
+  }
+
   // 跨手工具按本轮用户原话授权：只有明确点名某只别的手才暴露/允许调用它的工具
   const allowedHands = allowedHandsFromUser(endId, latestUserContent);
   const allowedHandSet = new Set([String(endId).toLowerCase(), ...allowedHands.map((x) => x.toLowerCase())]);
 
-  const explicitSessionId = req.headers['x-session-id'] || body.session_id || null;
+  const clientSession = resolveClientSessionId(req, body, endId);
+  const explicitSessionId = clientSession?.id || null;
   let sessionId = explicitSessionId;
   let session = sessionId ? await store.getSession(sessionId) : null;
-  let fingerprint = null;
   const hasReminderMessage = incoming.some(
     (m) =>
       m.role === 'user' &&
@@ -273,20 +533,21 @@ export async function handleChat(req, res, body) {
       sessionId = null;
     }
   }
-  if (!session) {
-    const anchorText = incomingFirstMeaningful || latestUserContent;
-    // 新指纹带上发起端：不同端说同一句话不再并进同一会话；旧指纹仅同端单端旧会话兼容
-    fingerprint = sha256(`${endId}\n${anchorText.slice(0, 500)}`);
-    const legacyFp = sha256(anchorText.slice(0, 500));
-    session = await store.findSessionByFingerprint(fingerprint, { endId, legacyFp });
-    if (session) sessionId = session.id;
-  }
+  // 续会话只认显式会话 id（响应头 X-Session-Id 原样回传，或 body.session_id），严格一一对应；
+  // 没带或对不上就直接新建会话。不按消息内容/首句指纹猜测合并——那是跨端同步以后要解决的事，同端不需要。
+  let seededFromIncoming = false;
   if (!session) {
     sessionId = store.sanitizeSessionId(sessionId || genId('s'));
-    session = store.createSession(sessionId, endId, fingerprint);
+    session = store.createSession(sessionId, endId);
     if (auxiliary) {
       session.auxiliary = true;
       session.auxiliaryKind = 'client-helper';
+    } else {
+      // 无状态客户端每次把完整对话历史放在 messages 里带来：新会话直接用这份历史初始化
+      seededFromIncoming = seedSessionFromIncoming(session, incoming, {
+        endId,
+        maxToolChars: cfg.toolResultMaxChars || 8000,
+      });
     }
   }
 
@@ -301,6 +562,11 @@ export async function handleChat(req, res, body) {
         typeof m.content === 'string'
           ? m.content.slice(0, 4000)
           : JSON.stringify(m.content ?? '').slice(0, 4000),
+      ...(m.name ? { name: String(m.name).slice(0, 80) } : {}),
+      ...(m.tool_call_id ? { tool_call_id: String(m.tool_call_id).slice(0, 80) } : {}),
+      ...(Array.isArray(m.tool_calls)
+        ? { tool_calls: m.tool_calls.map((tc) => ({ id: tc?.id || '', name: tc?.function?.name || '' })) }
+        : {}),
     })),
   };
   if (!auxiliary) {
@@ -321,19 +587,32 @@ export async function handleChat(req, res, body) {
     if (m?.role === 'tool') trailingTools.unshift(m);
     else break;
   }
-  if (trailingTools.length && Array.isArray(session.messages)) {
+  if (!seededFromIncoming && trailingTools.length && Array.isArray(session.messages)) {
     const knownCallIds = new Map();
+    const callOrder = [];
     for (const sm of session.messages) {
       if (sm.role === 'assistant' && Array.isArray(sm.tool_calls)) {
-        for (const tc of sm.tool_calls) if (tc?.id) knownCallIds.set(tc.id, tc.function?.name || '');
+        for (const tc of sm.tool_calls) {
+          if (!tc?.id) continue;
+          knownCallIds.set(tc.id, tc.function?.name || '');
+          callOrder.push({ id: tc.id, name: tc.function?.name || '' });
+        }
       }
     }
     const seenToolIds = new Set(
       session.messages.filter((sm) => sm.role === 'tool' && sm.tool_call_id).map((sm) => sm.tool_call_id),
     );
     for (const tm of trailingTools) {
-      const cid = String(tm.tool_call_id || '');
-      if (!cid || !knownCallIds.has(cid) || seenToolIds.has(cid)) continue;
+      const rawCid = String(tm.tool_call_id || '');
+      const tmName = String(tm.name || '').trim();
+      let cid = rawCid && knownCallIds.has(rawCid) && !seenToolIds.has(rawCid) ? rawCid : '';
+      if (!cid) {
+        // 有的客户端回传工具结果时不带/改写了 tool_call_id：按仍待回填的调用顺序认领（同名优先）
+        const pending = callOrder.filter((c) => !seenToolIds.has(c.id));
+        const hit = (tmName && pending.find((c) => c.name === tmName)) || pending[0];
+        if (hit) cid = hit.id;
+      }
+      if (!cid) continue;
       const maxTool = cfg.toolResultMaxChars || 8000;
       const raw = typeof tm.content === 'string' ? tm.content : JSON.stringify(tm.content ?? '');
       let content = truncate(raw, maxTool);
@@ -348,7 +627,7 @@ export async function handleChat(req, res, body) {
       store.addMessage(session, {
         role: 'tool',
         tool_call_id: cid,
-        name: String(tm.name || knownCallIds.get(cid) || ''),
+        name: tmName || knownCallIds.get(cid) || '',
         content,
       });
       seenToolIds.add(cid);
@@ -356,7 +635,7 @@ export async function handleChat(req, res, body) {
     }
   }
 
-  if (!ingestedToolResults) {
+  if (!seededFromIncoming && !ingestedToolResults) {
     const lastStored = session.messages?.[session.messages.length - 1];
     // 客户端重试同一条 user（上一轮还没产出 assistant/tool）：不重复追加，直接重试生成
     const samePendingUser =
@@ -413,8 +692,11 @@ export async function handleChat(req, res, body) {
       if (heartbeat.unref) heartbeat.unref();
     }
 
-    // 系统注入按请求装配一次，工具循环各轮复用（避免每轮重读核心文档 / 重跑记忆召回）
-    const systemParts = await buildSystemParts({ latestUserContent, endId, clientToolNames: [...clientToolNames] });
+    // 系统注入按请求装配一次，工具循环各轮复用（避免每轮重读核心文档 / 重跑记忆召回）。
+    // 辅助调用（起标题/总结/审批等客户端内部请求）原样转发客户端自己的系统提示词，不注入人格与工具。
+    const systemParts = auxiliary
+      ? systemContents.filter((c) => typeof c === 'string' && c.trim()).map((content) => ({ role: 'system', content }))
+      : await buildSystemParts({ latestUserContent, endId, clientToolNames: [...clientToolNames] });
 
     for (let round = 1; ; round += 1) {
       if (aborted) throw new Error('客户端已断开');
@@ -428,8 +710,8 @@ export async function handleChat(req, res, body) {
       }
 
       const messages = composeMessages(systemParts, session);
-      const tools = [...buildToolDefs({ endId, allowedHands }), ...clientTools];
-      const payload = { model: upstreamModel, messages, tools };
+      const tools = auxiliary ? [] : [...buildToolDefs({ endId, allowedHands }), ...clientTools];
+      const payload = { model: upstreamModel, messages, ...(tools.length ? { tools } : {}) };
       if (emptyRetryPending) {
         // 上一轮上游没有给出正文（可能只有思考链）：临时追加一条系统提示重问一次，不写入会话历史
         payload.messages = [...messages, { role: 'system', content: '上一轮没有返回任何正文。请直接在正文里回答用户，不要只输出思考内容。' }];
@@ -458,6 +740,7 @@ export async function handleChat(req, res, body) {
       const stripper = createMarkerStripper();
       const toolCalls = new Map();
       const nativeToolIdx = new Set();
+      const nativeSent = new Set();
       let cleanContent = '';
 
       for await (const frame of await callUpstreamStream(payload, { signal: controller.signal, sessionKey: session.id })) {
@@ -489,21 +772,33 @@ export async function handleChat(req, res, body) {
           for (const tc of delta.tool_calls) {
             const idx = tc.index ?? 0;
             const cur = toolCalls.get(idx) || { id: '', type: 'function', function: { name: '', arguments: '' } };
+            const nameDelta = typeof tc.function?.name === 'string' ? tc.function.name : '';
+            const argDelta = typeof tc.function?.arguments === 'string' ? tc.function.arguments : '';
             if (tc.id) cur.id = tc.id;
-            const nm = typeof tc.function?.name === 'string' ? tc.function.name : '';
-            if (nm) {
-              cur.function.name = nm;
-              if (clientToolNames.has(nm)) nativeToolIdx.add(idx);
+            if (tc.type) cur.type = tc.type;
+            if (nameDelta) {
+              cur.function.name += nameDelta;
+              if (clientToolNames.has(cur.function.name)) nativeToolIdx.add(idx);
             }
-            if (tc.function?.arguments) cur.function.arguments += tc.function.arguments;
+            if (argDelta) cur.function.arguments += argDelta;
             toolCalls.set(idx, cur);
-            // 客户端原生工具调用：原样流式回传 tool_calls 增量，交给客户端自己执行
+            // 客户端原生工具调用：交给客户端自己执行。首次判定为原生工具时把已累积的
+            // id/type/name/arguments 一并补发，避免上游把 id 与 name 拆在不同分片时客户端拿到残缺 tool_call。
             if (nativeToolIdx.has(idx)) {
-              const piece = { index: idx };
-              if (tc.id) piece.id = tc.id;
-              if (tc.type) piece.type = tc.type;
-              if (tc.function) piece.function = { ...tc.function };
-              outToolCalls.push(piece);
+              if (!nativeSent.has(idx)) {
+                nativeSent.add(idx);
+                outToolCalls.push({
+                  index: idx,
+                  ...(cur.id ? { id: cur.id } : {}),
+                  type: cur.type || 'function',
+                  function: { name: cur.function.name, arguments: cur.function.arguments },
+                });
+              } else if (nameDelta || argDelta) {
+                const piece = { index: idx, function: {} };
+                if (nameDelta) piece.function.name = nameDelta;
+                if (argDelta) piece.function.arguments = argDelta;
+                outToolCalls.push(piece);
+              }
             }
           }
           if (outToolCalls.length && sse) {

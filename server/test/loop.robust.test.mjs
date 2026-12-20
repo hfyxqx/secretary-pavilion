@@ -244,12 +244,16 @@ test('会话按端隔离、失败重试不重复追加 user、旧多端混合会
     });
     assert.equal(r3.status, 500);
     const r4 = fakeRes();
-    const sid4 = await handleChat({ method: 'POST', headers: { 'x-end-id': 'operit' } }, r4, {
-      model: 'mock-model',
-      stream: false,
-      messages: [{ role: 'user', content: '重试去重' }],
-    });
-    assert.equal(sid3, sid4, '同端重试应命中同一会话');
+    const sid4 = await handleChat(
+      { method: 'POST', headers: { 'x-end-id': 'operit', 'x-session-id': sid3 } },
+      r4,
+      {
+        model: 'mock-model',
+        stream: false,
+        messages: [{ role: 'user', content: '重试去重' }],
+      },
+    );
+    assert.equal(sid3, sid4, '带同一会话 id 重试应回到同一会话');
     const s3 = await store.getSession(sid4);
     const users = s3.messages.filter((m) => m.role === 'user' && String(m.content).includes('重试去重'));
     assert.equal(users.length, 1, '客户端重试同一条 user 不应重复追加');

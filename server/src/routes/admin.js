@@ -2,7 +2,7 @@ import crypto from 'node:crypto';
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
 import * as access from '../access.js';
-import { getConfig, maskConfig, resolveUpstreamEntry, updateConfig, upstreamApiKey } from '../config.js';
+import { CONFIG_FILE, DATA_DIR, REPO_ROOT, getConfig, maskConfig, resolveUpstreamEntry, updateConfig, upstreamApiKey } from '../config.js';
 import * as identity from '../identity.js';
 import * as memory from '../memory/engine.js';
 import { ENGINE_META, currentProvider, getEngine } from '../engines/index.js';
@@ -19,7 +19,7 @@ import { getAuthFails, getRegistry, getSession, listSessions } from '../store.js
 import { listEndTools } from '../tools.js';
 import { createLogger, estimateTokens, lanAddress, readJSON, sendError, sendJSON, sha256 } from '../util.js';
 import { createClientSSE } from '../sse.js';
-import * as sessionLifecycle from '../consciousness/sessionLifecycle.js';
+import * as vaultStore from '../consciousness/store.js';
 
 const log = createLogger('admin');
 
@@ -45,6 +45,7 @@ const ALLOWED_CONFIG_KEYS = [
   'consciousness',
   'consolidateIntervalMs',
   'contextLimit',
+  'recycleBin',
 ];
 
 function filteredPatch(body) {
@@ -115,6 +116,11 @@ export async function adminRoutes(req, res, url) {
   if (url.pathname.startsWith('/v1/admin/vault-adapters')) {
     const { vaultAdaptersRoutes } = await import('./vaultAdapters.js');
     if (await vaultAdaptersRoutes(req, res, url)) return true;
+  }
+
+  if (url.pathname.startsWith('/v1/admin/recycle-bin')) {
+    const { recycleRoutes } = await import('./recycle.js');
+    if (await recycleRoutes(req, res, url)) return true;
   }
 
   if (url.pathname === '/v1/admin/overview' && req.method === 'GET') {
@@ -229,9 +235,12 @@ export async function adminRoutes(req, res, url) {
   }
   const acm = /^\/v1\/admin\/agent-connections\/([^/]+)$/.exec(url.pathname);
   if (acm && req.method === 'DELETE') {
-    const agentTokens = await import('../agentTokens.js');
-    const removed = await agentTokens.removeAgentToken(decodeURIComponent(acm[1]));
-    sendJSON(res, 200, { ok: true, removed });
+    try {
+      const onboarding = await import('../agentOnboarding.js');
+      sendJSON(res, 200, await onboarding.removeAgentConnection(decodeURIComponent(acm[1])));
+    } catch (e) {
+      sendError(res, 400, e.message, 'invalid_request_error');
+    }
     return true;
   }
 
@@ -251,12 +260,13 @@ export async function adminRoutes(req, res, url) {
       mcpConfigured: statusById.has(id),
       mcpStatus: statusById.get(id)?.status || '',
       mcpRemoteOnly: statusById.get(id)?.bridgeHealth?.remoteOnly === true,
+      bridgeVersion: statusById.get(id)?.bridgeVersion || '',
       tsnetMobile: statusById.get(id)?.tsnetMobile || null,
       probe: statusById.get(id)?.probe || null,
       autoApply: statusById.get(id)?.autoApply === true,
       lastAutoApply: statusById.get(id)?.lastAutoApply || null,
     }));
-    sendJSON(res, 200, { ok: true, hands, ends });
+    sendJSON(res, 200, { ok: true, hands, ends, latestBridgeVersion: mcp.bridgeLatestVersion() });
     return true;
   }
   if (url.pathname === '/v1/admin/mcp-hands/helper-bundle' && req.method === 'GET') {
@@ -449,6 +459,23 @@ export async function adminRoutes(req, res, url) {
     return true;
   }
 
+  // ---- 会话清理（SQLite + 会话 JSON + 知识库导出 + 注册表 + 检索索引同步） ----
+  if (url.pathname === '/v1/admin/sessions/cleanup' && req.method === 'POST') {
+    const body = await readJSON(req).catch(() => ({}));
+    try {
+      const cleanup = await import('../consciousness/sessionCleanup.js');
+      const out = await cleanup.cleanupSessions({
+        keyword: typeof body.keyword === 'string' ? body.keyword : '',
+        keepPinned: body.keepPinned !== false,
+        dryRun: body.dryRun !== false,
+      });
+      sendJSON(res, 200, out);
+    } catch (e) {
+      sendError(res, 500, e instanceof Error ? e.message : String(e), 'cleanup_failed');
+    }
+    return true;
+  }
+
   // ---- 会话归档管理（清单 A 层） ----
   const sessAction = /^\/v1\/admin\/sessions\/([^/]+)\/(archive|restore|pin)$/.exec(url.pathname);
   if (sessAction && req.method === 'POST') {
@@ -493,16 +520,18 @@ export async function adminRoutes(req, res, url) {
   const sessDelete = /^\/v1\/admin\/sessions\/([^/]+)$/.exec(url.pathname);
   if (sessDelete && req.method === 'DELETE') {
     const sid = decodeURIComponent(sessDelete[1]);
-    if (!transcript.hasEvents(sid)) {
-      sendError(res, 404, '会话没有可归档的内容', 'not_found');
-      return true;
+    try {
+      const cleanup = await import('../consciousness/sessionCleanup.js');
+      const out = await cleanup.deleteSessionToRecycle(sid);
+      if (!out.ok) {
+        if (out.notFound) sendError(res, 404, out.error || '会话不存在', 'not_found');
+        else sendJSON(res, 200, { ok: false, error: out.error || 'delete-failed' });
+        return true;
+      }
+      sendJSON(res, 200, out);
+    } catch (e) {
+      sendError(res, 500, e instanceof Error ? e.message : String(e), 'delete_failed');
     }
-    const out = await sessionLifecycle.deleteWithArchive({ sessionId: sid });
-    if (!out.ok) {
-      sendJSON(res, 200, { ok: false, error: out.error || 'archive-failed' });
-      return true;
-    }
-    sendJSON(res, 200, { ok: true, ...out });
     return true;
   }
   if (url.pathname === '/v1/admin/consciousness/archives' && req.method === 'GET') {
@@ -526,7 +555,7 @@ export async function adminRoutes(req, res, url) {
       return true;
     }
     const storeMod = await import('../consciousness/store.js');
-    const healthDir = path.join(storeMod.vaultRoot(), '90-系统', 'Health');
+    const healthDir = path.join(storeMod.vaultRoot(), '70-系统', 'Health');
     const files = (await fs.readdir(healthDir).catch(() => []))
       .filter((f) => /^\d{4}-\d{2}-\d{2}\.md$/.test(f))
       .sort();
@@ -580,6 +609,15 @@ export async function adminRoutes(req, res, url) {
         consolidateSupported: Boolean(getEngine().consolidate),
         recallTopK: Number(cfg.memoryRecallTopK) || 5,
         schedule: schedule.status(),
+      },
+      paths: {
+        repoRoot: REPO_ROOT,
+        configFile: CONFIG_FILE,
+        dataDir: DATA_DIR,
+        logsDir: path.join(REPO_ROOT, 'logs'),
+        root: vaultStore.consciousnessRoot(),
+        vault: vaultStore.vaultRoot(),
+        db: vaultStore.dbFile(),
       },
     });
     return true;
@@ -687,17 +725,24 @@ export async function adminRoutes(req, res, url) {
   }
   if (url.pathname === '/v1/admin/consciousness/kb' && req.method === 'GET') {
     const provider = currentProvider();
-    sendJSON(res, 200, { provider, layers: await builtinEngine.kbTree() });
+    sendJSON(res, 200, { provider, vault: vaultStore.vaultRoot(), layers: await builtinEngine.kbTree() });
     return true;
   }
   if (url.pathname === '/v1/admin/consciousness/kb/list' && req.method === 'GET') {
     const layerName = url.searchParams.get('layer') || '';
-    const files = await builtinEngine.kbList(layerName);
-    if (!files) {
-      sendError(res, 400, '无效的知识库层', 'invalid_request_error');
+    const dir = url.searchParams.get('dir') || '';
+    const listing = await builtinEngine.kbList(layerName, dir);
+    if (!listing) {
+      sendError(res, 400, '无效的知识库层或目录', 'invalid_request_error');
       return true;
     }
-    sendJSON(res, 200, { layer: layerName, files });
+    sendJSON(res, 200, listing);
+    return true;
+  }
+  if (url.pathname === '/v1/admin/consciousness/kb/html' && req.method === 'GET') {
+    const kbHtml = await import('../kbHtml.js');
+    const out = await kbHtml.listHtmlKnowledge();
+    sendJSON(res, 200, { ok: true, ...out });
     return true;
   }
   if (url.pathname === '/v1/admin/consciousness/kb/file' && req.method === 'GET') {
@@ -801,6 +846,16 @@ export async function adminRoutes(req, res, url) {
     const body = await readJSON(req).catch(() => ({}));
     const next = await updateSetup({ steps: body.steps || {}, ...(typeof body.completed === 'boolean' ? { completed: body.completed } : {}) });
     sendJSON(res, 200, { ok: true, setup: next });
+    return true;
+  }
+
+  if (url.pathname === '/v1/admin/setup/reset' && req.method === 'POST') {
+    try {
+      const onboarding = await import('../agentOnboarding.js');
+      sendJSON(res, 200, await onboarding.resetOnboardingData());
+    } catch (e) {
+      sendError(res, 400, e instanceof Error ? e.message : String(e), 'invalid_request_error');
+    }
     return true;
   }
 

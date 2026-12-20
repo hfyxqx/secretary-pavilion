@@ -299,10 +299,38 @@ export async function renderSkills(host: HTMLElement, opts?: { file?: string; se
     await load(false);
   };
 
+  const removeSkill = async (skill: ShelfSkill): Promise<void> => {
+    const confirmed = await modal({
+      title: `删除技能「${skill.displayName || skill.name}」？`,
+      body: '会从书架删掉它的 zip 技能包并清掉书架元数据；删除前会把原 zip 备份到书架隐藏目录 .backups/，可找回。已传送到客户端的技能不受影响；还没送达的传送记录会一并取消。',
+      confirmLabel: '删除',
+      cancelLabel: '取消',
+      danger: true,
+    });
+    if (!confirmed) return;
+    const r = await api<{ ok?: boolean; error?: string; backup?: string }>(
+      `/v1/admin/skills/${encodeURIComponent(skill.name)}`,
+      'DELETE',
+    );
+    if (!r.ok) {
+      toast(r.error || '删除失败', { error: true });
+      return;
+    }
+    toast(`已删除「${skill.displayName || skill.name}」${r.data?.backup ? '（旧包已备份）' : ''}`);
+    await load(false);
+  };
+
   let shelfQuery = '';
   let shelfCategory = '';
-  let shelfSort = 'default';
+  let shelfSort = 'added-desc';
   let shelfView: 'card' | 'list' = readShelfView();
+  let detailOverlay: { mask: HTMLElement; panel: HTMLElement; close: (immediate?: boolean) => void } | null = null;
+  const closeDetail = (immediate = false): void => {
+    if (!detailOverlay) return;
+    const cur = detailOverlay;
+    detailOverlay = null;
+    cur.close(immediate);
+  };
 
   const paint = (data: ShelfPayload): void => {
     body.replaceChildren();
@@ -366,6 +394,8 @@ export async function renderSkills(host: HTMLElement, opts?: { file?: string; se
     filtersRow.appendChild(searchInput);
     const sortSel = el('select') as HTMLSelectElement;
     const SORT_OPTIONS: Array<[string, string]> = [
+      ['added-desc', '排序：最近放入'],
+      ['added-asc', '排序：最早放入'],
       ['default', '排序：默认（名称）'],
       ['name-asc', '排序：名称 A→Z'],
       ['name-desc', '排序：名称 Z→A'],
@@ -374,8 +404,6 @@ export async function renderSkills(host: HTMLElement, opts?: { file?: string; se
       ['files-asc', '排序：文件数 少→多'],
       ['bytes-desc', '排序：体积 大→小'],
       ['bytes-asc', '排序：体积 小→大'],
-      ['added-desc', '排序：最近放入'],
-      ['added-asc', '排序：最早放入'],
     ];
     for (const [v, label] of SORT_OPTIONS) sortSel.appendChild(el('option', { value: v }, label));
     sortSel.value = shelfSort;
@@ -423,6 +451,185 @@ export async function renderSkills(host: HTMLElement, opts?: { file?: string; se
       return `→ ${last.endName || last.end}${viaBit}${errBit}`;
     };
 
+    const openSkillDetail = (s: ShelfSkill, originEl: HTMLElement): void => {
+      closeDetail(true);
+      const descFull = s.description || s.descriptionOriginal || '（没有描述）';
+      const descOriginal = s.descriptionOriginal && s.descriptionOriginal !== s.description ? s.descriptionOriginal : '';
+      const mask = el('div', { class: 'skill-detail-mask' });
+      const panel = el('div', { class: 'skill-detail', role: 'dialog', 'aria-modal': 'true' });
+      const inner = el('div', { class: 'skill-detail-inner' });
+      const head = el('div', { class: 'skill-detail-head' });
+      const titleWrap = el('div', { class: 'skill-detail-titlewrap' });
+      titleWrap.appendChild(el('div', { class: 'skill-detail-title' }, esc(s.displayName || s.name)));
+      const sub = el('div', { class: 'skill-detail-sub' });
+      sub.appendChild(pill(s.category || '其他', 'off'));
+      sub.appendChild(el('span', { class: 'muted mono', style: 'font-size:11.5px' }, esc(s.name)));
+      titleWrap.appendChild(sub);
+      head.appendChild(titleWrap);
+      const x = el('button', { type: 'button', class: 'x' }, '×');
+      head.appendChild(x);
+      inner.appendChild(head);
+      const bodyEl = el('div', { class: 'skill-detail-body' });
+      bodyEl.appendChild(el('div', { class: 'skill-detail-section-label' }, '完整简介'));
+      bodyEl.appendChild(el('div', { class: 'skill-detail-desc' }, esc(descFull)));
+      if (descOriginal) {
+        bodyEl.appendChild(el('div', { class: 'skill-detail-section-label' }, '原文简介'));
+        bodyEl.appendChild(el('div', { class: 'skill-detail-desc', style: 'color:var(--muted)' }, esc(descOriginal)));
+      }
+      const last = latestBySkill.get(s.name);
+      if (last) {
+        const sm = STATUS_META[last.status] || { label: last.status, tone: 'off' as Tone };
+        const lastLabel = last.status === 'done' && last.via === 'mcp' ? '已安装' : sm.label;
+        bodyEl.appendChild(el('div', { class: 'skill-detail-section-label' }, '最近传送'));
+        const stLine = el('div', { class: 'row', style: 'gap:6px;align-items:center;flex-wrap:wrap' });
+        stLine.appendChild(pill(lastLabel, sm.tone));
+        stLine.appendChild(el('span', { class: 'muted', style: 'font-size:12px' }, esc(deliveryTarget(last))));
+        bodyEl.appendChild(stLine);
+      }
+      const from = s.source?.label || s.source?.app || '';
+      const meta = [
+        `${s.files} 个文件`,
+        fmtBytes(s.bytes),
+        from ? `来自 ${from}` : '',
+        s.addedAt ? `放入 ${fmtWhen(s.addedAt)}` : '',
+      ].filter(Boolean);
+      bodyEl.appendChild(el('div', { class: 'skill-detail-section-label' }, '信息'));
+      bodyEl.appendChild(el('div', { class: 'muted', style: 'font-size:12px;line-height:1.7' }, esc(meta.join(' · '))));
+      inner.appendChild(bodyEl);
+
+      const foot = el('div', { class: 'skill-detail-foot' });
+      const delBtn = button('删除', 'ghost', () => {
+        closeDetail(true);
+        void removeSkill(s);
+      });
+      const sendBtn = button('传送…', 'primary', () => {
+        closeDetail(true);
+        void pickEnd(s, ends);
+      });
+      for (const b of [delBtn, sendBtn]) b.classList.add('skill-detail-btn');
+      foot.appendChild(delBtn);
+      foot.appendChild(sendBtn);
+      inner.appendChild(foot);
+      panel.appendChild(inner);
+
+      const originRect = originEl.getBoundingClientRect();
+      document.body.appendChild(mask);
+      document.body.appendChild(panel);
+      const pr = panel.getBoundingClientRect();
+      const dx = originRect.left + originRect.width / 2 - (pr.left + pr.width / 2);
+      const dy = originRect.top + originRect.height / 2 - (pr.top + pr.height / 2);
+      const sx = Math.max(0.06, Math.min(1, originRect.width / Math.max(1, pr.width)));
+      const sy = Math.max(0.06, Math.min(1, originRect.height / Math.max(1, pr.height)));
+      const vw = window.innerWidth || 1;
+      const vh = window.innerHeight || 1;
+      const cardCx = originRect.left + originRect.width / 2;
+      const cardCy = originRect.top + originRect.height / 2;
+      // 按卡片在视口里的相对位置给一点偏好方向的入场倾角，离中心越远越明显
+      const tilt = Math.max(-2.6, Math.min(2.6, (cardCx / vw - 0.5) * -4 + (cardCy / vh - 0.5) * 1.6));
+      const fromTransform = `translate3d(calc(-50% + ${dx}px), calc(-50% + ${dy}px), 0) scale(${sx}, ${sy}) rotate(${tilt}deg)`;
+      const reduce = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+      const openAnims: Animation[] = [];
+      if (!reduce && typeof panel.animate === 'function') {
+        // 只动合成层的 transform/opacity：面板从卡片矩形带倾角弹出、轻微过冲回弹再落定；
+        // 头/正文/底部按钮分层渐入。大段文字不跟随缩放逐帧重栅格化
+        panel.style.willChange = 'transform';
+        const moveAnim = panel.animate(
+          [
+            { transform: fromTransform, offset: 0 },
+            { transform: `translate3d(-50%, -50%, 0) scale(1.018) rotate(${-tilt * 0.16}deg)`, offset: 0.72 },
+            { transform: 'translate3d(-50%, -50%, 0) scale(0.995) rotate(0deg)', offset: 0.88 },
+            { transform: 'translate3d(-50%, -50%, 0) scale(1) rotate(0deg)', offset: 1 },
+          ],
+          { duration: 460, easing: 'cubic-bezier(0.16, 0.92, 0.28, 1)' },
+        );
+        openAnims.push(moveAnim);
+        mask.animate([{ opacity: 0 }, { opacity: 0.7 }, { opacity: 1 }], { duration: 240, easing: 'ease-out' });
+        const stagger: Array<[HTMLElement, number, number, string]> = [
+          [head, 70, 10, '0.97'],
+          [bodyEl, 120, 16, '1'],
+          [foot, 185, 10, '1'],
+        ];
+        for (const [node, delay, shift, startScale] of stagger) {
+          openAnims.push(
+            node.animate(
+              [
+                { opacity: 0, transform: `translate3d(0, ${shift}px, 0) scale(${startScale})` },
+                { opacity: 1, transform: 'translate3d(0, 0, 0) scale(1)' },
+              ],
+              { duration: 260, delay, easing: 'cubic-bezier(0.22, 1, 0.36, 1)', fill: 'backwards' },
+            ),
+          );
+        }
+        const clearWillChange = (): void => {
+          panel.style.willChange = '';
+        };
+        moveAnim.finished.then(clearWillChange, clearWillChange);
+      }
+      const opener = document.activeElement;
+      let closed = false;
+      let closing = false;
+      const onKey = (e: KeyboardEvent): void => {
+        if (e.key === 'Escape') {
+          e.preventDefault();
+          closeDetail();
+        }
+      };
+      let observer: MutationObserver | null = new MutationObserver(() => {
+        if (originEl.isConnected) return;
+        observer?.disconnect();
+        observer = null;
+        closeDetail();
+      });
+      observer.observe(document.body, { childList: true, subtree: true });
+      const finish = (): void => {
+        if (closed) return;
+        closed = true;
+        observer?.disconnect();
+        observer = null;
+        mask.remove();
+        panel.remove();
+        document.removeEventListener('keydown', onKey);
+        if (opener instanceof HTMLElement && opener.isConnected) opener.focus();
+      };
+      const cleanup = (immediate = false): void => {
+        if (closed || closing) return;
+        if (!immediate && !reduce && typeof panel.animate === 'function') {
+          closing = true;
+          for (const a of openAnims) {
+            try {
+              a.cancel();
+            } catch {
+              // 已结束
+            }
+          }
+          panel.style.willChange = 'transform';
+          panel.style.pointerEvents = 'none';
+          mask.style.pointerEvents = 'none';
+          const collapse = panel.animate(
+            [
+              { transform: 'translate3d(-50%, -50%, 0) scale(1) rotate(0deg)', opacity: 1 },
+              {
+                transform: `translate3d(calc(-50% + ${dx}px), calc(-50% + ${dy}px), 0) scale(${Math.max(sx, 0.2)}, ${Math.max(sy, 0.2)}) rotate(${tilt}deg)`,
+                opacity: 0.12,
+              },
+            ],
+            { duration: 190, easing: 'cubic-bezier(0.4, 0, 0.7, 1)' },
+          );
+          mask.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 180, easing: 'ease-out' });
+          inner.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 120, easing: 'ease-out' });
+          collapse.finished.then(finish, finish);
+          return;
+        }
+        finish();
+      };
+      detailOverlay = { mask, panel, close: cleanup };
+      mask.addEventListener('click', () => closeDetail());
+      x.addEventListener('click', () => closeDetail());
+      document.addEventListener('keydown', onKey);
+      panel.setAttribute('tabindex', '-1');
+      panel.focus();
+    };
+
     const buildListRow = (s: ShelfSkill): HTMLElement => {
       const row = el('div', {
         class: 'list-item',
@@ -456,14 +663,16 @@ export async function renderSkills(host: HTMLElement, opts?: { file?: string; se
         left.appendChild(lastLine);
       }
       row.appendChild(left);
-      const sendBtn = button('传送…', 'ghost', () => void pickEnd(s, ends));
-      sendBtn.style.flexShrink = '0';
-      row.appendChild(sendBtn);
+      const rowActions = el('div', { class: 'row', style: 'gap:6px;flex-shrink:0' });
+      rowActions.appendChild(button('传送…', 'ghost', () => void pickEnd(s, ends)));
+      rowActions.appendChild(button('删除', 'ghost', () => void removeSkill(s)));
+      row.appendChild(rowActions);
       return row;
     };
 
     const buildCard = (s: ShelfSkill): HTMLElement => {
       const box = el('div', { class: 'skill-card' });
+      box.title = '点击查看完整简介';
       const top = el('div', { class: 'skill-card-top' });
       const titleText = s.displayName || s.name;
       top.appendChild(el('div', { class: 'skill-card-title', title: titleText }, esc(titleText)));
@@ -491,10 +700,18 @@ export async function renderSkills(host: HTMLElement, opts?: { file?: string; se
         .filter(Boolean)
         .join(' · ');
       foot.appendChild(el('span', { class: 'skill-card-meta', title: metaText }, esc(metaText)));
+      const footActions = el('div', { class: 'skill-card-actions' });
+      const delBtn = button('删除', 'ghost', () => void removeSkill(s));
       const sendBtn = button('传送…', 'ghost', () => void pickEnd(s, ends));
-      sendBtn.classList.add('skill-card-send');
-      foot.appendChild(sendBtn);
+      for (const b of [delBtn, sendBtn]) b.classList.add('skill-card-action');
+      footActions.appendChild(delBtn);
+      footActions.appendChild(sendBtn);
+      foot.appendChild(footActions);
       box.appendChild(foot);
+      box.addEventListener('click', (e) => {
+        if ((e.target as HTMLElement | null)?.closest('button')) return;
+        openSkillDetail(s, box);
+      });
       return box;
     };
 
@@ -516,15 +733,15 @@ export async function renderSkills(host: HTMLElement, opts?: { file?: string; se
       });
       const cmpName = (a: ShelfSkill, b: ShelfSkill) => (a.displayName || a.name).localeCompare(b.displayName || b.name, 'zh-CN');
       const cmpAdded = (a: ShelfSkill, b: ShelfSkill) => (Date.parse(a.addedAt || '') || 0) - (Date.parse(b.addedAt || '') || 0);
-      if (shelfSort === 'name-desc') list.sort((a, b) => -cmpName(a, b));
+      if (shelfSort === 'added-asc') list.sort((a, b) => cmpAdded(a, b) || cmpName(a, b));
+      else if (shelfSort === 'name-asc') list.sort(cmpName);
+      else if (shelfSort === 'name-desc') list.sort((a, b) => -cmpName(a, b));
       else if (shelfSort === 'category') list.sort((a, b) => (a.category || '其他').localeCompare(b.category || '其他', 'zh-CN') || cmpName(a, b));
       else if (shelfSort === 'files-desc') list.sort((a, b) => (b.files || 0) - (a.files || 0) || cmpName(a, b));
       else if (shelfSort === 'files-asc') list.sort((a, b) => (a.files || 0) - (b.files || 0) || cmpName(a, b));
       else if (shelfSort === 'bytes-desc') list.sort((a, b) => (b.bytes || 0) - (a.bytes || 0) || cmpName(a, b));
       else if (shelfSort === 'bytes-asc') list.sort((a, b) => (a.bytes || 0) - (b.bytes || 0) || cmpName(a, b));
-      else if (shelfSort === 'added-desc') list.sort((a, b) => cmpAdded(b, a) || cmpName(a, b));
-      else if (shelfSort === 'added-asc') list.sort((a, b) => cmpAdded(a, b) || cmpName(a, b));
-      else list.sort(cmpName);
+      else list.sort((a, b) => cmpAdded(b, a) || cmpName(a, b));
       shelfTitle.textContent = `书架里的技能（${list.length}${list.length === skills.length ? '' : ` / ${skills.length}`} 个）`;
       shelfList.classList.toggle('skill-grid', shelfView === 'card');
       shelfList.replaceChildren();
@@ -560,9 +777,9 @@ export async function renderSkills(host: HTMLElement, opts?: { file?: string; se
     clearBtn.addEventListener('click', () => {
       shelfQuery = '';
       shelfCategory = '';
-      shelfSort = 'default';
+      shelfSort = 'added-desc';
       searchInput.value = '';
-      sortSel.value = 'default';
+      sortSel.value = 'added-desc';
       renderShelf();
     });
     renderShelf();

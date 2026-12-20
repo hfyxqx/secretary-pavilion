@@ -197,7 +197,7 @@ test('applyPlan：技能整份进书架（跳敏感与垃圾）、冲突检测�
   const meta = await readShelfMeta();
   assert.equal(meta.skills['演示技能'].descriptionZh, '演示用技能：把一段话变成大写，并演示技能迁移');
   const ledger = JSON.parse(await fs.readFile(path.join(dataDir, 'migrate', 'applied.json'), 'utf8'));
-  assert.ok(ledger.entries.some((e) => e.kind === 'skill' && e.path.endsWith('skills/演示技能.zip')));
+  assert.ok(ledger.entries.some((e) => e.kind === 'skill' && e.path.endsWith('10-素材/技能书架/演示技能.zip')));
 
   // 2) 回滚：新写入的技能 zip 应被移除，书架元数据一并清掉
   const rb = await applyMod.rollback(planId);

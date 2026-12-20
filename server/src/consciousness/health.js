@@ -35,7 +35,7 @@ export async function healthReport({ date = todayStr() } = {}) {
 
   // 2) 派生页溯源覆盖
   try {
-    const derived = await scanLayers(['45-派生']);
+    const derived = await scanLayers(['50-派生']);
     const regMap = await registry.loadRegistry();
     let total = 0;
     let resolved = 0;
@@ -156,14 +156,14 @@ export async function healthReport({ date = todayStr() } = {}) {
 
   // 9) 组件日志滚动状态
   try {
-    const dir = path.join(store.vaultRoot(), '90-系统', 'Logs', 'components');
+    const dir = path.join(store.vaultRoot(), '70-系统', 'Logs', 'components');
     const files = await fs.readdir(dir).catch(() => []);
     checks.push({ name: '组件日志', ok: true, detail: `${files.length} 个文件` });
   } catch (e) {
     checks.push({ name: '组件日志', ok: false, detail: e.message });
   }
 
-  const rel = `90-系统/Health/${safeDate}.md`;
+  const rel = `70-系统/Health/${safeDate}.md`;
   const file = path.join(store.vaultRoot(), rel);
   await ensureDir(path.dirname(file));
   const markdown = [

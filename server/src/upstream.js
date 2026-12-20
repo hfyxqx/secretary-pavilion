@@ -47,6 +47,21 @@ export async function callUpstreamStream(body, { signal, sessionKey } = {}) {
   return iterateUpstreamSSE(res.body);
 }
 
+/**
+ * 原样把一次 chat/completions 请求转发给上游并返回原始 Response（含非 2xx 状态）。
+ * 用于桥接安装等需要直连模型的透传场景，不经过代理的意识装配与工具循环。
+ */
+export async function proxyUpstreamRaw(body, { signal, sessionKey } = {}) {
+  const entry = activeUpstream();
+  const url = `${upstreamBaseUrl(entry)}/chat/completions`;
+  return fetch(url, {
+    method: 'POST',
+    headers: buildUpstreamHeaders(sessionKey, entry),
+    body: JSON.stringify(body),
+    signal,
+  });
+}
+
 export async function callUpstreamOnce(messages, opts = {}) {
   const entry = opts.entry || activeUpstream();
   const url = `${upstreamBaseUrl(entry)}/chat/completions`;

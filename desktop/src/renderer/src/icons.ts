@@ -14,6 +14,8 @@ export type IconName =
   | 'access'
   | 'identity'
   | 'kb'
+  | 'htmlShelf'
+  | 'recycle'
   | 'ops'
   | 'migrate'
   | 'settings';
@@ -87,6 +89,22 @@ const KB =
   '<line x1="8" y1="4.6" x2="8" y2="13"/>' +
   '</svg>';
 
+const HTML_SHELF =
+  '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">' +
+  '<rect x="2.2" y="2.6" width="11.6" height="10.8" rx="1.4"/>' +
+  '<path d="M5.2 6.2 8 10.4l2.8-4.2"/>' +
+  '<path d="M8 10.4v2.2"/>' +
+  '</svg>';
+
+const RECYCLE =
+  '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">' +
+  '<path d="M2.8 4.6h10.4"/>' +
+  '<path d="M6.1 4.6V3.2c0-.4.3-.7.7-.7h2.4c.4 0 .7.3.7.7v1.4"/>' +
+  '<path d="M4.1 4.6l.6 8.2c0 .6.5 1 1.1 1h4.4c.6 0 1.1-.4 1.1-1l.6-8.2"/>' +
+  '<line x1="6.7" y1="7" x2="6.9" y2="11.4"/>' +
+  '<line x1="9.3" y1="7" x2="9.1" y2="11.4"/>' +
+  '</svg>';
+
 const OPS =
   '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">' +
   '<path d="M13.4 9.9A5.7 5.7 0 0 1 6.1 2.6a5.9 5.9 0 1 0 7.3 7.3z"/>' +
@@ -121,6 +139,8 @@ const ICONS: Record<IconName, string> = {
   access: ACCESS,
   identity: IDENTITY,
   kb: KB,
+  htmlShelf: HTML_SHELF,
+  recycle: RECYCLE,
   ops: OPS,
   migrate: MIGRATE,
   settings: SETTINGS,

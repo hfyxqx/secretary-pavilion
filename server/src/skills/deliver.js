@@ -158,6 +158,34 @@ export async function createDelivery({ skill, end } = {}) {
   return tryMcpDelivery(out.delivery, out.existing);
 }
 
+/** 删除某个端的全部技能传送记录（移除 agent 时清理；返回删除条数）。 */
+export async function removeDeliveriesForEnd(endId) {
+  const id = String(endId || '').toLowerCase();
+  if (!id) return 0;
+  return withStoreLock(async () => {
+    const store = await loadStore();
+    const before = store.deliveries.length;
+    store.deliveries = store.deliveries.filter((d) => String(d.end || '').toLowerCase() !== id);
+    const removed = before - store.deliveries.length;
+    if (removed) await saveStore(store);
+    return removed;
+  });
+}
+
+/** 清掉某个技能还没送达的传送记录（书架删除技能时用；已送达历史保留）。 */
+export async function removePendingDeliveriesForSkill(skill) {
+  const name = String(skill || '');
+  if (!name) return 0;
+  return withStoreLock(async () => {
+    const store = await loadStore();
+    const before = store.deliveries.length;
+    store.deliveries = store.deliveries.filter((d) => !(String(d.skill || '') === name && ACTIVE.has(d.status)));
+    const removed = before - store.deliveries.length;
+    if (removed) await saveStore(store);
+    return removed;
+  });
+}
+
 export async function listPendingForEnd(endId) {
   const id = String(endId || '').toLowerCase();
   const store = await loadStore();

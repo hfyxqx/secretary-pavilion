@@ -154,7 +154,7 @@ async function main() {
 
     const k = await maintenance.runDailyMaintenance();
     check('知识库六步维护', k.ok, k.failedSteps?.join(',') || '');
-    check('主题派生写入', fs.existsSync(path.join(tmp, 'wiki', '45-派生', 'Synthesis', 'E2E 派生页.md')));
+    check('主题派生写入', fs.existsSync(path.join(tmp, 'wiki', '50-派生', 'Synthesis', 'E2E 派生页.md')));
 
     const d = await dreaming.runDreamPipeline({ date: todayStr() });
     check('梦境三段晋级', d.promoted >= 1, `promoted=${d.promoted}`);

@@ -219,20 +219,23 @@ async function renderBrowse(host: HTMLElement, initialFile?: string): Promise<vo
   // ---- 按层浏览 ----
   const browseCard = card();
   browseCard.appendChild(el('h3', { style: 'margin:0 0 6px;font-size:14px' }, '按层浏览文件'));
-  browseCard.appendChild(
-    note('知识库本体是 data/wiki 下的纯 Markdown 镜像层；选一层再选文件就能看原文（保留 frontmatter）。'),
-  );
+  const browseNote = note('知识库本体是纯 Markdown 镜像层；文件夹可逐级打开，所有文件都会列出，只有 .md 能在这里预览原文（保留 frontmatter）。');
+  browseCard.appendChild(browseNote);
   const split = el('div', { class: 'split kb-split' });
   const layerRow = el('div', { class: 'kb-layers' });
+  const sideCol = el('div', { class: 'kb-sidecol' });
+  const crumbs = el('div', { class: 'kb-crumbs' });
   const side = el('div', { class: 'side list' });
+  sideCol.append(crumbs, side);
   const view = el('div', { class: 'pre', style: 'min-height:180px;max-height:520px' });
   view.textContent = '先选一层，再选文件';
-  split.append(layerRow, side, view);
+  split.append(layerRow, sideCol, view);
   browseCard.appendChild(split);
   host.appendChild(browseCard);
 
   let layers: Array<{ name: string; count: number }> = [];
   let activeLayer = '';
+  let activeDir = '';
   let activePath = '';
   let listToken = 0;
   let fileToken = 0;
@@ -261,42 +264,122 @@ async function renderBrowse(host: HTMLElement, initialFile?: string): Promise<vo
     view.appendChild(pre);
   };
 
-  const paintLayerFiles = async (layerName: string): Promise<void> => {
+  const showNonMarkdown = (filePath: string, name: string): void => {
+    activePath = '';
+    for (const item of Array.from(side.querySelectorAll<HTMLButtonElement>('button.list-item'))) {
+      item.classList.remove('active');
+    }
+    fileToken += 1;
+    view.replaceChildren();
+    const pathLine = el('div', { class: 'muted mono', style: 'font-size:11.5px;margin-bottom:8px;word-break:break-all' });
+    pathLine.textContent = filePath;
+    view.appendChild(pathLine);
+    view.appendChild(
+      el(
+        'div',
+        { style: 'color:var(--text-2);line-height:1.7' },
+        esc(`「${name}」不是 Markdown 文件，管理端这里只预览 .md 原文。`),
+      ),
+    );
+  };
+
+  const renderCrumbs = (dir: string): void => {
+    crumbs.replaceChildren();
+    const segs = dir.split('/').filter(Boolean);
+    segs.forEach((seg, i) => {
+      if (i > 0) crumbs.appendChild(el('span', { class: 'kb-crumb-sep' }, '/'));
+      const target = segs.slice(0, i + 1).join('/');
+      const btn = el('button', { type: 'button', class: 'kb-crumb' }, esc(seg));
+      btn.classList.toggle('current', i === segs.length - 1);
+      btn.addEventListener('click', () => void paintLayerFiles(activeLayer, target));
+      crumbs.appendChild(btn);
+    });
+  };
+
+  const paintLayerFiles = async (layerName: string, dir?: string): Promise<void> => {
     activeLayer = layerName;
+    const requestedDir = dir || layerName;
     for (const b of Array.from(layerRow.querySelectorAll<HTMLButtonElement>('button.chip'))) {
       b.classList.toggle('active', b.dataset.layer === layerName);
     }
     const mine = (listToken += 1);
+    activePath = '';
+    crumbs.replaceChildren();
     side.replaceChildren(skeleton('list', 4));
     view.textContent = '选择左侧文件查看内容';
-    const r = await api<{ files?: Array<{ path: string; size?: number }> }>(
-      `/v1/admin/consciousness/kb/list?layer=${encodeURIComponent(layerName)}`,
+    const r = await api<{
+      layer?: string;
+      dir?: string;
+      dirs?: Array<{ path: string; name: string; fileCount?: number }>;
+      files?: Array<{ path: string; name?: string; size?: number; ext?: string; markdown?: boolean }>;
+    }>(
+      `/v1/admin/consciousness/kb/list?layer=${encodeURIComponent(layerName)}&dir=${encodeURIComponent(requestedDir)}`,
     );
     if (mine !== listToken || !host.isConnected) return;
     side.replaceChildren();
     if (!r.ok) {
-      side.appendChild(errorState(r, () => void paintLayerFiles(layerName)));
+      side.appendChild(errorState(r, () => void paintLayerFiles(layerName, requestedDir)));
       return;
     }
+    const dirNow = r.data?.dir || requestedDir;
+    activeDir = dirNow;
+    renderCrumbs(dirNow);
+    const dirs = Array.isArray(r.data?.dirs) ? r.data!.dirs! : [];
     const files = Array.isArray(r.data?.files) ? r.data!.files! : [];
-    if (!files.length) {
+    if (dirNow !== layerName) {
+      const parentDir = dirNow.split('/').slice(0, -1).join('/');
+      const up = el('button', {
+        type: 'button',
+        class: 'list-item kb-dir',
+        style: 'display:flex;align-items:center;justify-content:space-between;gap:8px;width:100%;text-align:left;color:inherit;font-size:inherit',
+      });
+      up.appendChild(el('span', {}, '返回上一级'));
+      up.appendChild(el('span', { class: 'muted', style: 'font-size:11.5px' }, '…'));
+      up.addEventListener('click', () => void paintLayerFiles(layerName, parentDir));
+      side.appendChild(up);
+    }
+    for (const d of dirs) {
+      const item = el('button', {
+        type: 'button',
+        class: 'list-item kb-dir',
+        style: 'display:flex;align-items:center;justify-content:space-between;gap:8px;width:100%;text-align:left;color:inherit;font-size:inherit',
+      });
+      item.dataset.dir = d.path;
+      item.appendChild(el('span', { style: 'font-size:12.5px;font-weight:600;word-break:break-all' }, `▸ ${esc(d.name)}`));
+      item.appendChild(el('span', { class: 'muted', style: 'font-size:11.5px;flex:0 0 auto' }, `${Number(d.fileCount) || 0} 项`));
+      item.addEventListener('click', () => void paintLayerFiles(layerName, d.path));
+      side.appendChild(item);
+    }
+    if (!dirs.length && !files.length && dirNow === layerName) {
       side.appendChild(
         el('div', { class: 'muted', style: 'font-size:12.5px;padding:8px' }, '这一层还没有文件。多数层由机制按对话逐步写入。'),
       );
       return;
     }
+    if (!dirs.length && !files.length) {
+      side.appendChild(el('div', { class: 'muted', style: 'font-size:12.5px;padding:8px' }, '这个文件夹是空的。'));
+      return;
+    }
     for (const f of files) {
+      const name = f.name || f.path.split('/').pop() || f.path;
+      const markdown = f.markdown ?? /\.md$/i.test(name);
       const item = el('button', {
         type: 'button',
-        class: 'list-item',
+        class: `list-item${markdown ? '' : ' kb-file-other'}`,
         style: 'display:block;width:100%;text-align:left;color:inherit;font-size:inherit',
       });
       item.dataset.path = f.path;
       if (f.path === activePath) item.classList.add('active');
-      item.appendChild(el('div', { style: 'font-size:12.5px;word-break:break-all' }, esc(f.path.split('/').slice(1).join('/') || f.path)));
+      item.appendChild(
+        el('div', { style: 'font-size:12.5px;word-break:break-all' }, esc(name)),
+      );
       const kb = Number(f.size || 0) / 1024;
-      item.appendChild(el('div', { class: 'muted', style: 'font-size:11.5px;margin-top:3px' }, esc(`${kb.toFixed(1)} KB`)));
-      item.addEventListener('click', () => void paintFile(f.path));
+      const tail = markdown ? `${kb.toFixed(1)} KB` : `${kb.toFixed(1)} KB · ${f.ext || name.split('.').pop() || '文件'}`;
+      item.appendChild(el('div', { class: 'muted', style: 'font-size:11.5px;margin-top:3px' }, esc(tail)));
+      item.addEventListener('click', () => {
+        if (markdown) void paintFile(f.path);
+        else showNonMarkdown(f.path, name);
+      });
       side.appendChild(item);
     }
   };
@@ -307,17 +390,23 @@ async function renderBrowse(host: HTMLElement, initialFile?: string): Promise<vo
       toast('这个文件所在的层不在当前知识库里', { error: true });
       return;
     }
-    if (layer !== activeLayer) await paintLayerFiles(layer);
-    if (activeLayer === layer) await paintFile(rel);
+    const dir = rel.split('/').slice(0, -1).join('/') || layer;
+    if (layer !== activeLayer || dir !== activeDir) await paintLayerFiles(layer, dir);
+    if (activeLayer === layer && activeDir === dir) await paintFile(rel);
   };
 
   layerRow.replaceChildren(skeleton('text', 1));
-  const treeRes = await api<{ layers?: Array<{ name: string; count: number }> }>('/v1/admin/consciousness/kb');
+  const treeRes = await api<{ layers?: Array<{ name: string; count: number }>; vault?: string }>(
+    '/v1/admin/consciousness/kb',
+  );
   if (!host.isConnected) return;
   layerRow.replaceChildren();
   if (!treeRes.ok) {
     layerRow.appendChild(errorState(treeRes, () => void renderBrowse(host, initialFile)));
     return;
+  }
+  if (treeRes.data?.vault) {
+    browseNote.textContent = `知识库本体在 ${treeRes.data.vault}（纯 Markdown 镜像层）；文件夹可逐级打开，所有文件都会列出，只有 .md 能在这里预览原文（保留 frontmatter）。`;
   }
   layers = Array.isArray(treeRes.data?.layers) ? treeRes.data!.layers!.slice() : [];
   if (!layers.length) {
@@ -329,18 +418,19 @@ async function renderBrowse(host: HTMLElement, initialFile?: string): Promise<vo
     b.dataset.layer = layer.name;
     b.appendChild(el('span', { class: 'kb-layer-name' }, esc(layer.name)));
     b.appendChild(el('span', { class: 'kb-layer-count' }, String(layer.count)));
-    b.addEventListener('click', () => void paintLayerFiles(layer.name));
+    b.addEventListener('click', () => void paintLayerFiles(layer.name, layer.name));
     layerRow.appendChild(b);
   }
   if (initialFile) {
     const initialLayer = initialFile.split('/')[0];
     if (layers.some((l) => l.name === initialLayer)) {
-      await paintLayerFiles(initialLayer);
+      const initialDir = initialFile.split('/').slice(0, -1).join('/') || initialLayer;
+      await paintLayerFiles(initialLayer, initialDir);
       await paintFile(initialFile);
       return;
     }
   }
-  void paintLayerFiles(layers[0].name);
+  void paintLayerFiles(layers[0].name, layers[0].name);
 }
 
 interface VaultAdapterStatus {

@@ -1,9 +1,11 @@
 import path from 'node:path';
 import { promises as fs } from 'node:fs';
-import { atomicWrite, ensureDir, readFileIfExists, sha256 } from '../util.js';
-import { consciousnessRoot } from '../consciousness/store.js';
+import { atomicWrite, createLogger, ensureDir, readFileIfExists, sha256 } from '../util.js';
+import { consciousnessRoot, vaultRoot } from '../consciousness/store.js';
 import { cleanDescription, hasCjk, parseSkillMd } from './describe.js';
 import { buildZip, openZipBuffer, openZipFile } from './zip.js';
+
+const log = createLogger('skills');
 
 const SKIP_DIRS = new Set(['node_modules', '.git', '.venv', '__pycache__', '.obsidian']);
 const SECRET_DIRS = new Set(['credentials', '.secrets', 'mcp-tokens']);
@@ -13,7 +15,41 @@ const TOKEN_FILE = /(^|[._-])tokens?([._-]|$)/i;
 const JUNK_FILES = new Set(['.DS_Store', 'Thumbs.db', 'desktop.ini']);
 
 export function shelfRoot() {
+  return path.join(vaultRoot(), '10-素材', '技能书架');
+}
+
+/** 旧版书架位置（data/consciousness/skills），首次访问书架时自动搬到知识库素材里。 */
+export function legacyShelfRoot() {
   return path.join(consciousnessRoot(), 'skills');
+}
+
+/** 旧书架整体迁移到知识库 10-素材/技能书架（幂等；新位置已有同名项时保留新的）。 */
+export async function migrateLegacyShelfRoot() {
+  const oldRoot = legacyShelfRoot();
+  const newRoot = shelfRoot();
+  if (path.resolve(oldRoot) === path.resolve(newRoot)) return { moved: [] };
+  const st = await fs.stat(oldRoot).then((s) => s.isDirectory()).catch(() => false);
+  if (!st) return { moved: [] };
+  await ensureDir(newRoot);
+  const entries = await fs.readdir(oldRoot).catch(() => []);
+  const moved = [];
+  for (const name of entries) {
+    const src = path.join(oldRoot, name);
+    const dst = path.join(newRoot, name);
+    const exists = await fs.lstat(dst).then(() => true).catch(() => false);
+    if (exists) continue;
+    try {
+      await fs.rename(src, dst);
+    } catch {
+      await fs.cp(src, dst, { recursive: true }).catch(() => {});
+      await fs.rm(src, { recursive: true, force: true }).catch(() => {});
+    }
+    if (await fs.lstat(dst).then(() => true).catch(() => false)) moved.push(name);
+  }
+  // 旧目录清空后顺手移除；仍有冲突残留则保留，不丢数据
+  await fs.rmdir(oldRoot).catch(() => {});
+  if (moved.length) log.info(`技能书架已迁入知识库素材：${moved.length} 项 → ${newRoot}`);
+  return { moved };
 }
 
 export function shelfMetaFile() {
@@ -189,8 +225,8 @@ function skillInfoFromText(text, folder) {
   return {
     folder,
     displayName: cleanDescription(fields.name).slice(0, 120) || folder,
-    description: cleanDescription(fields.description).slice(0, 800),
-    descriptionZhField: cleanDescription(fields.description_zh).slice(0, 800),
+    description: cleanDescription(fields.description).slice(0, 4000),
+    descriptionZhField: cleanDescription(fields.description_zh).slice(0, 4000),
     categoryField: catField,
     rawText: String(text || ''),
   };
@@ -302,6 +338,7 @@ export async function shelfZipFingerprint(zipPath) {
 
 /** 旧版书架目录（<name>/）自动迁移成 <name>.zip，原目录移入隐藏 .legacy-dirs 备查。 */
 export async function migrateLegacyShelfDirs() {
+  await migrateLegacyShelfRoot().catch(() => {});
   const root = shelfRoot();
   await ensureDir(root);
   let dirs = [];
@@ -344,6 +381,7 @@ export async function migrateLegacyShelfDirs() {
 /** 手动导入 zip 到书架：校验路径/过滤敏感与垃圾文件、要求有 SKILL.md、同名冲突可确认覆盖。 */
 export async function importShelfSkillZip({ filename = '', buffer, overwrite = false } = {}) {
   if (!Buffer.isBuffer(buffer) || buffer.length < 22) return { ok: false, error: '不是有效的 zip 文件' };
+  await migrateLegacyShelfDirs().catch(() => {});
   let archive;
   try {
     archive = openZipBuffer(buffer, { maxEntries: 10000, maxTotalBytes: 300 * 1024 * 1024 });
@@ -434,6 +472,34 @@ export async function importShelfSkillZip({ filename = '', buffer, overwrite = f
     zipBytes: zipBuf.length,
     overwritten: existed,
   };
+}
+
+/** 从书架删除一个技能：zip 先备份到 .backups/ 再删，并清掉书架元数据。 */
+export async function deleteShelfSkill(nameRaw) {
+  await migrateLegacyShelfDirs().catch(() => {});
+  const name = String(nameRaw ?? '');
+  const zipPath = resolveShelfSkillZip(name);
+  if (!zipPath) return { ok: false, error: '技能名称非法' };
+  const existed = await fs.stat(zipPath).then((st) => st.isFile()).catch(() => false);
+  if (!existed) return { ok: false, notFound: true, error: '书架里没有这个技能' };
+  let backup = '';
+  try {
+    const backupDir = path.join(shelfRoot(), '.backups');
+    await ensureDir(backupDir);
+    const backupPath = path.join(backupDir, `${name}-${Date.now()}.zip`);
+    await fs.copyFile(zipPath, backupPath);
+    backup = `10-素材/技能书架/.backups/${path.basename(backupPath)}`;
+  } catch {
+    // 备份失败不阻断删除
+  }
+  await fs.unlink(zipPath);
+  const meta = await readShelfMeta();
+  if (meta.skills?.[name]) {
+    delete meta.skills[name];
+    await writeShelfMeta(meta);
+  }
+  log.info(`已从书架删除技能：${name}${backup ? `（备份 ${backup}）` : ''}`);
+  return { ok: true, name, backup };
 }
 
 export async function readShelfMeta() {

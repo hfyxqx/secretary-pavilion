@@ -10,7 +10,7 @@ const OBSIDIAN_FILES = {
     alwaysUpdateLinks: true,
     newLinkFormat: 'shortest',
     useMarkdownLinks: false,
-    attachmentFolderPath: '90-系统/Attachments',
+    attachmentFolderPath: '70-系统/Attachments',
   },
   'appearance.json': {},
   'core-plugins.json': {

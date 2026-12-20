@@ -57,8 +57,8 @@ test('检索层：会话取原文、KB 独有分区、trigram、回原文、删�
     // 不应进索引的 md
     fs.mkdirSync(path.join(vault, '20-对话'), { recursive: true });
     fs.writeFileSync(path.join(vault, '20-对话', '2026-12-11-x.md'), '# 会话导出\n\n不该进索引的对话导出。\n');
-    fs.mkdirSync(path.join(vault, '90-系统'), { recursive: true });
-    fs.writeFileSync(path.join(vault, '90-系统', 'sys.md'), '# 系统\n\n系统文件不进索引。\n');
+    fs.mkdirSync(path.join(vault, '70-系统'), { recursive: true });
+    fs.writeFileSync(path.join(vault, '70-系统', 'sys.md'), '# 系统\n\n系统文件不进索引。\n');
     fs.mkdirSync(path.join(root, 'memory'), { recursive: true });
     fs.writeFileSync(path.join(root, 'memory', '2026-12-11.md'), '# 2026-12-11\n\n- 每日笔记不进索引。\n');
     fs.mkdirSync(path.join(root, 'memory', 'dreaming', 'deep'), { recursive: true });
@@ -80,7 +80,7 @@ test('检索层：会话取原文、KB 独有分区、trigram、回原文、删�
     assert.ok(srcPaths.includes('kb:40-知识/测试知识.md'));
     assert.ok(srcPaths.includes('kb:30-背景/人物.md'));
     assert.ok(!srcPaths.some((p) => p.includes('20-对话')), '会话导出 md 不得进索引');
-    assert.ok(!srcPaths.some((p) => p.includes('90-系统')), '系统层不得进索引');
+    assert.ok(!srcPaths.some((p) => p.includes('70-系统')), '系统层不得进索引');
     assert.ok(!srcPaths.some((p) => p.includes('00-规则')), '规则层不得进索引');
     assert.ok(!srcPaths.some((p) => p.toLowerCase().endsWith('readme.md')), '分区 README 是导航指针，不入索引');
     assert.ok(!srcPaths.some((p) => p.includes('memory/2026-12-11.md')), '每日笔记不得进索引');

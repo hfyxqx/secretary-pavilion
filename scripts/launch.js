@@ -11,9 +11,21 @@ const withAdmin = !args.includes('--no-admin');
 const withMock = args.includes('--with-mock');
 const stopping = args.includes('--stop');
 
-const runDir = path.join(root, 'data', 'run');
+const dataDir = process.env.INTELLIGENT_PROXY_DATA ? path.resolve(process.env.INTELLIGENT_PROXY_DATA) : path.join(root, 'data');
+const runDir = path.join(dataDir, 'run');
 const logDir = path.join(root, 'logs');
 const pidFile = path.join(runDir, 'pids.json');
+const configFile = process.env.SECRETARY_CONFIG_FILE ? path.resolve(process.env.SECRETARY_CONFIG_FILE) : path.join(root, 'server', 'config.json');
+function readProxyPort() {
+  try {
+    const port = Number(JSON.parse(fs.readFileSync(configFile, 'utf8'))?.port);
+    if (Number.isInteger(port) && port > 0) return port;
+  } catch {
+    // 配置不存在或无效时沿用默认端口
+  }
+  return 18787;
+}
+const proxyPort = readProxyPort();
 fs.mkdirSync(runDir, { recursive: true });
 fs.mkdirSync(logDir, { recursive: true });
 
@@ -164,7 +176,7 @@ async function main() {
   }
 
   if (!adminOnly) {
-    await maybeStart('proxy', 18787, ['server/src/server.js'], '代理');
+    await maybeStart('proxy', proxyPort, ['server/src/server.js'], '代理');
     if (withMock) {
       await maybeStart('mock-upstream', 19901, ['scripts/mock-upstream.js'], 'mock 上游');
       await sleep(1200);
@@ -190,7 +202,7 @@ async function main() {
 
   console.log('');
   console.log('启动完成。停止服务请运行 stop-all.bat（或 node scripts/launch.js --stop）。');
-  console.log('代理地址默认 http://127.0.0.1:18787；日志在 logs/ 目录。');
+  console.log(`代理地址 http://127.0.0.1:${proxyPort}（以 ${path.relative(root, configFile)} 为准）；日志在 logs/ 目录。`);
 }
 
 main().catch((e) => {

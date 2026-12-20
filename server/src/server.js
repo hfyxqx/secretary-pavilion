@@ -144,6 +144,9 @@ async function main() {
     log.warn('MCP 技能传送补发失败:', e.message);
   }
   startConsolidateSchedule();
+  void import('./recycleBin.js')
+    .then((m) => m.startRecycleAutoPurge())
+    .catch((e) => log.warn('回收站定时清理启动失败:', e.message));
   void import('./consciousness/embedding.js')
     .then(async (emb) => {
       if (emb.embeddingConfig().provider !== 'embedded') return;

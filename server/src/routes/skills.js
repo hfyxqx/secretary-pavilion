@@ -1,6 +1,6 @@
 import { getRegistry } from '../store.js';
-import { importShelfSkillZip, scanShelf } from '../skills/shelf.js';
-import { createDelivery, listDeliveries } from '../skills/deliver.js';
+import { deleteShelfSkill, importShelfSkillZip, scanShelf } from '../skills/shelf.js';
+import { createDelivery, listDeliveries, removePendingDeliveriesForSkill } from '../skills/deliver.js';
 import * as mcpHands from '../mcpHands.js';
 import { readJSON, sendError, sendJSON } from '../util.js';
 
@@ -86,6 +86,22 @@ export async function skillsRoutes(req, res, url) {
       sendJSON(res, 200, { ok: true, ...out });
     } catch (e) {
       sendError(res, 400, e.message, 'invalid_request_error');
+    }
+    return true;
+  }
+
+  const skillDelete = /^\/v1\/admin\/skills\/([^/]+)$/.exec(url.pathname);
+  if (skillDelete && req.method === 'DELETE') {
+    try {
+      const out = await deleteShelfSkill(decodeURIComponent(skillDelete[1]));
+      if (!out.ok) {
+        sendError(res, out.notFound ? 404 : 400, out.error || '删除失败', out.notFound ? 'not_found' : 'invalid_request_error');
+        return true;
+      }
+      const cancelledDeliveries = await removePendingDeliveriesForSkill(out.name).catch(() => 0);
+      sendJSON(res, 200, { ...out, cancelledDeliveries });
+    } catch (e) {
+      sendError(res, 400, e instanceof Error ? e.message : String(e), 'invalid_request_error');
     }
     return true;
   }

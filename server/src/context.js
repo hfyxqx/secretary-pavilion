@@ -201,7 +201,7 @@ async function currentHandBlock(endId, handCtx = null, clientToolNames = []) {
     '- 要在两只手之间传送文件（例如把电脑文件发到手机）时，用代理工具 `proxy__transfer_file`（传 fromEnd/fromPath/toEnd/toPath，内部流式搬运并校验 sha256）；它会立刻返回 jobId，大文件处于 pending 时用 `proxy__transfer_status` 循环查进度（每次最多等 20 秒）直到 done，不要自己写分块脚本或受限于工具输出大小。',
   );
   lines.push(
-    '- 如果当前客户端提示词/已激活包提供本地工具（包括 `包名:工具名` 形式，如 `Automatic_ui_base:list_windows`）或 XML 调用约定，它们属于当前这只手的本地工具：用正文里的 XML `<tool name="…">` 让客户端执行，不要发成原生 tool_calls。',
+    '- 调用约定：本次请求已在 `tools` 里下发的客户端本地工具，一律直接用原生 tool_calls（不要改写成 XML）；只有客户端没有随本次请求下发 `tools`、而其系统提示词明确要求正文 XML 时，才在正文里写 `<tool name="…">`。',
   );
   lines.push(
     '- tools.md 里可能按软件分了多节（如多个 agent 软件的历史说明）；当前这只手那一节已随本段上下文注入，通常不必再用 `proxy__core_read` 重读 tools.md。回答“我在哪/我是谁/我有什么能力”时以本段和实际可用工具为准，不要把其他软件的名字或路径当成自己当前的环境。确需查看其他分节时，用 `proxy__core_read` 传 section（如 section="hermes"）只读那一节；确实要整篇分页时，严格沿返回的 `nextOffset` 逐段读取（可同轮并发提交相邻多段），不要自己估算或来回跳 offset。',

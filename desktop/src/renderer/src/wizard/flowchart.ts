@@ -319,7 +319,7 @@ export function renderKnowledgeFlow(): HTMLElement {
     c.edge('M 500 326 L 540 326', { label: '否', labelX: 518, labelY: 316 });
     c.box(540, 306, 170, 38, ['跳过主题派生'], 'terminal');
     c.edge('M 360 356 L 360 382', { label: '是', labelX: 372, labelY: 374 });
-    c.box(190, 382, 340, 40, ['调模型生成 1–N 页 → 写入 45-派生']);
+    c.box(190, 382, 340, 40, ['调模型生成 1–N 页 → 写入 50-派生']);
     c.edge('M 360 422 L 360 442');
     c.box(280, 442, 160, 26, ['任务结束'], 'terminal');
   }, true);

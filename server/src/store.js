@@ -163,6 +163,26 @@ export function getAuthFails() {
   return Object.fromEntries(authFails.entries());
 }
 
+export function clearAuthFails() {
+  authFails.clear();
+}
+
+/** 删除一个端的全部登记（设备、客户端、工具）；聊天会话不在注册表里，不受影响。 */
+export async function removeEnd(id) {
+  registry.ends ||= {};
+  registry.tools ||= {};
+  registry.clients ||= {};
+  let removed = false;
+  for (const map of [registry.ends, registry.clients, registry.tools]) {
+    if (map[id]) {
+      delete map[id];
+      removed = true;
+    }
+  }
+  if (removed) await saveRegistry();
+  return removed;
+}
+
 export function touchClient(id, snapshot) {
   registry.clients ||= {};
   const prev = registry.clients[id] || { count: 0 };
@@ -254,13 +274,12 @@ export async function removeSessionJson(id) {
   }
 }
 
-export function createSession(id, endId, fingerprint) {
+export function createSession(id, endId) {
   const now = Date.now();
   return {
     id: sanitizeSessionId(id),
     createdAt: now,
     updatedAt: now,
-    fingerprint: fingerprint || null,
     ends: { [endId]: { lastAt: now } },
     messages: [],
   };
@@ -322,33 +341,6 @@ export async function listSessions() {
   }
   out.sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0));
   return out;
-}
-
-export async function findSessionByFingerprint(fp, { endId = '', legacyFp = '' } = {}) {
-  if (!fp && !legacyFp) return null;
-  let files = [];
-  try {
-    files = await fs.readdir(SESSIONS_DIR);
-  } catch {
-    return null;
-  }
-  const endKey = String(endId || '').toLowerCase();
-  const sessions = [];
-  for (const f of files) {
-    if (!f.endsWith('.json')) continue;
-    const cached = sessionCache.get(f.replace(/\.json$/, ''));
-    const s = cached || (await getSession(f.replace(/\.json$/, '')));
-    if (!s) continue;
-    if (fp && s.fingerprint === fp) return s;
-    if (legacyFp && s.fingerprint === legacyFp) sessions.push(s);
-  }
-  // 旧指纹只兼容：同端且非多端混合的旧会话（避免把新请求并进历史混合会话）
-  for (const s of sessions) {
-    const ends = Object.keys(s.ends || {}).map((x) => String(x).toLowerCase());
-    if (!endKey || !ends.includes(endKey)) continue;
-    if (ends.length <= 1) return s;
-  }
-  return null;
 }
 
 export async function loadPending() {

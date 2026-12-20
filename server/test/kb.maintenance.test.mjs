@@ -122,22 +122,22 @@ test('知识库网关 + 六步维护 + 健康只读 + 备份 + 事件死信', as
     assert.equal(after.get(anyObj.uid).path, anyObj.path, '注册表应以文件 uid 为准恢复');
 
     // g) 主题派生（mock；规则：≥2 来源、写入 Synthesis/）
-    const derivedFile = path.join(vaultRoot, '45-派生', 'Synthesis', '主题甲.md');
-    assert.ok(fs.existsSync(derivedFile), '主题派生应写入 45-派生/Synthesis');
+    const derivedFile = path.join(vaultRoot, '50-派生', 'Synthesis', '主题甲.md');
+    assert.ok(fs.existsSync(derivedFile), '主题派生应写入 50-派生/Synthesis');
     const derivedText = fs.readFileSync(derivedFile, 'utf8');
     assert.match(derivedText, /uid: obj_/);
     assert.match(derivedText, /sources: obj_[^,\n]+, ?obj_/, '派生页需挂 ≥2 个源 uid');
 
     // h) 健康巡检只读：DB total_changes 与 md 集合不变（仅新增 Health 报告）
     const mdBefore = new Set(
-      [...fs.readdirSync(vaultRoot, { recursive: true })].filter((f) => String(f).endsWith('.md') && !String(f).includes('90-系统')),
+      [...fs.readdirSync(vaultRoot, { recursive: true })].filter((f) => String(f).endsWith('.md') && !String(f).includes('70-系统')),
     );
     const changesBefore = Number(db.getDb().prepare('SELECT total_changes() AS n').get().n);
     const report = await health.healthReport();
     const changesAfter = Number(db.getDb().prepare('SELECT total_changes() AS n').get().n);
     assert.equal(changesAfter, changesBefore, '健康巡检不得修改数据库（规则7）');
     const mdAfter = new Set(
-      [...fs.readdirSync(vaultRoot, { recursive: true })].filter((f) => String(f).endsWith('.md') && !String(f).includes('90-系统')),
+      [...fs.readdirSync(vaultRoot, { recursive: true })].filter((f) => String(f).endsWith('.md') && !String(f).includes('70-系统')),
     );
     assert.deepEqual([...mdAfter].sort(), [...mdBefore].sort(), '健康巡检不得修改 md');
     assert.ok(fs.existsSync(path.join(vaultRoot, report.path)));
@@ -148,7 +148,7 @@ test('知识库网关 + 六步维护 + 健康只读 + 备份 + 事件死信', as
     let hooked = 0;
     const consumed = await eventsMod.consumeEvents({ handler: async () => { hooked += 1; throw new Error('boom'); } });
     assert.ok(consumed.failed >= 1);
-    const failedDir = path.join(vaultRoot, '90-系统', 'Logs', 'failed');
+    const failedDir = path.join(vaultRoot, '70-系统', 'Logs', 'failed');
     assert.ok(fs.existsSync(failedDir) && fs.readdirSync(failedDir).length >= 1, '失败应进死信');
     const consumed2 = await eventsMod.consumeEvents({ handler: async () => { hooked += 1; } });
     assert.equal(consumed2.processed, 0, 'cursor 生效，不重复消费');

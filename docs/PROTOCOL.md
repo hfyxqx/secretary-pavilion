@@ -25,7 +25,7 @@
 | 头 | 说明 |
 |---|---|
 | `X-End-Id` | 端标识（`desktop` / `phone` / 任意新端）。缺省按 `desktop` |
-| `X-Session-Id` | 会话 ID，可选。缺失时按 messages 中第一条 user 内容哈希匹配已有会话，匹配不到则新建 |
+| `X-Session-Id` 等会话标识 | 可选。通用解析：请求头 `X-Session-Id` / `X-Conversation-Id` / `X-Chat-Id` / `X-Thread-Id` / `X-Client-Session-Id`，body `session_id`/`sessionId`/`conversation_id`/`conversationId`/`chat_id`/`chatId`/`thread_id`/`threadId`（或 `metadata.*`、查询参数同名键）。续会话必须显式回传（严格一一对应）；服务端下发的 `s_...` 原样使用，其它客户端原始 ID 按端命名空间成 `c_<端id>_<原id>` 防跨端冲突；缺失或对不上已有会话就新建 |
 | `Authorization` | 两种口令：① 管理端全局 `authToken`；② 每个 agent 一个的**专属连接口令**（管理端「普通连接」生成，`spa_…`，与 agent 一一对应）。用专属口令时请求只能访问对话/模型接口，且端身份直接由口令绑定（忽略 `X-End-Id`）；管理接口仍必须用全局口令 |
 
 请求体（OpenAI 标准）：
@@ -44,7 +44,9 @@
 要点：
 
 - 代理**只取最后一条 user 消息**，历史以代理存储为准；客户端传来的 system 消息被截取存档，不会原样转发上游。
-- 客户端传来的 `tools` 被忽略，代理统一注入注册表中的两端工具 + 代理自执行工具。
+- **单发 .html 附件自动入库**：最后一条 user 消息只含 `.html`/`.htm` 附件（OpenAI 兼容的 file/input_file/document part，或 mime 为 text/html）且没有任何文字时，代理不请求上游模型、不建会话、不写对话记录与记忆，直接把 HTML 原样存入 `data/wiki/40-知识/html知识点/`（文件名取 `<title>`，无则附件原名，再则时间戳；同名覆盖前旧版备份到 `.backups/`），并直接按客户端要的流式/非流式格式回一条 `已收到文件并存入知识库：40-知识/html知识点/<文件名>` 的助手消息；带文字的附件消息仍照常走模型流程。
+- **装桥接提示词直连模式**：最后一条 user 消息以 `[SP-BRIDGE-SETUP]` 开头时（管理端生成的桥接安装/更新提示词首行自动带此标记），代理不注入意识/记忆/代理工具，不创建会话，也不写会话/提示词截取/记忆；剥离开头标记后，把客户端原始 `messages`（保留客户端自己的 system 与 `tools`）和采样参数直接转发上游模型，并原样回传流式/非流式响应（含上游状态码）。
+- 普通对话中客户端传来的 `tools` 被忽略，代理统一注入注册表中的两端工具 + 代理自执行工具。
 - 响应头带 `X-Session-Id`，客户端应保存并在后续请求回传，以保证同一会话连续。
 
 ### 目标标记协议
@@ -163,7 +165,7 @@
 ]
 ```
 
-桥接程序在端侧运行（`node bridge/bridge.mjs --config bridge.json`），配置字段：`id/name/agent/host/port/token/skillsDir/roots/allowExec/execTimeoutMs/cwd`，以及可选的 `tsnetMobile`（手机侧内置 tsnet 助手）与 `connection`（`{adapter, configPath, command}`，自动改写所属 agent 模型配置；内置 `hermes`；`custom` 时由 agent 自备脚本 `command`，脚本从环境变量 `SP_BASE_URL`/`SP_API_KEY`/`SP_MODEL`/`SP_CONNECTION_JSON` 取新连接并自行备份改写）。第一波提示词已包含自适配契约，不要求代理硬编码各 agent 的配置格式。`token` 与该 agent 普通连接的专属口令是同一个（一个 agent 一个口令，聊天与桥接共用）。鉴权用 `Authorization: Bearer <token>`；`GET /health` 返回身份、工具列表与 `tsnetMobile` 状态（`disabled/starting/auth_required/ready/reused/error/stopped`，含 `authUrl/ip/dnsName/error`）；`POST /mcp` 实现 `initialize`、`tools/list`、`tools/call`：
+桥接程序在端侧运行（`node bridge/bridge.mjs --config bridge.json`），配置字段：`id/name/agent/host/port/token/skillsDir/roots/allowExec/execTimeoutMs/cwd`，以及可选的 `tsnetMobile`（手机侧内置 tsnet 助手）与 `connection`（`{adapter, configPath, command}`，自动改写所属 agent 模型配置；内置 `hermes`；`custom` 时由 agent 自备脚本 `command`，脚本从环境变量 `SP_BASE_URL`/`SP_API_KEY`/`SP_MODEL`/`SP_CONNECTION_JSON` 取新连接并自行备份改写）。第一波提示词已包含自适配契约，不要求代理硬编码各 agent 的配置格式；安装/更新桥接提示词首行带 `[SP-BRIDGE-SETUP]` 标记，供代理识别后走直连模型模式。`token` 与该 agent 普通连接的专属口令是同一个（一个 agent 一个口令，聊天与桥接共用）。鉴权用 `Authorization: Bearer <token>`；`GET /health` 返回身份、工具列表与 `tsnetMobile` 状态（`disabled/starting/auth_required/ready/reused/error/stopped`，含 `authUrl/ip/dnsName/error`）；`POST /mcp` 实现 `initialize`、`tools/list`、`tools/call`：
 
 | 桥接工具 | 作用 |
 |---|---|
@@ -175,10 +177,12 @@
 | `apply_connection` | 把当前 agent 的模型接口写为该桥接本机通道（`http://127.0.0.1:<tsnetMobile.localPort>/v1` + 专属口令；`adapter=hermes` 改 `config.yaml` 的 model 段并备份；`adapter=custom` 执行 `connection.command`，通过环境变量 `SP_BASE_URL`/`SP_API_KEY`/`SP_MODEL`/`SP_CONNECTION_JSON` 交由 agent 自备脚本改写；返回不含口令） |
 | `install_remote_helper` | `{url, remoteHost, remotePort?, localPort?, hostname?, adapter?}`：从代理下载对应平台 `tsnet-mobile`，落盘更新/持久化 `config.json`（`tsnetMobile.enabled=true`、`connection.adapter`），启动托管并返回二进制大小/状态 |
 
+> 桥接 1.1.0 起提供隐藏只读工具 `fs_read_attachment`（不列入 `tools/list`、不暴露给模型）：仅代理的单发 .html 附件入库拦截使用，按占位描述里的 `path + size`（有 `sha256` 则一并校验）读取文件。代理对占位描述只做与客户端无关的**结构识别**（OpenAI 兼容 file/input_file/document part；或整条消息只是一段/多段 XML 元素或方括号描述块，含 filename/path/size/sha256）。若客户端报出的是虚拟/应用私有路径，由桥接配置 `attachmentPathMap`（`[{from,to}]` 路径前缀映射，agent 安装时按自身环境填写）在桥接侧转成实际路径；旧桥接无此工具时代理退回 `fs_read` / `exec` 分块读取。
+
 `tsnetMobile` 配置：`{ enabled, binary, hostname, remoteHost, remotePort, localHost, localPort, stateDir, authKey }`（相对路径按 config.json 所在目录解析；默认关闭）。**两波安装**：第一波 `/v1/mcp-bridge/bundle` / `sp-bridge-*.zip` 只含 `bridge.mjs + config.json + README.txt`（`tsnetMobile.enabled=false`、`connection.adapter=''`）；连上后 `GET /v1/admin/mcp-hands` 会刷新 `/health` 并调 `probe_environment` 存 `probe`，管理端agent 行显示目标平台并可「推送远程助手」：`POST /v1/admin/mcp-hands/push-helper {endId, writeConfig}` 按探测的 `platformKey`/`recommendedAdapter` 选择变体，经 MCP `install_remote_helper` 让桥接从 `/v1/mcp-bridge/helper?end=&token=&platform=` 下载助手，更新并持久化 `config.json` 后启动；也可下载 `/v1/admin/mcp-hands/helper-bundle?endId=&platform=&writeConfig=&adapter=` 更新包覆盖安装。平台映射：linux-arm64、linux-x64、win32-x64、darwin-arm64、darwin-x64（`npm run build:tsnet-mobile:all` 或 `scripts/build-tsnet.js --target=<平台>` 构建）；带自动改配置版写入 `connection.adapter`（Hermes），仅隧道版留空。每个 agent 的桥接端口与 `tsnetMobile.localPort` 由 `agentTokens#ensureAgentPorts` 独立分配（首个 8765/18787，之后顺延），同设备多 agent 不共用助手/端口。启用后桥接托管手机侧 `tsnet-mobile` 子进程（`TSNET_MODE=client`，本机 `localHost:localPort` → 经 tailnet 拨号电脑端 `remoteHost:remotePort`；`TSNET_EXIT_ON_STDIN_EOF=1` 防孤儿），崩溃退避重启；本机端口已有同助手监听时 `reused` 复用、释放后接管。`/v1/admin/mcp-hands` 返回的 `ends[].tsnetMobile`、`ends[].probe` 供管理端显示与打开首次 `AUTH_URL`。`POST /v1/admin/mcp-hands/probe {endId}` 可手动重新探测。
 
-**Skill 书架 zip 化与手动导入**：书架目录 `data/consciousness/skills/` 统一保存为 `<技能名>.zip`（含 `SKILL.md` 与资源文件，UTF-8 文件名，deflate/store 标准 zip）；旧的 `<技能名>/` 目录在 `scanShelf` 时自动打包成 zip 并把原目录移入隐藏 `.legacy-dirs/`。`POST /v1/admin/skills/import` 接收 `{filename, dataBase64, overwrite?}`：校验 zip 路径安全、过滤密钥/垃圾文件、要求根目录或单个顶层文件夹内有 `SKILL.md`；同名返回 409 `{conflict:true,name}`，`overwrite:true` 时旧 zip 备份到隐藏 `.backups/` 后覆盖；返回 `{ok,name,displayName,files,bytes,overwritten}`。传送/端领取改为从 zip 按文件读取。`GET /v1/admin/skills` 的技能项增加 `category` 字段（`.shelf.json` 的 `category` > `SKILL.md` frontmatter 的 `category/categories` > 关键词自动分类，兜底「其他」），管理端据此做分类筛选、搜索与排序。 
-**桥接部件更新/卸载**：桥接新增 `remoteOnly` 配置（持久化到 config.json）。`POST /bridge-component/uninstall`（桥接侧，Bearer token）把 `remoteOnly=true`：`/mcp` 的 `tools/list` 返回空、`tools/call` 拒绝，`toolDefs` 为空；隧道（tsnet-mobile）与 `/fs/raw` 继续工作，因此远程仅保留发消息与传文件。`POST /bridge-component/update` 接收 `{content}`（最新 `bridge.mjs`）原子写回自身脚本（保留 `.bak-*` 备份）并把 `remoteOnly=false` 恢复工具；`/health` 响应增加 `remoteOnly`。代理端 `POST /v1/admin/mcp-hands/update-bridge {endId}` / `POST /v1/admin/mcp-hands/uninstall-bridge {endId}` 经桥接控制端点执行（不经 MCP 工具，卸载后仍可用），`GET /v1/admin/mcp-hands` 的 `ends[].mcpRemoteOnly` 与管理端设备行据此显示「桥接部件已卸载」。`proxy__transfer_file` 不再依赖 MCP 工具探测，只走 `/fs/raw`，卸载后传文件仍可用。
+**Skill 书架 zip 化与手动导入**：书架目录 `data/wiki/10-素材/技能书架/`（旧 `data/consciousness/skills/` 自动迁移） 统一保存为 `<技能名>.zip`（含 `SKILL.md` 与资源文件，UTF-8 文件名，deflate/store 标准 zip）；旧的 `<技能名>/` 目录在 `scanShelf` 时自动打包成 zip 并把原目录移入隐藏 `.legacy-dirs/`。`POST /v1/admin/skills/import` 接收 `{filename, dataBase64, overwrite?}`：校验 zip 路径安全、过滤密钥/垃圾文件、要求根目录或单个顶层文件夹内有 `SKILL.md`；同名返回 409 `{conflict:true,name}`，`overwrite:true` 时旧 zip 备份到隐藏 `.backups/` 后覆盖；返回 `{ok,name,displayName,files,bytes,overwritten}`。传送/端领取改为从 zip 按文件读取。`GET /v1/admin/skills` 的技能项增加 `category` 字段（`.shelf.json` 的 `category` > `SKILL.md` frontmatter 的 `category/categories` > 关键词自动分类，兜底「其他」），管理端据此做分类筛选、搜索与排序。
+**桥接部件更新/禁用**：桥接新增 `remoteOnly` 配置（持久化到 config.json）。`POST /bridge-component/uninstall`（桥接侧，Bearer token）把 `remoteOnly=true`：`/mcp` 的 `tools/list` 返回空、`tools/call` 拒绝，`toolDefs` 为空；隧道（tsnet-mobile）与 `/fs/raw` 继续工作，因此远程仅保留发消息与传文件。`POST /bridge-component/update` 接收 `{content}`（最新 `bridge.mjs`）原子写回自身脚本（保留 `.bak-*` 备份）并把 `remoteOnly=false` 恢复工具；`/health` 响应增加 `remoteOnly`。代理端 `POST /v1/admin/mcp-hands/update-bridge {endId}` / `POST /v1/admin/mcp-hands/uninstall-bridge {endId}` 经桥接控制端点执行禁用（不经 MCP 工具，禁用后仍可用），`GET /v1/admin/mcp-hands` 的 `ends[].mcpRemoteOnly` 与管理端设备行据此显示「桥接已禁用」。`proxy__transfer_file` 不再依赖 MCP 工具探测，只走 `/fs/raw`，卸载后传文件仍可用。
 
 秘书阁把 MCP 手的工具以 `<手id>__<工具名>` 混入模型工具列表（与端执行器同前缀），工具调用经 MCP `tools/call` 直接派发并返回结果；SSE 仍向 `:evt tool_start/tool_result` 发同样的进度事件。管理接口：`GET /v1/admin/mcp-hands` 查看连接状态与工具，`POST /v1/admin/mcp-hands/refresh` 重连并补发 pending 传送。现有 `/v1/end/poll` 端执行器通道保留并存。
 
@@ -216,6 +220,7 @@
 | `POST /v1/admin/migration/apply` | 按计划应用迁移 `{planId, ids}`（技能条目整份复制进 skill 书架） |
 | `GET /v1/admin/skills` | Skill 书架列表（技能、已接入端、传送记录） |
 | `POST /v1/admin/skills/deliver` | 把书架技能排给某个已接入端传送 `{skill, end}`（目标为已连接 MCP 手时直接经 `install_skill` 送达） |
+| `DELETE /v1/admin/skills/:name` | 删除书架技能：zip 先备份到隐藏 `.backups/`、清 `.shelf.json` 元数据、取消该技能未送达的传送记录（已送达历史保留） |
 | `GET /v1/admin/mcp-hands` | MCP 手连接状态与工具清单 + 已接入端列表（供生成桥接安装引导） |
 | `POST /v1/admin/mcp-hands/refresh` | 重连全部 MCP 手并补发其遗留的 pending 技能传送 |
 | `POST /v1/admin/mcp-hands/probe` | 对已连接桥接执行只读 `probe_environment`，返回平台/架构/可写配置候选 |
@@ -245,22 +250,29 @@
 | `POST /v1/admin/consciousness/archives/restore` | 从归档恢复会话 `{sessionId}` |
 | `GET /v1/admin/consciousness/recall?q=&topK=&open=1` | 召回（向量→FTS→MEMORY）+ 命中回原文/归档标注 |
 | `GET /v1/admin/consciousness/kb/objects` | 知识库注册表对象列表 |
-| `DELETE /v1/admin/sessions/:id` | 删除会话（先压缩进归档，可恢复） |
+| `DELETE /v1/admin/sessions/:id` | 删除会话：先备份到回收站（`data/backups/session-delete-*`，可从回收站还原），再同步删除 SQLite 事件/节点/归档/索引、会话 JSON 和知识库导出；不再写入会话归档 |
 | `POST /v1/admin/sessions/:id/archive\|restore\|pin` | 归档 / 恢复 / 固定会话 |
+| `POST /v1/admin/sessions/cleanup` | 清理聊天记录 `{keyword?, keepPinned?, dryRun?}`：按关键词（匹配首句/标题/会话 ID，留空=全部）匹配会话，`dryRun:true` 预览；执行时先整库备份到 `data/backups/session-cleanup-*`，再同步删除 SQLite（事件/节点/归档/索引状态/检索索引）、`data/sessions` JSON、知识库 `20-对话` 导出 md 与注册表登记 |
+| `GET /v1/admin/recycle-bin` | 回收站：列出 `data/backups` 下的删除备份（排除日期命名的常规全量备份）、大小、会话/文件数、过期时间与当前保留天数 `recycleBin.retentionDays`（0=不自动删） |
+| `PUT /v1/admin/recycle-bin/settings` | 设置自动彻底删除天数 `{retentionDays: 0-3650}`，保存后立即清理已过期备份 |
+| `POST /v1/admin/recycle-bin/restore` | 从删除备份还原 `{name}`：聊天清理备份还原会话 JSON、`20-对话` 导出、SQLite 事件/节点/归档并同步注册表与索引；对话导出整理备份还原缺失的导出 md |
+| `POST /v1/admin/recycle-bin/purge` | 彻底删除一份回收站备份 `{name}`（不可恢复；常规全量备份拒绝删除） |
 | `POST /v1/admin/memory/remember` | 手动写入长期记忆（统一写入规则） |
 | `POST /v1/admin/consciousness/rebuild-index` | 重建记忆分块索引（增量；`{full:true}` 全量） |
 | `GET /v1/admin/consciousness/projects` | 项目档案列表 |
 | `GET /v1/admin/consciousness/project?name=` | 项目档案内容 |
 | `GET /v1/admin/consciousness/kb` | 知识库各层统计 |
-| `GET /v1/admin/consciousness/kb/list?layer=` | 某层文件列表 |
-| `GET /v1/admin/consciousness/kb/file?path=` | 知识库文件内容 |
+| `GET /v1/admin/consciousness/kb/list?layer=&dir=` | 某层或子目录的一级内容：子文件夹 `dirs[]` + 全部文件 `files[]`（含非 .md，标 `ext`/`markdown`） |
+| `GET /v1/admin/consciousness/kb/html` | 伴学 HTML 书架：列出 `40-知识/html知识点/` 下全部 HTML（带磁盘绝对路径与修改时间） |
+| `GET /v1/admin/consciousness/kb/file?path=` | 知识库文件内容（.md 原文） |
 | `GET/POST /v1/admin/setup` | 引导状态读取 / 步骤标记、完成态 |
+| `POST /v1/admin/setup/reset` | 重置引导状态 + 清空全部 agent 接入记录（口令/桥接/登记/截取/tools.md end:* 分节/传送记录/统一提示词），删前备份到 `data/backups/reset-<时间戳>/`；对话、记忆、知识库、核心文档、模型配置保留 |
 | `POST /v1/admin/llm/test` | 用候选配置直连模型服务做连通性测试；支持 `{id}` 测已存上游或内联 `{baseUrl, model, apiKey?}` |
 | `GET /v1/admin/setup/client-config` | 客户端接入信息（局域网接口地址、访问口令） |
 | `GET /v1/admin/agent-connections` | 普通连接：每 agent 专属口令列表 + API 地址/聊天接口（口令与 agent 一一对应） |
 | `POST /v1/admin/agent-connections` | 为某个 agent 生成/复用专属连接口令 `{id, name}`（`spa_…`，存 `data/agent-tokens.json`） |
 | `POST /v1/admin/agent-connections/:id/confirm` | 新 agent「已连接并发送过测试」：确认已用口令发过消息，挑主系统提示词（忽略起标题等辅助提示词），纠正软件名，并把提示词保存进 tools.md `end:<id>` 分节（已有手改分节不覆盖） |
-| `DELETE /v1/admin/agent-connections/:id` | 移除该 agent 的专属连接口令 |
+| `DELETE /v1/admin/agent-connections/:id` | 彻底移除该 agent：口令、桥接配置与转发表、设备登记、截取的提示词、tools.md `end:<id>` 分节、技能传送记录（聊天会话保留） |
 | `POST /v1/admin/prompts/analyze` | 系统提示词分段标注（哪些值得长期保存） |
 | `GET/PUT /v1/admin/prompts/keep?end=` | 已确认保存段的读写（参与统一提示词） |
 | `POST /v1/admin/prompts/replacement` | 生成替换用提示词，并自动备份原文 |
@@ -280,9 +292,9 @@
 
 **蒸馏层（C）**：每日记忆为原日志；`.dreams/session-corpus/` 抽近两天 user/assistant 语料 → **Light/REM/Deep 三段**分别落盘 `memory/dreaming/*`，候选带 confidence 与证据（文件:行号）；证据不可解析或低于阈值不晋级；空跑（Promoted 0）是正常表现，且**不调模型**。
 
-**检索层（D）**：索引源 = `transcript_events`（sessions）+ 知识库独有分区（10/30/40/45/50）；20-对话、每日记忆、dreaming 产物、corpus、核心文档一律不入索引。400/80 token 分块；FTS5(trigram) + 向量（sqlite-vec vec0，缺失回退 BLOB+余弦；默认内置小模型（中文 bge-small-zh-v1.5、英文按需安装 bge-small-en-v1.5），可配 Ollama/OpenAI 兼容）；meta 变化即全量重建；召回顺序 **向量 → FTS → MEMORY 判断 → 回原文**；已归档/已删明确标注；孤儿向量行清理。
+**检索层（D）**：索引源 = `transcript_events`（sessions）+ 知识库独有分区（10/30/40/50/60）；20-对话、每日记忆、dreaming 产物、corpus、核心文档一律不入索引。400/80 token 分块；FTS5(trigram) + 向量（sqlite-vec vec0，缺失回退 BLOB+余弦；默认内置小模型（中文 bge-small-zh-v1.5、英文按需安装 bge-small-en-v1.5），可配 Ollama/OpenAI 兼容）；meta 变化即全量重建；召回顺序 **向量 → FTS → MEMORY 判断 → 回原文**；已归档/已删明确标注；孤儿向量行清理。
 
-**知识库与双向维护（E）**：唯一写入网关（uid → 校验 → 落盘 → 注册表 `90-系统/Registry` → 事件 `90-系统/Events`）；`00-规则/` 为权威规则层（7 个文件，bootstrap 播种），各分区 README 仅四行指针（两者不入索引/注册表/lint）；20-对话 按规则导出（导出日命名、`archived: true` frontmatter、`🧑/🌙` 正文）；45-派生分 `Synthesis/` 与 `Memory/`，派生页需 ≥2 个可解析源 uid。每日维护链：事件消费 → 补漏 → 双向对齐（外部删 `20-对话` md → 会话压档后从原文移除）→ 注册表自愈 → 去空段 → 索引去尸 → 主题派生（限 N 页）→ 结构 lint（只报告）。
+**知识库与双向维护（E）**：唯一写入网关（uid → 校验 → 落盘 → 注册表 `70-系统/Registry` → 事件 `70-系统/Events`）；`00-规则/` 为权威规则层（7 个文件，bootstrap 播种），各分区 README 仅四行指针（两者不入索引/注册表/lint）；20-对话 按规则导出（导出日命名、`archived: true` frontmatter、`🧑/🌙` 正文）；50-派生分 `Synthesis/` 与 `Memory/`，派生页需 ≥2 个可解析源 uid。每日维护链：事件消费 → 补漏 → 双向对齐（外部删 `20-对话` md → 会话压档后从原文移除）→ 注册表自愈 → 去空段 → 索引去尸 → 主题派生（限 N 页）→ 结构 lint（只报告）。
 
 **运维层（F）**：事件消费每 15 分钟（失败死信）；23:00 会话整理（默认 `tidy.policy=assistant` 助理型：普通会话闲置 ≥6h 归档、长期会话 ≥7d、cron/subagent ≥2h；可选 `archive-30d` 项目型、`legacy` 旧分档、`off`；永不自动删除，pinned/main/指定键永不处理）；23:15 知识库维护；23:30 梦境；08:30 健康巡检（只读，仅生成报告；含规则查重）；周日 22:00 画像；每 3 天备份（SQLite + md + 本地 Git）。
 

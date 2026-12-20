@@ -21,6 +21,7 @@ import {
 const DOCS: Array<{ file: string; label: string }> = [
   { file: 'SOUL.md', label: '人格' },
   { file: 'AGENTS.md', label: '做事准则' },
+  { file: 'USER.md', label: '用户画像' },
   { file: 'tools.md', label: '软件提示词' },
   { file: 'DREAMS.md', label: '整理日志' },
 ];
@@ -694,7 +695,7 @@ async function renderUnified(body: HTMLElement, hooks: PageHooks): Promise<void>
   }
   const btnRow = el('div', { class: 'row', style: 'margin-top:12px' });
   if (toolsManaged) {
-    btnRow.appendChild(note('tools.md 由接入/导入流程维护，这里的「重新生成」不会覆盖它；要改请到「它是谁」的软件提示词页签编辑。'));
+    btnRow.appendChild(note('tools.md 由接入/导入流程维护，这里的「重新生成」不会覆盖它；要改请到「核心文档」的软件提示词页签编辑。'));
   } else {
     const unifyBtn = button('重新生成', 'primary', () => void runUnify(unifyBtn));
     btnRow.appendChild(unifyBtn);
@@ -816,7 +817,7 @@ export async function renderIdentity(host: HTMLElement, opts: { file?: string } 
   host.classList.add('doc-page-host');
   const root = el('div', { class: 'doc-page' });
   const tabsHost = el('div');
-  root.appendChild(pageHeader('它是谁', '人格、身份、做事准则，以及它对外说的话', [tabsHost]));
+  root.appendChild(pageHeader('核心文档', '人格、做事准则、用户画像、软件提示词与整理日志，以及它对外说的话', [tabsHost]));
   const body = el('div', { class: 'doc-body-host' });
   root.appendChild(body);
 

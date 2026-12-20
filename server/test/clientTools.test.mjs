@@ -118,10 +118,10 @@ test('客户端原生工具透传：Hermes 的 tools 交给模型，tool_calls �
     assert.equal(asst.tool_calls?.[0]?.id, 'call_term');
     assert.equal(session1.messages.filter((m) => m.role === 'tool').length, 0, '客户端工具不能由代理执行');
 
-    // 第二轮：Hermes 带上 assistant tool_calls + tool 结果再来（不带 session id，靠指纹匹配会话）
+    // 第二轮：Hermes 带上 assistant tool_calls + tool 结果，并回传 X-Session-Id 续会话
     const res2 = fakeRes();
     await handleChat(
-      { method: 'POST', headers: { 'x-end-id': 'hermes', 'user-agent': 'OpenAI/Python 2.54.0' } },
+      { method: 'POST', headers: { 'x-end-id': 'hermes', 'user-agent': 'OpenAI/Python 2.54.0', 'x-session-id': sid } },
       res2,
       {
         model: '小墨',
@@ -159,6 +159,49 @@ test('客户端原生工具透传：Hermes 的 tools 交给模型，tool_calls �
       '会话里 user 也只留一条',
     );
     assert.ok(session2.messages.some((m) => m.role === 'tool' && m.tool_call_id === 'call_term'));
+  } finally {
+    await mock.close();
+  }
+});
+
+test('客户端原生工具流式分片：id/type 与 function.name 分开到达时仍回传完整 tool_call', async () => {
+  const cfg = await loadTempConfig(dataDir);
+  cfg.consciousness.embedding.provider = 'none';
+  const mock = await startMockServer(async (req, res) => {
+    res.writeHead(200, { 'Content-Type': 'text/event-stream; charset=utf-8' });
+    frame(res, { tool_calls: [{ index: 0, id: 'call_split', type: 'function' }] });
+    frame(res, { tool_calls: [{ index: 0, function: { name: 'terminal' } }] });
+    frame(res, { tool_calls: [{ index: 0, function: { arguments: '{"command":"pwd"}' } }] });
+    frame(res, {}, 'tool_calls');
+    res.write('data: [DONE]\n\n');
+    res.end();
+  });
+  cfg.upstream.baseUrl = mock.url;
+  try {
+    const { ensureSkeleton } = await import('../src/consciousness/bootstrap.js');
+    await ensureSkeleton();
+    const { handleChat } = await import('../src/loop.js');
+    const res = fakeRes();
+    await handleChat(
+      { method: 'POST', headers: { 'x-end-id': 'hermes', 'user-agent': 'OpenAI/Python 2.54.0' } },
+      res,
+      { model: '小墨', stream: true, tools: CLIENT_TOOLS, messages: [{ role: 'user', content: '分片测试' }] },
+    );
+    const chunks = res.body
+      .split('\n\n')
+      .map((s) => s.split('\n').filter((l) => l.startsWith('data:')).map((l) => l.slice(5).trim()).join(''))
+      .filter((s) => s && s !== '[DONE]')
+      .map((s) => { try { return JSON.parse(s); } catch { return null; } })
+      .filter(Boolean);
+    const pieces = chunks.flatMap((c) => c.choices?.[0]?.delta?.tool_calls || []);
+    assert.ok(pieces.length >= 2);
+    const first = pieces[0];
+    assert.equal(first.id, 'call_split', '首个分片必须带 id');
+    assert.equal(first.type, 'function');
+    assert.equal(first.function?.name, 'terminal', '首个分片必须带完整 name');
+    const assembled = pieces.map((p) => p.function?.arguments || '').join('');
+    assert.equal(assembled, '{"command":"pwd"}');
+    assert.ok(res.body.includes('"finish_reason":"tool_calls"'));
   } finally {
     await mock.close();
   }

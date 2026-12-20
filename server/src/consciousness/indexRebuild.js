@@ -166,6 +166,26 @@ function insertDoc(h, stmts, doc, pieces, vectors, models, fallbackModel) {
   }
 }
 
+/** 按来源路径批量删除索引（源、分块、FTS、向量映射），供会话清理等同步场景使用。 */
+export function deleteIndexPaths(paths = []) {
+  if (!db.isReady()) return 0;
+  const list = [...new Set((Array.isArray(paths) ? paths : []).map(String).filter(Boolean))];
+  if (!list.length) return 0;
+  const h = db.getDb();
+  const stmts = prepareStatements(h);
+  const sel = h.prepare('SELECT id, path, source FROM memory_index_sources WHERE path = ?');
+  let removed = 0;
+  db.transaction(() => {
+    for (const p of list) {
+      for (const row of sel.all(p)) {
+        deleteSourceChunks(h, row, stmts);
+        removed += 1;
+      }
+    }
+  });
+  return removed;
+}
+
 export function purgeOrphanVectors() {
   if (!db.isReady()) return 0;
   const h = db.getDb();

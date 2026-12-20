@@ -11,7 +11,7 @@ import * as vault from './vault.js';
  *  - 知识库独有分区从文件读（source='kb'，path='kb:<层>/<相对路径>'）
  *  - 20-对话 / 每日记忆 / dreaming 产物 / corpus / 核心文档 一律不入索引
  */
-export const KB_INDEX_LAYERS = ['10-素材', '30-背景', '40-知识', '45-派生', '50-文献'];
+export const KB_INDEX_LAYERS = ['10-素材', '30-背景', '40-知识', '50-派生', '60-文献'];
 
 /**
  * 会话索引源：只从 transcript_events 读。

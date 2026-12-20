@@ -15,6 +15,7 @@ import {
   skeleton,
   timeline,
   toast,
+  toggle,
 } from '../ui.js';
 import { errorState } from '../errors.js';
 import { illustration } from '../icons.js';
@@ -75,6 +76,35 @@ interface ApiLike {
   ok: boolean;
   status: number;
   data: any;
+  error?: string;
+}
+
+interface CleanupSummary {
+  ok?: boolean;
+  dryRun?: boolean;
+  matched?: number;
+  considered?: number;
+  withJson?: number;
+  withEvents?: number;
+  withArchive?: number;
+  kbFiles?: number;
+  skippedPinned?: number;
+  samples?: Array<{
+    id?: string;
+    title?: string;
+    updatedAt?: number;
+    events?: number;
+    kbFiles?: number;
+  }>;
+  removed?: {
+    sessionJson?: number;
+    events?: number;
+    nodes?: number;
+    archives?: number;
+    kbFiles?: number;
+    indexSources?: number;
+  };
+  backupDir?: string;
   error?: string;
 }
 
@@ -200,7 +230,8 @@ export async function renderSessions(host: HTMLElement, opts?: { sessionId?: str
   };
 
   const root = el('div');
-  const header = pageHeader('对话', '代理替你存下的完整对话，能查、能归档、能恢复');
+  const cleanupBtn = button('清理', 'ghost', () => void openCleanup());
+  const header = pageHeader('对话', '代理替你存下的完整对话，能查、能归档、能恢复', [cleanupBtn]);
   const body = el('div');
   root.appendChild(header);
   root.appendChild(body);
@@ -509,7 +540,7 @@ export async function renderSessions(host: HTMLElement, opts?: { sessionId?: str
   async function remove(id: string, btn?: HTMLButtonElement): Promise<void> {
     const confirmed = await modal({
       title: '删除这条对话？',
-      body: '内容会先压缩进归档，随时能在「夜间回路与健康 → 归档与恢复」里找回。不是彻底消失。',
+      body: '会删除这条对话，并同步清理 SQLite 记录、会话 JSON、知识库导出与检索索引；删除前会先备份进「回收站」，可随时还原。不会放进会话归档。',
       confirmLabel: '删除',
       danger: true,
     });
@@ -521,8 +552,8 @@ export async function renderSessions(host: HTMLElement, opts?: { sessionId?: str
         toast(errText(r), { error: true });
         return;
       }
-      toast('已删除（内容已压缩进归档）', {
-        action: { label: '查看归档', onClick: () => navigate('ops') },
+      toast('已删除（备份已移入回收站）', {
+        action: { label: '去回收站', onClick: () => navigate('recycle') },
       });
       // 删除已经成功：详情必须立刻离开这条会话，不能等列表重拉的结果。
       st.selectedId = '';
@@ -535,6 +566,104 @@ export async function renderSessions(host: HTMLElement, opts?: { sessionId?: str
     } finally {
       if (btn) setLoading(btn, null);
     }
+  }
+
+  async function openCleanup(): Promise<void> {
+    let keepPinned = true;
+    const form = el('div');
+    form.appendChild(
+      note('会同步清理 SQLite（会话事件/节点/归档/检索索引）、会话 JSON 和知识库「20-对话」导出及注册表；清理前自动整库备份。'),
+    );
+    const input = el('input', {
+      type: 'search',
+      placeholder: '关键词（匹配首句/标题/会话 ID；留空=全部）',
+    }) as HTMLInputElement;
+    input.style.marginTop = '10px';
+    form.appendChild(input);
+    const keepWrap = el('div', { style: 'margin-top:10px' });
+    keepWrap.appendChild(toggle(true, (next) => { keepPinned = next; }, '保留已固定会话'));
+    form.appendChild(keepWrap);
+
+    const ok = await modal({
+      title: '清理聊天记录',
+      body: form,
+      confirmLabel: '下一步：预览',
+      cancelLabel: '取消',
+    });
+    if (!ok) return;
+    const keyword = input.value.trim();
+    const p = await api<CleanupSummary>('/v1/admin/sessions/cleanup', 'POST', { keyword, keepPinned, dryRun: true });
+    if (!p.ok || !p.data || p.data.ok === false) {
+      toast(p.error || p.data?.error || '预览失败', { error: true });
+      return;
+    }
+    const d = p.data;
+    const matched = Number(d.matched) || 0;
+    if (!matched) {
+      toast('没有匹配的聊天记录');
+      return;
+    }
+    const box = el('div');
+    box.appendChild(note(keyword ? `关键词「${keyword}」` : '未填关键词：将清理全部聊天记录。', keyword ? 'muted' : 'warn'));
+    box.appendChild(
+      el(
+        'div',
+        { style: 'margin-top:8px;line-height:1.8;font-size:13px' },
+        esc(`匹配 ${matched} 条会话（会话 JSON ${d.withJson ?? 0}、SQLite 事件 ${d.withEvents ?? 0}、归档 ${d.withArchive ?? 0}、知识库导出 ${d.kbFiles ?? 0} 篇）。`),
+      ),
+    );
+    if (d.skippedPinned) {
+      box.appendChild(
+        el('div', { class: 'muted', style: 'font-size:12px;margin-top:4px' }, esc(`已跳过 ${d.skippedPinned} 条固定会话。`)),
+      );
+    }
+    const samples = Array.isArray(d.samples) ? d.samples : [];
+    if (samples.length) {
+      const list = el('div', { class: 'list', style: 'margin-top:10px;max-height:180px;overflow-y:auto' });
+      for (const s of samples) {
+        const row = el('div', { class: 'list-item', style: 'cursor:default;font-size:12px' });
+        row.appendChild(el('div', { style: 'font-weight:600;word-break:break-all' }, esc(s.title || s.id || '')));
+        row.appendChild(
+          el(
+            'div',
+            { class: 'muted', style: 'font-size:11px;margin-top:3px' },
+            esc(`${s.events ?? 0} 条事件 · ${s.kbFiles ?? 0} 篇知识库导出 · ${fmtTime(s.updatedAt)}`),
+          ),
+        );
+        list.appendChild(row);
+      }
+      box.appendChild(list);
+      if (matched > samples.length) {
+        box.appendChild(
+          el('div', { class: 'muted', style: 'font-size:11.5px;margin-top:4px' }, esc(`仅列出前 ${samples.length} 条，共 ${matched} 条`)),
+        );
+      }
+    }
+    box.appendChild(
+      note('确认后先备份 SQLite 与相关文件到 data/backups/session-cleanup-*，再同步删除 SQLite、会话 JSON、知识库导出、注册表登记与检索索引。', 'warn'),
+    );
+    const confirm = await modal({
+      title: '确认清理聊天记录？',
+      body: box,
+      confirmLabel: `清理 ${matched} 条`,
+      cancelLabel: '取消',
+      danger: true,
+    });
+    if (!confirm) return;
+    const r = await api<CleanupSummary>('/v1/admin/sessions/cleanup', 'POST', { keyword, keepPinned, dryRun: false });
+    if (!r.ok || !r.data || r.data.ok === false) {
+      toast(r.error || r.data?.error || '清理失败', { error: true });
+      return;
+    }
+    const res = r.data;
+    toast(
+      `已清理 ${res.matched ?? matched} 条：知识库导出 ${res.removed?.kbFiles ?? 0} 篇、索引源 ${res.removed?.indexSources ?? 0} 个已同步；备份在 ${res.backupDir || '数据目录 backups'}`,
+      { sticky: true },
+    );
+    st.selectedId = '';
+    st.token += 1;
+    renderPlaceholder();
+    await reload();
   }
 
   /* ---------- 载入 ---------- */

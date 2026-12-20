@@ -42,6 +42,7 @@ export interface EndBrief {
   mcpConfigured?: boolean;
   mcpStatus?: string;
   mcpRemoteOnly?: boolean;
+  bridgeVersion?: string;
   tsnetMobile?: TsnetMobileStatus | null;
   probe?: EnvironmentProbe | null;
   autoApply?: boolean;
@@ -142,7 +143,7 @@ export async function openBridgeGuide(end: EndBrief, { onDone }: { onDone?: () =
   cfgPre.textContent = [
     `桥接 API 地址（建议）：${g.suggestedUrl}`,
     `同一台电脑可用：${g.localhostUrl}`,
-    `技能目录：${g.config.skillsDir}`,
+    `技能目录：${g.config.skillsDir}（代理预填的默认值，agent 可按实际环境调整）`,
     `专属口令：${g.config.token}（和「普通连接」里是同一个，也写在压缩包的 config.json 里）`,
   ].join('\n');
   body.appendChild(cfgPre);
@@ -233,20 +234,7 @@ export function renderMcpHandsCard(): HTMLElement {
             if (lastAgentData) renderConnect(lastAgentData);
           }),
         );
-        ctrlRow.appendChild(
-          button('移除', 'ghost', async () => {
-            const ok = await modal({
-              title: `移除 ${c.name || c.id} 的连接口令`,
-              body: '移除后这个 agent 不能再用旧口令连代理；需要时重新生成即可。',
-              confirmLabel: '移除',
-              danger: true,
-            });
-            if (!ok) return;
-            const r = await api(`/v1/admin/agent-connections/${encodeURIComponent(c.id)}`, 'DELETE');
-            toast(r.ok ? '已移除' : r.error || '移除失败', { error: !r.ok });
-            if (r.ok) void load();
-          }),
-        );
+        ctrlRow.appendChild(button('移除', 'ghost', () => void removeConnection(c)));
         if (!show) {
           item.appendChild(ctrlRow);
           connectBox.appendChild(item);
@@ -319,20 +307,7 @@ export function renderMcpHandsCard(): HTMLElement {
         }),
       );
       if (!confirmed) {
-        btnRow.appendChild(
-          button('移除', 'ghost', async () => {
-            const ok = await modal({
-              title: `移除 ${c.name || c.id} 的连接口令`,
-              body: '移除后这个 agent 不能再用旧口令连代理；需要时重新生成即可。',
-              confirmLabel: '移除',
-              danger: true,
-            });
-            if (!ok) return;
-            const r = await api(`/v1/admin/agent-connections/${encodeURIComponent(c.id)}`, 'DELETE');
-            toast(r.ok ? '已移除' : r.error || '移除失败', { error: !r.ok });
-            if (r.ok) void load();
-          }),
-        );
+        btnRow.appendChild(button('移除', 'ghost', () => void removeConnection(c)));
       }
       item.appendChild(btnRow);
       connectBox.appendChild(item);
@@ -358,6 +333,19 @@ export function renderMcpHandsCard(): HTMLElement {
     });
     addBtn.style.marginTop = '8px';
     connectBox.appendChild(addBtn);
+  };
+
+  const removeConnection = async (c: AgentConnection): Promise<void> => {
+    const ok = await modal({
+      title: `移除 ${c.name || c.id}？`,
+      body: '会清理这个 agent 的全部连接记录：专属口令、桥接与远程配置、设备登记、截取的系统提示词、tools.md 里它的分节和技能传送记录；聊天记录保留。手机上的桥接/助手文件需在手机端自行删除。移除后可重新接入。',
+      confirmLabel: '移除',
+      danger: true,
+    });
+    if (!ok) return;
+    const r = await api<{ ok?: boolean; error?: string }>(`/v1/admin/agent-connections/${encodeURIComponent(c.id)}`, 'DELETE');
+    toast(r.ok ? '已移除并清理相关记录' : r.error || '移除失败', { error: !r.ok });
+    if (r.ok) void load();
   };
 
   const load = async (): Promise<void> => {

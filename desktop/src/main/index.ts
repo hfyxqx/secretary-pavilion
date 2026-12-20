@@ -62,8 +62,27 @@ function repoRoot(): string {
   return cachedRepoRoot;
 }
 
+/** 与 server/src/config.js 同口径：数据目录 / 配置文件可通过环境变量覆盖。 */
+function dataDir(): string {
+  const env = String(process.env.INTELLIGENT_PROXY_DATA || '').trim();
+  return env ? path.resolve(env) : path.join(repoRoot(), 'data');
+}
+
+function configFile(): string {
+  const env = String(process.env.SECRETARY_CONFIG_FILE || '').trim();
+  return env ? path.resolve(env) : path.join(repoRoot(), 'server', 'config.json');
+}
+
+function readProxyConfig(): Record<string, unknown> | null {
+  try {
+    return JSON.parse(fs.readFileSync(configFile(), 'utf8')) as Record<string, unknown>;
+  } catch {
+    return null;
+  }
+}
+
 function pidsFile(): string {
-  return path.join(repoRoot(), 'data', 'run', 'pids.json');
+  return path.join(dataDir(), 'run', 'pids.json');
 }
 
 function readPids(): Record<string, number> {
@@ -90,13 +109,25 @@ function savePids(pids: Record<string, number>): void {
 }
 
 function proxyPort(): number {
-  try {
-    const cfg = JSON.parse(fs.readFileSync(path.join(repoRoot(), 'server', 'config.json'), 'utf8'));
-    const port = Number(cfg?.port);
-    return Number.isInteger(port) && port > 0 ? port : 18787;
-  } catch {
-    return 18787;
-  }
+  const port = Number(readProxyConfig()?.port);
+  return Number.isInteger(port) && port > 0 ? port : 18787;
+}
+
+function localToken(): string {
+  const token = readProxyConfig()?.authToken;
+  return typeof token === 'string' ? token : '';
+}
+
+/** 给渲染端用的本机代理默认连接信息（地址/口令/路径都随安装位置与配置走）。 */
+function localProxyConfig(): { baseUrl: string; token: string; port: number; configFile: string; dataDir: string } {
+  const port = proxyPort();
+  return {
+    baseUrl: `http://127.0.0.1:${port}`,
+    token: localToken(),
+    port,
+    configFile: configFile(),
+    dataDir: dataDir(),
+  };
 }
 
 function isAlive(pid: number): boolean {
@@ -169,7 +200,7 @@ function findProxyPid(): number | null {
 function stopProxy(): boolean {
   const pid = findProxyPid();
   if (!pid) {
-    console.warn('[lifecycle] 未找到由管理端可停止的代理进程（pids.json / 端口 18787 均未匹配）');
+    console.warn(`[lifecycle] 未找到由管理端可停止的代理进程（pids.json / 端口 ${proxyPort()} 均未匹配）`);
     return false;
   }
   try {
@@ -222,7 +253,7 @@ async function quitFully(): Promise<void> {
 
 /** 已在托盘时再次点桌面快捷方式：启动器写 focus.request，这里监听并唤出窗口。 */
 function watchFocusRequest(): void {
-  const file = path.join(repoRoot(), 'data', 'run', 'focus.request');
+  const file = path.join(dataDir(), 'run', 'focus.request');
   try {
     fs.mkdirSync(path.dirname(file), { recursive: true });
   } catch {
@@ -330,15 +361,10 @@ function createWindow(): void {
 
 app.whenReady().then(() => {
   // 管理端与代理同机运行：本机窗口自动读取代理配置里的访问口令（远程客户端仍需口令）
-  ipcMain.handle('proxy:local-token', () => {
-    try {
-      const cfgPath = path.resolve(app.getAppPath(), '..', 'server', 'config.json');
-      const text = fs.readFileSync(cfgPath, 'utf8');
-      const cfg = JSON.parse(text);
-      return typeof cfg.authToken === 'string' ? cfg.authToken : '';
-    } catch {
-      return '';
-    }
+  ipcMain.handle('proxy:local-token', () => localToken());
+  // 渲染端首次启动的默认连接信息：按实际安装位置找 server/config.json，取其端口与口令
+  ipcMain.on('proxy:local-config', (e) => {
+    e.returnValue = localProxyConfig();
   });
 
   ipcMain.handle('app:version', () => app.getVersion());

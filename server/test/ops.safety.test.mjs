@@ -36,7 +36,7 @@ test('运维安全：备份保留生效、路径标识清洗、同毫秒事件�
 
   const health = await import('../src/consciousness/health.js');
   const report = await health.healthReport({ date: '../../evil' });
-  assert.match(String(report.path), /^90-系统\/Health\/\d{4}-\d{2}-\d{2}\.md$/);
+  assert.match(String(report.path), /^70-系统\/Health\/\d{4}-\d{2}-\d{2}\.md$/);
   assert.ok(!fs.existsSync(path.join(dataDir, 'wiki', 'evil.md')));
   assert.ok(!fs.existsSync(path.join(dataDir, 'evil.md')));
 
@@ -52,7 +52,7 @@ test('运维安全：备份保留生效、路径标识清洗、同毫秒事件�
 
   // 4) 事件游标：同一毫秒的后续事件不得被跳过
   const eventsMod = await import('../src/consciousness/events.js');
-  const eventsDir = path.join(dataDir, 'wiki', '90-系统', 'Events');
+  const eventsDir = path.join(dataDir, 'wiki', '70-系统', 'Events');
   fs.mkdirSync(eventsDir, { recursive: true });
   const today = (await import('../src/util.js')).todayStr();
   const file = path.join(eventsDir, `${today}.jsonl`);

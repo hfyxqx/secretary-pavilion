@@ -51,17 +51,81 @@ export async function listKbLayers() {
   return out;
 }
 
-export async function kbList(layerName) {
+function cleanRelDir(raw) {
+  const clean = String(raw || '')
+    .replace(/\\/g, '/')
+    .replace(/^\/+|\/+$/g, '');
+  if (!clean) return '';
+  for (const seg of clean.split('/')) {
+    if (!seg || seg === '.' || seg === '..' || seg.startsWith('.')) return null;
+  }
+  return clean;
+}
+
+async function countFiles(dir) {
+  let n = 0;
+  let entries = [];
+  try {
+    entries = await fs.readdir(dir, { withFileTypes: true });
+  } catch {
+    return 0;
+  }
+  for (const ent of entries) {
+    if (ent.name.startsWith('.')) continue;
+    if (ent.isDirectory()) n += await countFiles(path.join(dir, ent.name));
+    else if (ent.isFile()) n += 1;
+  }
+  return n;
+}
+
+/** 列某层（或其子目录）的一级内容：子文件夹 + 全部文件名（不仅 .md）。 */
+export async function kbList(layerName, dir = '') {
   if (!store.KB_LAYERS.includes(layerName)) return null;
   const base = store.vaultRoot();
   if (!base) return null;
-  const files = await listMd(path.join(base, layerName));
-  const out = [];
-  for (const f of files) {
-    const st = await fs.stat(f).catch(() => null);
-    out.push({ path: path.relative(base, f).replace(/\\/g, '/'), size: st?.size || 0 });
+  const clean = cleanRelDir(dir);
+  if (clean === null) return null;
+  const dirRel = clean || layerName;
+  if (dirRel !== layerName && !dirRel.startsWith(`${layerName}/`)) return null;
+  const layerBase = path.resolve(base, layerName);
+  const target = path.resolve(base, dirRel);
+  if (target !== layerBase && !target.startsWith(`${layerBase}${path.sep}`)) return null;
+  let entries = [];
+  try {
+    entries = await fs.readdir(target, { withFileTypes: true });
+  } catch {
+    entries = [];
   }
-  return out.sort((a, b) => a.path.localeCompare(b.path, 'zh'));
+  const dirs = [];
+  const files = [];
+  for (const ent of entries) {
+    if (ent.name.startsWith('.')) continue;
+    const full = path.join(target, ent.name);
+    const rel = `${dirRel}/${ent.name}`;
+    if (ent.isDirectory()) {
+      dirs.push({ path: rel, name: ent.name, fileCount: await countFiles(full) });
+      continue;
+    }
+    if (!ent.isFile()) continue;
+    const st = await fs.stat(full).catch(() => null);
+    const ext = path.extname(ent.name).toLowerCase().replace(/^\./, '');
+    files.push({
+      path: rel,
+      name: ent.name,
+      size: st?.size || 0,
+      mtime: st?.mtimeMs ? Math.round(st.mtimeMs) : 0,
+      ext,
+      markdown: ext === 'md',
+    });
+  }
+  dirs.sort((a, b) => a.name.localeCompare(b.name, 'zh'));
+  if (dirRel === '20-对话') {
+    // 对话导出默认由新到旧（文件名含导出日期，优先按名倒序，避免重写文件后 mtime 全部相同）
+    files.sort((a, b) => b.name.localeCompare(a.name, 'zh') || (b.mtime || 0) - (a.mtime || 0));
+  } else {
+    files.sort((a, b) => a.name.localeCompare(b.name, 'zh'));
+  }
+  return { layer: layerName, dir: dirRel, dirs, files };
 }
 
 export async function kbRead(relPath) {

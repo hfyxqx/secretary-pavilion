@@ -78,6 +78,19 @@ export async function migrateLegacyEndSection(oldEnd = 'desktop') {
   return { moved: true, from: oldEnd, to: id, software };
 }
 
+export async function removeSection(key) {
+  const k = cleanKey(key);
+  if (!k) return { removed: false };
+  const current = await identity.readDoc('tools.md').catch(() => '');
+  if (!current || identity.isPlaceholderDoc(current)) return { removed: false };
+  const { preamble, sections } = parseToolsDoc(current);
+  const idx = sections.findIndex((s) => s.key === k);
+  if (idx < 0) return { removed: false };
+  const [gone] = sections.splice(idx, 1);
+  await identity.writeDoc('tools.md', renderToolsDoc(preamble, sections));
+  return { removed: true, title: gone.title };
+}
+
 export async function upsertSection({ key, title, content }) {
   const k = cleanKey(key);
   if (!k) throw new Error('tools.md 分节缺少 key');

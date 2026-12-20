@@ -165,6 +165,21 @@ function newestOf(history) {
 }
 
 /** 辅助用途的系统提示词（起会话标题、摘要等）不是这只手的本体提示词，不参与“最新截取”选择。 */
+/** 桥接安装提示词开头标记：代理识别到后不注入意识/记忆/工具，直接透传给上游模型执行安装。 */
+export const BRIDGE_SETUP_MARKER = '[SP-BRIDGE-SETUP]';
+
+/** 是否为以桥接安装标记开头的用户消息（容忍 BOM、前导空白与首个换行）。 */
+export function isBridgeSetupPrompt(text) {
+  return /^\uFEFF?\s*\[SP-BRIDGE-SETUP\]/.test(String(text ?? ''));
+}
+
+/** 去掉开头的桥接安装标记行（转发给上游前剥离，避免多余标记进入模型上下文）。 */
+export function stripBridgeSetupMarker(text) {
+  const raw = String(text ?? '');
+  if (!isBridgeSetupPrompt(raw)) return raw;
+  return raw.replace(/^\uFEFF?\s*\[SP-BRIDGE-SETUP\][ \t]*\r?\n?/, '');
+}
+
 export function isAuxiliaryPrompt(text) {
   const t = String(text || '').trim();
   if (!t) return false;
@@ -178,6 +193,9 @@ export function isAuxiliaryPrompt(text) {
   // DeepSeek Harness / DSH Go 的会话起标题/改标题辅助调用
   if (/^create a concise title for an ai coding-assistant session\b/i.test(head)) return true;
   if (/^(?:generate|update) the session title\b/i.test(head)) return true;
+  // Operit 的会话摘要/起标题辅助调用（不能当主系统提示词，否则会顶掉真正的主提示词）
+  if (/^summarize this coding exchange\b/i.test(head)) return true;
+  if (/^你负责生成.*(?:对话)?标题/.test(head)) return true;
   if (t.length < 2500 && /(?:command|tool call) (?:was |is )?flagged as|reply with (?:only )?(?:json )?["']?(?:APPROVE|DENY)|approve or deny/i.test(head)) {
     return true;
   }
@@ -279,6 +297,21 @@ export async function migrateLegacyDesktopCaptures() {
   rec.updatedAt = Date.now();
   await atomicWrite(srcFile, JSON.stringify(rec, null, 2));
   return { moved };
+}
+
+/** 删除某端截取的系统提示词与保留档案（移除 agent 时清理）。 */
+export async function removeEndPromptData(endId) {
+  const safe = sanitizeEnd(endId);
+  let removed = false;
+  for (const file of [path.join(PROMPTS_DIR, `${safe}.json`), path.join(PROMPTS_DIR, `keep-${safe}.md`)]) {
+    try {
+      await fs.unlink(file);
+      removed = true;
+    } catch (e) {
+      if (e.code !== 'ENOENT') throw e;
+    }
+  }
+  return removed;
 }
 
 export async function latestKeeps() {

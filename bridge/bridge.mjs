@@ -16,7 +16,7 @@ import { fileURLToPath } from 'node:url';
 import readline from 'node:readline';
 import net from 'node:net';
 
-const VERSION = '1.0.0';
+const VERSION = '1.2.1';
 const MAX_BODY_BYTES = 64 * 1024 * 1024;
 const MAX_EXEC_OUTPUT = 64 * 1024;
 
@@ -67,6 +67,9 @@ const DEFAULTS = {
   cwd: '',
   // 自动改写 agent 模型配置的适配器（如 Hermes 的 config.yaml）；空由 agent 类型推断/不支持
   connection: { adapter: '', configPath: '', command: '' },
+  // 客户端报出的附件路径若在桥接环境不可直接访问（虚拟路径/应用私有目录），由 agent 在这里填前缀映射：
+  // [{ "from": "/client-virtual/prefix/", "to": "/real/local/dir/" }]；保持通用，不在代码里写死任何客户端。
+  attachmentPathMap: [],
   // 手机侧内置 tsnet 助手（用户态加入 tailnet，不需要安装 Tailscale App）；默认关闭，由安装引导的压缩包配置启用
   tsnetMobile: {
     enabled: false,
@@ -98,14 +101,15 @@ function insideRoot(abs, root) {
   return a === b || a.startsWith(b + path.sep);
 }
 
-function defaultSkillsDir(agent) {
+function defaultSkillsDir(agent, baseDir) {
   if (agent === 'operit') return '/sdcard/Download/Operit/skills';
   if (agent === 'hermes') {
     const home = String(process.env.HERMES_HOME || '').trim();
     if (home) return path.join(path.resolve(expandHome(home)), 'skills');
     return path.join(os.homedir(), '.hermes', 'skills');
   }
-  return path.join(process.cwd(), 'skills');
+  // 未适配的客户端：默认技能目录放在桥接配置文件旁边的 skills/，不猜系统与家目录
+  return path.join(baseDir || process.cwd(), 'skills');
 }
 
 export function resolveConfig(overrides = {}, opts = {}) {
@@ -138,10 +142,17 @@ export function resolveConfig(overrides = {}, opts = {}) {
   conn.configPath = conn.configPath ? relToBase(conn.configPath) : '';
   conn.command = String(conn.command || '').trim();
   cfg.connection = conn;
+  const rawMap = Array.isArray(overrides.attachmentPathMap) ? overrides.attachmentPathMap : DEFAULTS.attachmentPathMap;
+  cfg.attachmentPathMap = rawMap
+    .filter((m) => m && typeof m === 'object' && String(m.from || '').trim() && String(m.to || '').trim())
+    .map((m) => ({
+      from: String(m.from).replace(/\\/g, '/').replace(/\/+$/, ''),
+      to: relToBase(m.to).replace(/\\/g, '/').replace(/\/+$/, ''),
+    }));
   Object.defineProperty(cfg, '__baseDir', { value: baseDir, enumerable: false });
   if (!cfg.name) cfg.name = cfg.id;
-  if (!cfg.skillsDir) cfg.skillsDir = defaultSkillsDir(cfg.agent);
-  cfg.skillsDir = normPath(cfg.skillsDir);
+  if (!cfg.skillsDir) cfg.skillsDir = defaultSkillsDir(cfg.agent, baseDir);
+  cfg.skillsDir = relToBase(cfg.skillsDir) || relToBase('./skills');
   if (cfg.agent === 'hermes') {
     const envHome = String(process.env.HERMES_HOME || '').trim();
     if (envHome) {
@@ -151,11 +162,13 @@ export function resolveConfig(overrides = {}, opts = {}) {
       }
     }
   }
-  const roots = (Array.isArray(cfg.roots) ? cfg.roots : cfg.roots ? [cfg.roots] : []).map((r) => normPath(r));
+  const roots = (Array.isArray(cfg.roots) ? cfg.roots : cfg.roots ? [cfg.roots] : [])
+    .map((r) => relToBase(r))
+    .filter(Boolean);
   if (!roots.length) roots.push(cfg.skillsDir);
   if (!roots.some((r) => insideRoot(cfg.skillsDir, r))) roots.push(cfg.skillsDir);
   cfg.roots = [...new Set(roots)];
-  cfg.cwd = normPath(cfg.cwd || cfg.roots[0] || process.cwd());
+  cfg.cwd = (cfg.cwd ? relToBase(cfg.cwd) : '') || cfg.roots[0] || baseDir;
   cfg.port = Number(cfg.port) || 8765;
   cfg.execTimeoutMs = Math.max(1000, Number(cfg.execTimeoutMs) || 60000);
   cfg.allowExec = cfg.allowExec !== false;
@@ -427,17 +440,18 @@ export function probeEnvironment(cfg) {
   const hermesConfig = cfg.connection?.configPath || path.join(hermesDir, 'config.yaml');
   const hermesExists = existsSync(hermesConfig);
   const hermesWritable = canWritePath(hermesConfig);
-  const adapters = [
-    {
+  const configuredAdapter = String(cfg.connection?.adapter || '').trim().toLowerCase();
+  const configuredCommand = String(cfg.connection?.command || '').trim();
+  const adapters = [];
+  if (cfg.agent === 'hermes' || configuredAdapter === 'hermes') {
+    adapters.push({
       id: 'hermes',
       label: 'Hermes config.yaml',
       path: hermesConfig,
       exists: hermesExists,
       writable: hermesWritable,
-    },
-  ];
-  const configuredAdapter = String(cfg.connection?.adapter || '').trim().toLowerCase();
-  const configuredCommand = String(cfg.connection?.command || '').trim();
+    });
+  }
   let recommendedAdapter = '';
   if (configuredAdapter && configuredAdapter !== 'hermes') {
     const ready = configuredAdapter === 'custom' ? Boolean(configuredCommand) : true;
@@ -449,7 +463,7 @@ export function probeEnvironment(cfg) {
       writable: ready,
     });
     if (ready) recommendedAdapter = configuredAdapter;
-  } else if (cfg.agent === 'hermes' && hermesWritable) {
+  } else if ((cfg.agent === 'hermes' || configuredAdapter === 'hermes') && hermesWritable) {
     recommendedAdapter = 'hermes';
   }
   const prefix = String(process.env.PREFIX || '');
@@ -596,6 +610,47 @@ export async function callTool(cfg, name, args = {}, runtime = {}) {
       );
       items.sort((a, b) => Number(b.type === 'dir') - Number(a.type === 'dir') || a.name.localeCompare(b.name));
       return toolOk({ path: abs, entries: items });
+    }
+    // 内部只读工具（不列入 tools/list，不暴露给模型）：仅代理的附件入库拦截用它读取客户端占位块指向的 .html 文件。
+    // 路径可以是客户端环境的虚拟路径：按配置 attachmentPathMap 做前缀映射（由 agent 安装时按自己的环境填），
+    // 不在代码里硬编码任何客户端。必须有占位块里的字节数校验；sha256 给了就校验（至少 8 位前缀）。
+    if (name === 'fs_read_attachment') {
+      const rawPath = String(args.path || '').trim().replace(/\\/g, '/');
+      const expectSize = Number(args.size);
+      const expectSha = String(args.sha256 || '').trim().toLowerCase();
+      if (!rawPath || !path.isAbsolute(rawPath)) return toolError('缺少绝对路径 path');
+      if (expectSha && !/^[0-9a-f]{8,64}$/.test(expectSha)) return toolError('sha256 校验至少 8 位十六进制');
+      if (!Number.isInteger(expectSize) || expectSize <= 0 || expectSize > 8 * 1024 * 1024) return toolError('size 不合法');
+      if (!/\.(html?|xhtml)$/i.test(rawPath)) return toolError('只允许读取 .html 附件');
+      // 原始绝对路径必须带 sha256 强校验；经 attachmentPathMap 映射的虚拟路径（agent 自配目录）可只凭 size 读取
+      const mapped = [];
+      for (const m of cfg.attachmentPathMap || []) {
+        const from = m.from.replace(/\\/g, '/').replace(/\/+$/, '');
+        const to = m.to.replace(/\\/g, '/').replace(/\/+$/, '');
+        if (rawPath === from || rawPath.startsWith(`${from}/`)) {
+          const rest = rawPath.slice(from.length).replace(/^\/+/, '');
+          if (rest) mapped.push(path.join(to, ...rest.split('/')));
+        }
+      }
+      if (!expectSha && !mapped.length) return toolError('缺少 sha256 校验（原始路径至少需 8 位十六进制）');
+      const candidates = [...mapped, rawPath];
+      let abs = '';
+      let st = null;
+      for (const cand of candidates) {
+        const resolved = path.resolve(cand);
+        const s = await fs.stat(resolved).catch(() => null);
+        if (s && s.isFile()) {
+          abs = resolved;
+          st = s;
+          break;
+        }
+      }
+      if (!abs || !st) return toolError('找不到附件文件');
+      if (st.size !== expectSize) return toolError(`文件大小不符: ${st.size} != ${expectSize}`);
+      const buf = await fs.readFile(abs);
+      const hash = crypto.createHash('sha256').update(buf).digest('hex');
+      if (expectSha && !hash.startsWith(expectSha)) return toolError('sha256 校验失败');
+      return toolOk({ path: abs, size: buf.length, sha256: hash, content: buf.toString('utf8') });
     }
     if (name === 'fs_read') {
       const abs = await resolveInRoots(cfg, args.path);
@@ -1133,7 +1188,9 @@ export function createBridgeServer(overrides = {}, runtime = {}) {
       if (cfg.remoteOnly === true) return rpcResult(id, toolError('桥接部件已卸载（仅保留远程消息与传文件）'));
       const name = String(params?.name || '');
       const defs = toolDefs(cfg);
-      if (!defs.some((d) => d.name === name)) return rpcResult(id, toolError(`未知工具: ${name}`));
+      // 内部只读工具 fs_read_attachment 不出现在 tools/list（不给模型），但允许代理按名调用
+      const hidden = name === 'fs_read_attachment';
+      if (!hidden && !defs.some((d) => d.name === name)) return rpcResult(id, toolError(`未知工具: ${name}`));
       const result = await callTool(cfg, name, params?.arguments && typeof params.arguments === 'object' ? params.arguments : {}, {
         getTsnetMobile: () => tsnetMobile.status(),
         installRemoteHelper,

@@ -9,6 +9,8 @@ import { renderModel } from './views/model.js';
 import { renderIdentity } from './views/identity.js';
 import { renderSettings } from './views/settings.js';
 import { renderKb } from './views/kb.js';
+import { renderHtmlShelf } from './views/htmlShelf.js';
+import { renderRecycleBin } from './views/recycleBin.js';
 import { renderOps } from './views/ops.js';
 import { renderMigrate } from './views/migrate.js';
 import { renderAccessPage2 } from './views/access.js';
@@ -23,6 +25,8 @@ export type PageKey =
   | 'access'
   | 'identity'
   | 'kb'
+  | 'htmlShelf'
+  | 'recycle'
   | 'ops'
   | 'migrate'
   | 'settings';
@@ -41,9 +45,9 @@ export interface PageDef {
 }
 
 export const GROUPS: Array<{ key: 'daily' | 'connect' | 'maintain'; label: string; pages: PageKey[] }> = [
-  { key: 'daily', label: '日常', pages: ['overview', 'sessions', 'memory'] },
+  { key: 'daily', label: '日常', pages: ['overview', 'sessions', 'memory', 'htmlShelf'] },
   { key: 'connect', label: '接入', pages: ['devices', 'skills', 'model', 'access'] },
-  { key: 'maintain', label: '维护', pages: ['identity', 'kb', 'ops', 'migrate', 'settings'] },
+  { key: 'maintain', label: '维护', pages: ['identity', 'kb', 'ops', 'migrate', 'recycle', 'settings'] },
 ];
 
 export const PAGES: PageDef[] = [
@@ -54,10 +58,12 @@ export const PAGES: PageDef[] = [
   { key: 'skills', label: 'Skill 书架', title: 'Skill 书架', sub: '收着你想留下的技能，也能传给接入的 agent 软件', render: renderSkills },
   { key: 'model', label: '模型', title: '模型', sub: '它用哪个模型、连不连得上', render: renderModel },
   { key: 'access', label: '远程访问', title: '远程访问', sub: '出门在外也能连上代理', render: renderAccessPage2 },
-  { key: 'identity', label: '它是谁', title: '它是谁', sub: '人格、身份、做事准则，以及它对外说的话', render: renderIdentity },
+  { key: 'identity', label: '核心文档', title: '核心文档', sub: '人格、做事准则、用户画像、软件提示词与整理日志，以及它对外说的话', render: renderIdentity },
   { key: 'kb', label: '知识库', title: '知识库', sub: '人类可读的那一层', render: renderKb },
+  { key: 'htmlShelf', label: 'HTML 书架', title: 'HTML 书架', sub: '伴学攒下的 HTML 学习页面', render: renderHtmlShelf },
   { key: 'ops', label: '夜间回路与健康', title: '夜间回路与健康', sub: '昨晚跑了什么、跑得怎么样、现在手动跑一次', render: renderOps },
   { key: 'migrate', label: '迁移', title: '迁移', sub: '把别的助手的人格记忆搬进来', render: renderMigrate },
+  { key: 'recycle', label: '回收站', title: '回收站', sub: '管理删除留下的备份，可还原、彻底删除或设置自动清除', render: renderRecycleBin },
   { key: 'settings', label: '设置', title: '设置', sub: '管理端怎么连代理、外观、危险操作', render: renderSettings },
 ];
 
@@ -83,6 +89,8 @@ const NAV_ICONS: Record<PageKey, IconName> = {
   access: 'access',
   identity: 'identity',
   kb: 'kb',
+  htmlShelf: 'htmlShelf',
+  recycle: 'recycle',
   ops: 'ops',
   migrate: 'migrate',
   settings: 'settings',

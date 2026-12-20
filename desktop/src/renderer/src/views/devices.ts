@@ -36,6 +36,7 @@ interface BridgeState {
   configured: boolean;
   status: string;
   remoteOnly: boolean;
+  bridgeVersion?: string;
   tsnetMobile?: TsnetMobileStatus | null;
   probe?: EnvironmentProbe | null;
   autoApply?: boolean;
@@ -74,9 +75,10 @@ function toolsMapOf(s: ProxyState): Record<string, ToolInfo[]> {
   return out;
 }
 
-function stateKey(s: ProxyState, bridgeMap: Map<string, BridgeState>, bridgeError = ''): string {
+function stateKey(s: ProxyState, bridgeMap: Map<string, BridgeState>, bridgeError = '', latestVersion = ''): string {
   return JSON.stringify([
     bridgeError,
+    latestVersion,
     s.health === null,
     endsOf(s).map(([id, info]) => [
       id,
@@ -86,6 +88,7 @@ function stateKey(s: ProxyState, bridgeMap: Map<string, BridgeState>, bridgeErro
       bridgeMap.get(id)?.configured || false,
       bridgeMap.get(id)?.status || '',
       bridgeMap.get(id)?.remoteOnly || false,
+      bridgeMap.get(id)?.bridgeVersion || '',
       bridgeMap.get(id)?.tsnetMobile?.state || '',
       bridgeMap.get(id)?.tsnetMobile?.authUrl || '',
       bridgeMap.get(id)?.tsnetMobile?.ready || false,
@@ -300,6 +303,7 @@ function build(
   bridgeError: string,
   onBridgeChanged: () => void,
   onScrollToConnect: () => void,
+  latestVersion = '',
 ): HTMLElement {
   const wrap = el('div');
   if (s.health === null) {
@@ -311,6 +315,7 @@ function build(
   const ends = endsOf(s);
   const tools = toolsMapOf(s);
   const allToolCount = Object.values(tools).reduce((n, list) => n + list.length, 0);
+  const latestBridgeVersion = latestVersion;
   if (!ends.length) {
     wrap.appendChild(
       emptyState('还没有任何 agent 连上来。', { label: '怎么接一台', onClick: onScrollToConnect }),
@@ -322,10 +327,11 @@ function build(
   }
 
   const online = ends.filter(([, info]) => info.online === true).length;
-  wrap.appendChild(note(`一共 ${ends.length} 个 agent，现在在线 ${online} 个，共伸过来 ${allToolCount} 个工具。`));
+  const verText = latestBridgeVersion ? ` · 最新桥接部件版本 v${latestBridgeVersion}` : '';
+  wrap.appendChild(note(`一共 ${ends.length} 个 agent，现在在线 ${online} 个，共伸过来 ${allToolCount} 个工具${verText}。`));
   if (bridgeError) {
     wrap.appendChild(
-      statusBox('err', `桥接状态暂时没读到（${bridgeError}）。下面桥接一列可能不准，点右上角「刷新桥接连接」重试。`),
+      statusBox('err', `桥接状态暂时没读到（${bridgeError}）。下面桥接一列可能不准，点右上角「刷新」重试。`),
     );
   }
 
@@ -352,14 +358,23 @@ function build(
     const bridgePill = bridgeError && !b
       ? pill('桥接状态未知', 'warn')
       : remoteOnly
-        ? pill('桥接部件已卸载', 'warn')
+        ? pill('桥接已禁用', 'warn')
         : status === 'connected'
           ? pill('桥接已连接', 'ok')
           : b?.configured
             ? pill('桥接未连上', 'warn')
             : pill('未装桥接', 'off');
-    if (remoteOnly) bridgePill.title = '桥接部件已卸载：远程仅保留发消息与传文件，调用工具和后续功能不可用';
+    if (remoteOnly) bridgePill.title = '桥接已禁用：只保留发消息与传文件，调用工具和后续桥接功能不可用';
     meta.appendChild(bridgePill);
+    if (b?.bridgeVersion && !remoteOnly) {
+      const verPill = latestBridgeVersion && b.bridgeVersion !== latestBridgeVersion
+        ? pill(`桥接 v${b.bridgeVersion}（可更新）`, 'warn')
+        : pill(`桥接 v${b.bridgeVersion}`, 'off');
+      verPill.title = latestBridgeVersion
+        ? `当前安装版本 v${b.bridgeVersion} · 最新桥接部件版本 v${latestBridgeVersion}`
+        : `当前安装版本 v${b.bridgeVersion}`;
+      meta.appendChild(verPill);
+    }
     const tm = b?.tsnetMobile;
     if (tm?.enabled) {
       const tmPill = tm.ready
@@ -428,11 +443,23 @@ function build(
         const r = await api<{
           ok?: boolean;
           error?: string;
-          result?: { updated?: boolean; restartRequired?: boolean };
+          message?: string;
+          result?: {
+            updated?: boolean;
+            restartRequired?: boolean;
+            version?: string;
+            runningVersion?: string;
+          };
         }>('/v1/admin/mcp-hands/update-bridge', 'POST', { endId: id });
         setLoading(updateBridgeBtn, null);
         if (r.ok && r.data?.ok) {
-          toast(r.data.result?.restartRequired ? '已更新桥接部件（新脚本将在桥接重启后完全生效）' : '桥接部件已是最新并已恢复工具');
+          const restart = Boolean(r.data.result?.restartRequired);
+          const msg =
+            r.data.message ||
+            (restart
+              ? `更新成功：桥接部件已写入 v${r.data.result?.version || '?'}，重启桥接/客户端插件后生效`
+              : `更新成功：桥接部件已是 v${r.data.result?.version || '?'} 并已恢复工具`);
+          toast(msg, restart ? { sticky: true } : undefined);
           onBridgeChanged();
         } else {
           toast(r.data?.error || r.error || '更新桥接部件失败', { error: true });
@@ -440,23 +467,23 @@ function build(
       });
       actions.appendChild(updateBridgeBtn);
       if (!remoteOnly) {
-        const uninstallBridgeBtn = button('卸载桥接部件', 'ghost', async () => {
+        const uninstallBridgeBtn = button('禁用桥接部件', 'ghost', async () => {
           const ok = await modal({
-            title: `卸载 ${info.name || id} 的桥接部件？`,
-            body: '卸载后远程仅保留发消息与传文件；调用工具以及以后更新的其他功能都不能用。以后随时可点「更新桥接部件」重新装回。',
-            confirmLabel: '卸载桥接部件',
+            title: `禁用 ${info.name || id} 的桥接部件？`,
+            body: '禁用后远程仅保留发消息与传文件；调用工具以及后续桥接功能不可用。以后随时可点「更新桥接部件」重新启用。',
+            confirmLabel: '禁用桥接部件',
             cancelLabel: '取消',
             danger: true,
           });
           if (!ok) return;
-          setLoading(uninstallBridgeBtn, '卸载中…');
+          setLoading(uninstallBridgeBtn, '禁用中…');
           const r = await api<{ ok?: boolean; error?: string }>('/v1/admin/mcp-hands/uninstall-bridge', 'POST', { endId: id });
           setLoading(uninstallBridgeBtn, null);
           if (r.ok && r.data?.ok) {
-            toast('已卸载桥接部件：远程仅保留消息与传文件');
+            toast('已禁用桥接部件：远程仅保留消息与传文件');
             onBridgeChanged();
           } else {
-            toast(r.data?.error || r.error || '卸载桥接部件失败', { error: true });
+            toast(r.data?.error || r.error || '禁用桥接部件失败', { error: true });
           }
         });
         actions.appendChild(uninstallBridgeBtn);
@@ -499,7 +526,7 @@ function build(
 
 export async function renderDevices(host: HTMLElement, opts?: { file?: string; sessionId?: string }): Promise<void> {
   void opts;
-  const refreshBtn = button('刷新桥接连接', 'ghost');
+  const refreshBtn = button('刷新', 'ghost');
   const testBtn = button('试一句', 'ghost', () => {
     window.dispatchEvent(new CustomEvent('secretary-pavilion:open-testbench'));
   });
@@ -520,20 +547,21 @@ export async function renderDevices(host: HTMLElement, opts?: { file?: string; s
 
   let bridgeMap = new Map<string, BridgeState>();
   let bridgeError = '';
+  let latestBridgeVersion = '';
   let off: (() => void) | null = null;
   let lastKey = '';
   let lastState: ProxyState | null = null;
 
   const paint = (s: ProxyState): void => {
-    const key = stateKey(s, bridgeMap, bridgeError);
+    const key = stateKey(s, bridgeMap, bridgeError, latestBridgeVersion);
     if (key === lastKey) return;
     lastKey = key;
-    body.replaceChildren(build(s, bridgeMap, bridgeError, onBridgeChanged, scrollToConnect));
+    body.replaceChildren(build(s, bridgeMap, bridgeError, onBridgeChanged, scrollToConnect, latestBridgeVersion));
   };
 
   const refreshBridge = async (btn?: HTMLButtonElement): Promise<void> => {
     if (btn) setLoading(btn, '连接中…');
-    const r = await api<{ ok?: boolean; ends?: EndBrief[] }>('/v1/admin/mcp-hands');
+    const r = await api<{ ok?: boolean; ends?: EndBrief[]; latestBridgeVersion?: string }>('/v1/admin/mcp-hands');
     if (btn) setLoading(btn, null);
     if (!r.ok) {
       bridgeError = r.error || '刷新桥接连接失败';
@@ -543,12 +571,14 @@ export async function renderDevices(host: HTMLElement, opts?: { file?: string; s
       return;
     }
     bridgeError = '';
+    latestBridgeVersion = String(r.data?.latestBridgeVersion || '');
     const next = new Map<string, BridgeState>();
     for (const e of r.data?.ends || []) {
       next.set(e.id, {
         configured: Boolean(e.mcpConfigured),
         status: String(e.mcpStatus || ''),
         remoteOnly: Boolean(e.mcpRemoteOnly),
+        bridgeVersion: String(e.bridgeVersion || ''),
         tsnetMobile: e.tsnetMobile || null,
         probe: e.probe || null,
         autoApply: e.autoApply === true,

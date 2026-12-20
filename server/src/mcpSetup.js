@@ -8,6 +8,7 @@ import { REPO_ROOT, getConfig } from './config.js';
 import { getRegistry } from './store.js';
 import { createLogger, lanAddress } from './util.js';
 import { ensureAgentPorts, ensureAgentToken, findAgentByToken } from './agentTokens.js';
+import { BRIDGE_SETUP_MARKER } from './prompt.js';
 
 const log = createLogger('mcp:setup');
 
@@ -117,7 +118,8 @@ function agentDefaults(agent) {
       installDir: '~/.hermes/sp-bridge',
     };
   }
-  return { skillsDir: '~/sp-bridge/skills', roots: ['~/sp-bridge'], cwd: '~', installDir: '~/sp-bridge' };
+  // 未适配的客户端：不猜系统与家目录，默认目录按 config.json 所在目录相对解析
+  return { skillsDir: './skills', roots: ['.'], cwd: '.', installDir: '' };
 }
 
 function guessAgent(endId, name) {
@@ -222,6 +224,7 @@ async function coreGuide(endIdRaw, opts = {}) {
     execTimeoutMs: 60000,
     cwd: defs.cwd,
     connection: { adapter, configPath: '', command: '' },
+    attachmentPathMap: [],
   };
   const cfg = getConfig();
   const lan = lanAddress();
@@ -247,40 +250,45 @@ async function coreGuide(endIdRaw, opts = {}) {
 
   const installStep =
     agent === 'operit'
-      ? 'Operit 会把它加成本地 MCP 插件并常驻；如果是手动装，把文件放到 /sdcard/Download/Operit/bridge/，在 Operit 的 MCP 页面导入本地插件并部署。'
+      ? '安装位置由 agent 按手机环境自行决定；在 Operit 的 MCP 页面导入本地插件并部署，它会把桥接作为本地 MCP 插件常驻。'
       : agent === 'hermes'
-        ? `${name} 会把文件解压到 ${defs.installDir} 并后台常驻运行；技能目录要先确认：若环境变量 HERMES_HOME 存在，把 config.json 的 skillsDir 改成 $HERMES_HOME/skills（并把该目录加进 roots），否则保持 ~/.hermes/skills。`
-        : `${name} 会把文件解压到 ${defs.installDir} 并后台常驻运行；手动装就在该目录运行 node bridge.mjs --config config.json。`;
+        ? `${name} 的安装位置由 agent 按当前环境决定并后台常驻；技能目录按实际确认：默认 ~/.hermes/skills，环境变量 HERMES_HOME 存在时为 $HERMES_HOME/skills（config.json 的 skillsDir/roots 可按实际调整）。`
+        : `${name} 的安装目录和常驻方式由 agent 按当前环境决定；在解压目录运行 node bridge.mjs --config config.json。`;
 
   let tutorial;
   let prompt;
   if (wave === 'mcp') {
     tutorial = [
-      `确认 ${name} 已经连过代理（能正常和它对话）。`,
+      `确认 ${name} 已经连过代理（能正常和它对话；只接了普通连接也可以先装桥接）。`,
       `第一波只装 MCP 桥接：点「复制给它的提示词」发给 ${name}，或下载桥接压缩包（bridge.mjs + config.json + 说明）。`,
       installStep,
       `桥接跑起来后，连接地址用 ${suggestedUrl}（和代理同一台电脑就用 ${localhostUrl}），令牌已经在压缩包的 config.json 里。`,
       '回到本页点这个 agent 行的「安装桥接…」，看完教程点「好了，已装好桥接」（相当于保存地址并连接）：显示「桥接已连接」就能直接派工具和发技能了。',
       '桥接连上后代理会通过 MCP 只读探测宿主系统与配置可写性，再在设备行里按结果选择推送第二波远程连接助手（不同平台 / 带不带自动改配置）。',
     ];
+    const step2 =
+      agent === 'hermes'
+        ? `2) 先确认 Hermes 实际技能目录：以你所在环境的 HERMES_HOME 为准（存在则为 $HERMES_HOME/skills，否则默认 ~/.hermes/skills）；config.json 里预填的只是参考，有出入就改成实际目录（并把该目录加进 roots）。进入 <安装目录> 运行 node bridge.mjs --config config.json；确认输出出现 listening 后让它继续在后台运行，并配置开机自启（Linux/macOS 用 nohup/systemd，Windows 用计划任务或后台进程）。`
+        : `2) 进入 <安装目录> 运行 node bridge.mjs --config config.json；确认输出出现 listening 后让它继续在后台运行，并配置开机自启（Linux/macOS 用 nohup/systemd，Windows 用计划任务或后台进程）。config.json 里的 skillsDir/roots/cwd 是代理预填的默认值，路径不存在或不符合当前环境时按实际改成可用目录（改后告诉我）。`;
+    const downloadNote = '下载地址是电脑的局域网地址，仅当前设备与电脑在同一局域网时可直接下载';
     prompt =
       agent === 'operit'
         ? [
-            `你是运行在 Operit 中的 agent。请在这台手机上帮用户安装并常驻「秘书阁桥接程序」（第一波：只装本地 MCP 插件，同时对外监听 ${bridgePort} 供秘书阁连接；暂不带远程助手）。`,
-            `1) 建目录 ${defs.installDir}；下载安装包：curl -fsSL "${publicBundleUrl}" -o sp-bridge.zip（失败就让用户从秘书阁管理端下载 zip 并放到手机后告诉你路径），解压到该目录，应得到 bridge.mjs、config.json。`,
-            `2) 在 Operit 的 MCP 页面用“配置导入”加入本地插件并启用/部署：`,
-            JSON.stringify({ mcpServers: { 'sp-bridge': { command: 'node', args: [`${defs.installDir}/bridge.mjs`, '--config', `${defs.installDir}/config.json`, '--stdio'] } } }, null, 2),
-            `3) 确认插件显示运行中；不要改 config.json 的 id/token/skillsDir（除非目录不存在，改后要说明）。${bridgePort} 被占用就改 config.json 的 port。`,
-            `4) 自适配（重要）：你比代理更清楚自身环境，请自行决定本地路径/常驻方式/技能目录，并创建一个配置改写脚本。把 config.json 的 connection 设为 {"adapter":"custom","command":"运行该脚本的命令"}；脚本读取环境变量 SP_BASE_URL、SP_API_KEY、SP_MODEL（另有 SP_CONNECTION_JSON），先备份再改写你自己的模型接口配置，成功退出码 0。代理只按此契约调用，不要求你迁就任何固定格式；完成后重启桥接并简述平台/配置路径/脚本命令。`,
-            `5) 回复用户：桥接已运行、监听地址 http://<手机局域网IP>:<port>/mcp、技能目录 ${defs.skillsDir}；并提醒用户回秘书阁管理端该 agent 行点「安装桥接…」→「好了，已装好桥接」保存桥接地址（否则管理端仍显示未装桥接）。后续管理端会通过 MCP 探测环境并按需推送第二波远程连接助手（tsnetMobile/connection 由代理或你的自适配脚本维护）。`,
+            `在这台设备上（当前客户端：${name}）帮我安装并常驻「秘书阁桥接程序」（第一波：只装本地 MCP 插件，同时对外监听 ${bridgePort} 供秘书阁连接；暂不带远程助手）。`,
+            `1) 选一个当前环境里可写、适合常驻的目录作为安装目录（下称 <安装目录>），建好后下载安装包并解压进去：用当前环境可用的方式下载 "${publicBundleUrl}"（${downloadNote}，例如 curl -fsSL "${publicBundleUrl}" -o sp-bridge.zip；连不上或失败就让我从秘书阁管理端下载 zip 放到设备后告诉你路径），应得到 bridge.mjs、config.json。`,
+            `2) 在 Operit 的 MCP 页面用“配置导入”加入本地插件并启用/部署（把下面 JSON 里的 <安装目录> 换成你实际选的目录）：`,
+            JSON.stringify({ mcpServers: { 'sp-bridge': { command: 'node', args: ['<安装目录>/bridge.mjs', '--config', '<安装目录>/config.json', '--stdio'] } } }, null, 2),
+            `3) 确认插件显示运行中；不要改 config.json 的 id/token/port。config.json 里的 skillsDir/roots/cwd 是代理预填的默认值，如果路径不存在或不符合当前环境，按实际改成可用目录（改后告诉我）。${bridgePort} 被占用就告诉我，不要擅自换端口（管理端按这个端口找桥接）。`,
+            `4) 自适配（重要）：你比代理更清楚当前客户端的环境，自行决定本地路径/常驻方式/技能目录，并创建一个配置改写脚本。把 config.json 的 connection 设为 {"adapter":"custom","command":"运行该脚本的命令"}；脚本读取环境变量 SP_BASE_URL、SP_API_KEY、SP_MODEL（另有 SP_CONNECTION_JSON），先备份再改写当前客户端的模型接口配置，成功退出码 0。若当前客户端把附件写成消息里的本机/虚拟路径（不是随消息带内容的文件块），且该路径在桥接环境不能直接读到，就在 config.json 的 attachmentPathMap 里加前缀映射（[{"from":"客户端报出的路径前缀/","to":"桥接环境实际可读目录/"}]），代理只按这条通用契约读取。代理只按此契约调用，不要求你迁就任何固定格式；完成后重启桥接并简述平台/配置路径/脚本命令。`,
+            `5) 完成后告诉我：桥接已运行、监听地址 http://<设备局域网IP>:<port>/mcp、你实际使用的安装目录与技能目录；并提醒我回秘书阁管理端「Agent 与工具」里 ${name} 那一行点「安装桥接…」→「好了，已装好桥接」保存桥接地址（否则管理端仍显示未装桥接）。后续管理端会通过 MCP 探测环境并按需推送第二波远程连接助手（tsnetMobile/connection 由代理或配置脚本维护）。`,
           ].join('\n')
         : [
-            `你是运行在 ${name} 上的 agent。请在这台机器上帮用户安装并常驻「秘书阁桥接程序」（第一波：只装 MCP server，让秘书阁可以无对话调用本机工具、读写文件、执行命令并接收技能；暂不带远程助手）。`,
-            `1) 下载安装包：curl -fsSL "${publicBundleUrl}" -o sp-bridge.zip（Windows 用 Invoke-WebRequest -Uri "${publicBundleUrl}" -OutFile sp-bridge.zip；下载失败就让用户从秘书阁管理端下载 zip 后告诉你 zip 路径），解压到 ${defs.installDir}，应得到 bridge.mjs、config.json。`,
-            `2) 先确认 Hermes 实际技能目录：如果环境变量 HERMES_HOME 存在，把 config.json 的 skillsDir 改成 $HERMES_HOME/skills（并把该目录加进 roots），否则保持 ~/.hermes/skills；在 ${defs.installDir} 运行 node bridge.mjs --config config.json；确认输出出现 listening 后让它继续在后台运行，并配置开机自启（Linux/macOS 用 nohup/systemd，Windows 用计划任务或后台进程）。`,
-            `3) 不要修改 config.json 的 id/token（除非技能目录按上一步需要调整并说明）；${bridgePort} 端口被占用就改 config.json 的 port。这个 token 就是这个 agent 的专属口令（和普通连接用的是同一个）。`,
-            `4) 自适配（重要）：你比代理更清楚自身环境，请自行决定本地路径/常驻方式/技能目录，并创建一个配置改写脚本。把 config.json 的 connection 设为 {"adapter":"custom","command":"运行该脚本的命令"}；脚本读取环境变量 SP_BASE_URL、SP_API_KEY、SP_MODEL（另有 SP_CONNECTION_JSON），先备份再改写你自己的模型接口配置，成功退出码 0。代理只按此契约调用，不要求你迁就任何固定格式；完成后重启桥接并简述平台/配置路径/脚本命令。`,
-            `5) 回复用户：桥接已运行、监听地址 http://<本机局域网IP>:<port>/mcp、技能目录 ${defs.skillsDir}；并提醒用户回秘书阁管理端该 agent 行点「安装桥接…」→「好了，已装好桥接」保存桥接地址（否则管理端仍显示未装桥接）。后续管理端会通过 MCP 探测环境并按需推送第二波远程连接助手（tsnetMobile/connection 由代理或你的自适配脚本维护）。`,
+            `在这台设备上（当前客户端：${name}）帮我安装并常驻「秘书阁桥接程序」（第一波：只装 MCP server，让秘书阁可以无对话调用本机工具、读写文件、执行命令并接收技能；暂不带远程助手）。`,
+            `1) 选一个当前环境里可写、适合常驻的目录作为安装目录（下称 <安装目录>），建好后下载安装包并解压进去：用当前环境可用的方式下载 "${publicBundleUrl}"（${downloadNote}，例如 curl -fsSL "${publicBundleUrl}" -o sp-bridge.zip，Windows 可用 Invoke-WebRequest -Uri "${publicBundleUrl}" -OutFile sp-bridge.zip；连不上或失败就让我从秘书阁管理端下载 zip 后告诉你 zip 路径），应得到 bridge.mjs、config.json。`,
+            step2,
+            `3) 不要修改 config.json 的 id/token/port；${bridgePort} 端口被占用就告诉我，不要擅自换端口（管理端按这个端口找桥接）。这个 token 就是当前客户端的专属口令（和普通连接用的是同一个）。`,
+            `4) 自适配（重要）：你比代理更清楚当前客户端的环境，自行决定本地路径/常驻方式/技能目录，并创建一个配置改写脚本。把 config.json 的 connection 设为 {"adapter":"custom","command":"运行该脚本的命令"}；脚本读取环境变量 SP_BASE_URL、SP_API_KEY、SP_MODEL（另有 SP_CONNECTION_JSON），先备份再改写当前客户端的模型接口配置，成功退出码 0。若当前客户端把附件写成消息里的本机/虚拟路径（不是随消息带内容的文件块），且该路径在桥接环境不能直接读到，就在 config.json 的 attachmentPathMap 里加前缀映射（[{"from":"客户端报出的路径前缀/","to":"桥接环境实际可读目录/"}]），代理只按这条通用契约读取。代理只按此契约调用，不要求你迁就任何固定格式；完成后重启桥接并简述平台/配置路径/脚本命令。`,
+            `5) 完成后告诉我：桥接已运行、监听地址 http://<本机局域网IP>:<port>/mcp、你实际使用的安装目录与技能目录；并提醒我回秘书阁管理端「Agent 与工具」里 ${name} 那一行点「安装桥接…」→「好了，已装好桥接」保存桥接地址（否则管理端仍显示未装桥接）。后续管理端会通过 MCP 探测环境并按需推送第二波远程连接助手（tsnetMobile/connection 由代理或配置脚本维护）。`,
           ].join('\n');
   } else {
     const helperNotes = [];
@@ -309,11 +317,11 @@ async function coreGuide(endIdRaw, opts = {}) {
         : '此版本不带自动改配置；需要切模型地址时交给 agent 的自适配脚本或手动填写。',
     ];
     prompt = [
-      `你是运行在 ${name} 上的 agent。这是秘书阁「第二波远程连接助手」更新包（${platform} · ${writeConfig ? '带自动改配置' : '仅隧道'}）。`,
-      `1) 如果已经有桥接目录 ${defs.installDir}，把本包解压覆盖进去，应包含更新后的 config.json、${bundleName} 和 README.txt；保留原 skillsDir/roots/token 不要改。`,
+      `这是秘书阁「第二波远程连接助手」更新包（当前客户端：${name}；${platform} · ${writeConfig ? '带自动改配置' : '仅隧道'}）。`,
+      `1) 把本包解压覆盖进现有桥接目录（不知道在哪就用 config.json 的 cwd/skillsDir 或之前安装时告诉我的路径），覆盖后应包含更新后的 config.json、${bundleName} 和 README.txt；保留原 skillsDir/roots/token 不要改。`,
       '2) 重启该桥接插件/进程；若代理端已走 install_remote_helper 推送，则无需手工解压/重启。',
       ...helperNotes,
-      `3) 完成后回复用户：第二波助手已部署，桥接状态、平台 ${platform}、适配器 ${adapter || '无'}。`,
+      `3) 完成后告诉我：第二波助手已部署、桥接状态、平台 ${platform}、适配器 ${adapter || '无'}。`,
     ].join('\n');
   }
   return {
@@ -333,7 +341,7 @@ async function coreGuide(endIdRaw, opts = {}) {
     localhostUrl,
     publicBundleUrl,
     tutorial,
-    prompt,
+    prompt: `${BRIDGE_SETUP_MARKER}\n${prompt}`,
   };
 }
 

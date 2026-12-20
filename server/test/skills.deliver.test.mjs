@@ -54,13 +54,13 @@ test('skill 书架与传送：管理端排传送 → 端领取清单/文件 → 
   await loadTempConfig(dataDir);
   const { ensureSkeleton } = await import('../src/consciousness/bootstrap.js');
   await ensureSkeleton();
-  const cstore = await import('../src/consciousness/store.js');
+  const { shelfRoot } = await import('../src/skills/shelf.js');
   const registryStore = await import('../src/store.js');
   const { skillsRoutes } = await import('../src/routes/skills.js');
   const { endRoutes } = await import('../src/routes/end.js');
 
   // 往书架放一个技能（模拟迁移导入后的状态）
-  const skillDir = path.join(cstore.consciousnessRoot(), 'skills', '测试技能');
+  const skillDir = path.join(shelfRoot(), '测试技能');
   await fs.mkdir(path.join(skillDir, 'scripts'), { recursive: true });
   await fs.writeFile(path.join(skillDir, 'SKILL.md'), '---\nname: 测试技能\ndescription: 这是测试技能的中文描述\n---\n# 测试\n');
   await fs.writeFile(path.join(skillDir, 'scripts', 'a.sh'), 'echo hi\n');
@@ -231,7 +231,7 @@ test('skill 书架手动导入 zip：要求 SKILL.md、去敏感/垃圾、同名
   await loadTempConfig(dataDir);
   const { ensureSkeleton } = await import('../src/consciousness/bootstrap.js');
   await ensureSkeleton();
-  const cstore = await import('../src/consciousness/store.js');
+  const { shelfRoot } = await import('../src/skills/shelf.js');
   const { skillsRoutes } = await import('../src/routes/skills.js');
   const { buildZip } = await import('../src/skills/zip.js');
 
@@ -252,7 +252,7 @@ test('skill 书架手动导入 zip：要求 SKILL.md、去敏感/垃圾、同名
   assert.equal(res.body.ok, true);
   assert.equal(res.body.name, '导入技能');
   assert.equal(res.body.files, 2, '.env 与 node_modules 应跳过');
-  const zipPath = path.join(cstore.consciousnessRoot(), 'skills', '导入技能.zip');
+  const zipPath = path.join(shelfRoot(), '导入技能.zip');
   assert.ok(await fs.stat(zipPath).then((st) => st.isFile()), '导入后书架保存为 zip');
 
   res = fakeRes();

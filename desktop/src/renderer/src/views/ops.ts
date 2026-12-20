@@ -12,8 +12,6 @@ import {
   setLoading,
   skeleton,
   statusBox,
-  table,
-  td,
   toast,
 } from '../ui.js';
 import { renderTidyPolicyCard } from '../tidyPolicy.js';
@@ -238,16 +236,16 @@ export async function renderOps(host: HTMLElement): Promise<void> {
               : `最近一次巡检：${checks.length} 项全部通过。`,
           ),
         );
-        healthBody.appendChild(
-          table(
-            ['检查项', '结果', '明细'],
-            checks.map((c) => [
-              td(c.name),
-              td(c.ok ? pill('通过', 'ok') : pill('有问题', 'err')),
-              td(c.detail || '—'),
-            ]),
-          ),
-        );
+        const list = el('div', { class: 'health-checks' });
+        for (const c of checks) {
+          const item = el('div', { class: `health-check ${c.ok ? 'ok' : 'err'}` });
+          const top = el('div', { class: 'health-check-top' });
+          top.append(el('span', { class: 'health-check-name' }, esc(c.name)), pill(c.ok ? '通过' : '有问题', c.ok ? 'ok' : 'err'));
+          item.append(top);
+          item.append(el('div', { class: 'health-check-detail' }, esc(c.detail || '—')));
+          list.append(item);
+        }
+        healthBody.appendChild(list);
         if (content) {
           const adv = advanced('看报告原文');
           adv.root.style.marginTop = '10px';

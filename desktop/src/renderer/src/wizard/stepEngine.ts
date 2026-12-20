@@ -61,7 +61,7 @@ function logicPlan(prov: string, data: ConsciousnessData): { groups: Array<{ tit
         {
           title: '仍由本地负责',
           items: [
-            { when: '始终', title: '核心文档与知识库', desc: '人格、身份、用户画像等核心文档和知识库仍留在本地，可在管理台「它是谁」里随时查看和编辑。' },
+            { when: '始终', title: '核心文档与知识库', desc: '人格、身份、用户画像等核心文档和知识库仍留在本地，可在管理台「核心文档」里随时查看和编辑。' },
             { when: '随时', title: '换回内置', desc: '想用整套内置引擎时，在管理台「夜间回路与健康」里更换引擎即可。' },
           ],
         },
@@ -101,7 +101,7 @@ function logicPlan(prov: string, data: ConsciousnessData): { groups: Array<{ tit
       },
     ],
     footnotes: [
-      `每 ${backupEveryDays} 天自动备份一次状态库与意识数据到 data/backups，保留最近 ${backupKeep} 份。`,
+      `每 ${backupEveryDays} 天自动备份一次状态库与意识数据到数据目录的 backups/，保留最近 ${backupKeep} 份。`,
       catchUp ? '错过时间点也会补：当天稍后启动时按顺序补跑（补跑已开启）。' : '错过时间点不会补跑：需要那个时间点代理正开着（补跑已关闭）。',
     ],
   };

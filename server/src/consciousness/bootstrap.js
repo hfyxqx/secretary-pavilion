@@ -1,4 +1,5 @@
 import path from 'node:path';
+import { promises as fs } from 'node:fs';
 import { getConfig } from '../config.js';
 import { atomicWrite, createLogger, ensureDir, readFileIfExists } from '../util.js';
 import * as identity from '../identity.js';
@@ -10,10 +11,10 @@ import * as vaultAdapters from '../vaultAdapters/index.js';
 
 const log = createLogger('bootstrap');
 
-const KB_RULES = {
+export const KB_RULES = {
   '00-规则/_index.md': `# 知识库规则总目（权威层）
 
-> 版本 v1 · 2026-12-11 · 本层由人维护；代理只读，不写入。
+> 版本 v2 · 2026-12-20 · 本层由人维护；代理只读，不写入。
 
 加载顺序：本文件 → 权限 → 触发 → 命名 → 分区规则 → synthesis-rules → retention。
 
@@ -31,10 +32,13 @@ const KB_RULES = {
 | 位置 | 写入方 | 方式 |
 |---|---|---|
 | 20-对话/ | 代理（唯一网关 kbGateway） | 会话归档导出，自动 |
-| 45-派生/Synthesis/ | 代理主题派生任务 | 自动，每轮限 2 页 |
-| 10-素材/ 30-背景/ 40-知识/ 50-文献 | 人（Obsidian / 编辑器） | 手工沉淀；代理不直写 |
+| 50-派生/Synthesis/ | 代理主题派生任务 | 自动，每轮限 2 页 |
+| 10-素材/技能书架/ | 管理端 | 技能 zip 导入/删除，自动（删除前备份） |
+| 40-知识/html知识点/ | 代理（聊天入口拦截） | 单发 .html 附件自动入库，同名覆盖前备份 |
+| 40-知识/智能体学习/ | 代理 / 人 | 学习记录笔记，手工或经确认写入 |
+| 10-素材/ 30-背景/ 40-知识/ 60-文献（其余位置） | 人（Obsidian / 编辑器） | 手工沉淀；代理不直写 |
 | 00-规则/ | 人 | 规则变更唯一入口 |
-| 90-系统/ | 脚本 | 注册表/事件/日志/健康，可全量重建 |
+| 70-系统/ | 脚本 | 注册表/事件/日志/健康，可全量重建 |
 
 代理对非授权位置只读。删除、移动、重命名需明确同意；会话删除先压缩进归档（可恢复），文件删除走回收站。
 跨区（桌面、其他盘）写入需一次性授权。
@@ -49,6 +53,7 @@ const KB_RULES = {
 | 归档会话缺 md 且从未导出 | 补漏导出 |
 | md 只剩 frontmatter | 删除（prune） |
 | 索引块指向已删会话 | 去尸 + 清孤儿向量 |
+| 客户端单发 .html 附件（无文字） | 不入会话、不调模型；存入 40-知识/html知识点/（同名先备份） |
 | 每日 23:15 | 知识库六步维护 + 结构 lint（只报告） |
 | 每日 08:30 | 健康巡检（只读，仅出报告） |
 | 每周日 22:00 | 画像回顾（USER.md 候选） |
@@ -59,11 +64,16 @@ const KB_RULES = {
 ## 20-对话 会话导出
 - 文件名：YYYY-MM-DD-<会话id前8位>.md；日期是**导出日**，不是会话开始日；扁平存放，不建子目录。
 - frontmatter 必填：uid、type: conversation、source: session、title、created、session_id、archived: true、exported_at。
-- 正文首行：> 原始存档：代理会话 SQLite（完整原文，未加工）。
+- 正文首行：> 已整理：只保留用户消息与智能体正式回复（不含工具调用与原始数据）。
+- 只保留用户消息和智能体正式回复；工具调用/工具结果、系统提醒、思考过程不入库；历史 JSON 包裹消息自动解包。
 - 每条消息用 "## 🧑 用户 *(ISO 时间)*" 或 "## 🌙 智能体 *(ISO 时间)*"，消息之间用 --- 分隔。
 
-## 45-派生 派生页
+## 50-派生 派生页
 - 路径：Synthesis/<主题>.md；frontmatter：uid、type: derived、source: derived、sources（逗号分隔的源 uid）、needs_review。
+
+## 40-知识/html知识点 自动入库
+- 文件名取 HTML 的 <title>（清洗非法字符）；没有 title 用附件原名；再没有用时间戳；扩展名 .html。
+- 同名覆盖，覆盖前旧版备份到 40-知识/html知识点/.backups/。
 
 ## 通用约束
 - 经网关写入的 md 必带 uid；注册表以文件内 uid 为准，不一致时按文件校正。
@@ -74,17 +84,17 @@ const KB_RULES = {
 | 分区 | 放什么 | 自动生成 | 谁维护 | 边界 |
 |---|---|---|---|---|
 | 00-规则 | agent 必读的规矩 | 否 | 人 | 权威规则唯一处；分区 README 只做指针 |
-| 10-素材 | 外部投递入口，先落这里再归置 | 否 | 人投放，人工确认后转正 | 未归置的原始素材；不自动清理 |
+| 10-素材 | 外部投递入口，先落这里再归置；技能书架/ 放 Skill 书架的 zip 技能包与元数据 | 否 | 人投放，人工确认后转正；技能书架/ 由管理端维护 | 未归置的原始素材；技能书架/ 不自动清理 |
 | 20-对话 | 已归档会话的全量 md，扁平存放 | 是 | 代理会话整理 | 只放已归档；主会话/保护端不导出；不存 jsonl |
 | 30-背景 | 关于「人」的档案（理解用户、他人、关系网） | 否 | 人 / 周日画像回顾 | 学习笔记先进 Inbox/，审后转正 |
-| 40-知识 | 学科知识，成篇笔记 | 否 | 人 / 人工确认后的代理提炼 | 成篇、可独立阅读；碎片放 45-派生 |
-| 45-派生 | 跨素材综合出的结论页，分子目录 | 是 | 代理主题派生 + 人工审 | Synthesis/ 跨素材；Memory/ 对话沉淀（预留） |
-| 50-文献 | 论文提炼，概念层解析 | 否 | 人 / 代理提炼后人工确认 | 外部文献的二次加工，不搬原文 |
-| 90-系统 | 注册表/事件/日志/健康/报告/空 Vectors | 是 | 脚本 | 一切可重建，永不作唯一数据源 |
+| 40-知识 | 学科知识，成篇笔记；智能体学习/ 放用户让智能体学习后记录的知识；html知识点/ 放 HTML 教学文件 | 否 | 人 / 人工确认后的代理提炼；智能体学习/ 由智能体记录；html知识点/ 由代理自动入库 | 成篇、可独立阅读；碎片放 50-派生 |
+| 50-派生 | 跨素材综合出的结论页，分子目录 | 是 | 代理主题派生 + 人工审 | Synthesis/ 跨素材；Memory/ 对话沉淀（预留） |
+| 60-文献 | 论文提炼，概念层解析 | 否 | 人 / 代理提炼后人工确认 | 外部文献的二次加工，不搬原文 |
+| 70-系统 | 注册表/事件/日志/健康/报告/空 Vectors | 是 | 脚本 | 一切可重建，永不作唯一数据源 |
 
-一句话原则：会自动生长的目录（20、45、90）和需要人判断的目录（00、10、30、40、50）分开；前者删了能重建，后者是判断后的沉淀。
+一句话原则：会自动生长的目录（20、50、70）和需要人判断的目录（00、10、30、40、60）分开；前者删了能重建，后者是判断后的沉淀。
 `,
-  '00-规则/synthesis-rules.md': `# 派生层（45-派生）建页门槛
+  '00-规则/synthesis-rules.md': `# 派生层（50-派生）建页门槛
 
 1. 每页至少 2 个来源；sources 填源文件 uid，逗号分隔；来源不可解析则不建页。
 2. 每轮最多 2 页（配置 knowledge.themesPerRun 控制）。
@@ -97,11 +107,11 @@ const KB_RULES = {
 | 内容 | 保留 |
 |---|---|
 | 20-对话 | 全量，不衰减 |
-| 90-系统/Events | 长期保留，可重放 |
-| 90-系统/Logs/components 与 llm | 滚动 90 天 |
-| 90-系统/Logs/failed | 处理后清理 |
-| 90-系统/Health | 滚动 180 天 |
-| 90-系统/reports | 每轮一份，保留 |
+| 70-系统/Events | 长期保留，可重放 |
+| 70-系统/Logs/components 与 llm | 滚动 90 天 |
+| 70-系统/Logs/failed | 处理后清理 |
+| 70-系统/Health | 滚动 180 天 |
+| 70-系统/reports | 每轮一份，保留 |
 | 向量索引（SQLite memory_index_*） | 派生物，可全量重建 |
 | data/backups | 每 3 天全量，保留 5 份 |
 
@@ -114,8 +124,8 @@ const KB_RULES = {
 - 永不处理：pinned、main 会话、保护键；cron/subagent 只归档不删。
 `,
   '10-素材/README.md': `# 10-素材
-- 放什么：外部投递入口，文件先落这里再归置
-- 谁能写：人投放；归置经人工确认
+- 放什么：外部投递入口，文件先落这里再归置；技能书架/ 放 Skill 书架的 zip 技能包与元数据
+- 谁能写：人投放（归置经人工确认）；技能书架/ 由管理端导入/删除
 - 完整规则：见 00-规则/分区规则.md
 - 关联：00-规则/权限.md
 `,
@@ -132,24 +142,24 @@ const KB_RULES = {
 - 关联：00-规则/触发.md（画像回顾）
 `,
   '40-知识/README.md': `# 40-知识
-- 放什么：学科知识，成篇笔记
-- 谁能写：人；代理提炼稿经人工确认后转入
+- 放什么：学科知识，成篇笔记；智能体学习/ 放用户让智能体学习后记录的知识；html知识点/ 放 HTML 教学文件（聊天里单发 .html 附件自动入库）
+- 谁能写：人；代理提炼稿经人工确认后转入；智能体学习/ 可由智能体记录；html知识点/ 由代理自动写入
 - 完整规则：见 00-规则/分区规则.md
-- 关联：00-规则/synthesis-rules.md（碎片综合到 45-派生）
+- 关联：00-规则/synthesis-rules.md（碎片综合到 50-派生）
 `,
-  '45-派生/README.md': `# 45-派生
+  '50-派生/README.md': `# 50-派生
 - 放什么：跨素材综合出的结论页（Synthesis/）与对话沉淀（Memory/）
 - 谁能写：代理主题派生任务；人工可审改
 - 完整规则：见 00-规则/synthesis-rules.md
 - 关联：00-规则/命名.md（sources 用源 uid）
 `,
-  '50-文献/README.md': `# 50-文献
+  '60-文献/README.md': `# 60-文献
 - 放什么：论文提炼，概念层解析
 - 谁能写：人 / 代理提炼后人工确认
 - 完整规则：见 00-规则/分区规则.md
 - 关联：00-规则/synthesis-rules.md
 `,
-  '90-系统/README.md': `# 90-系统
+  '70-系统/README.md': `# 70-系统
 - 放什么：Registry / Events / Logs / Health / reports / Vectors（空目录）
 - 谁能写：脚本自动；人工只读
 - 完整规则：见 00-规则/分区规则.md
@@ -161,6 +171,99 @@ async function ensureFile(file, content) {
   if ((await readFileIfExists(file)) !== null) return false;
   await atomicWrite(file, content);
   return true;
+}
+
+const LAYER_RENAME_ORDER = [
+  ['50-文献', '60-文献'],
+  ['45-派生', '50-派生'],
+  ['90-系统', '70-系统'],
+];
+const LEGACY_LAYER_NAME_RE = /(45-派生|50-文献|90-系统)/g;
+const LAYER_NAME_MAP = { '45-派生': '50-派生', '50-文献': '60-文献', '90-系统': '70-系统' };
+
+function rewriteLegacyLayerNames(text) {
+  return String(text ?? '').replace(LEGACY_LAYER_NAME_RE, (m) => LAYER_NAME_MAP[m]);
+}
+
+/**
+ * 旧版一级目录编号迁移（幂等）：45-派生→50-派生、50-文献→60-文献、90-系统→70-系统，
+ * 并同步规则/README、注册表路径与 Obsidian 附件目录配置里的层名。
+ */
+export async function migrateLegacyVaultLayout(vaultDir) {
+  const renamed = [];
+  for (const [from, to] of LAYER_RENAME_ORDER) {
+    const src = path.join(vaultDir, from);
+    const dst = path.join(vaultDir, to);
+    const srcOk = await fs.stat(src).then((st) => st.isDirectory()).catch(() => false);
+    if (!srcOk) continue;
+    const dstOk = await fs.stat(dst).then(() => true).catch(() => false);
+    if (dstOk) continue;
+    try {
+      await fs.rename(src, dst);
+    } catch {
+      await fs.cp(src, dst, { recursive: true });
+      await fs.rm(src, { recursive: true, force: true });
+    }
+    renamed.push(`${from}→${to}`);
+  }
+  const touched = [];
+  const rewriteFile = async (rel, fn) => {
+    const full = path.join(vaultDir, rel);
+    const text = await readFileIfExists(full).catch(() => null);
+    if (text === null) return;
+    const next = fn(text);
+    if (next === null || next === text) return;
+    await atomicWrite(full, next);
+    touched.push(rel.replace(/\\/g, '/'));
+  };
+  const ruleDir = path.join(vaultDir, '00-规则');
+  const ruleFiles = await fs.readdir(ruleDir).catch(() => []);
+  for (const name of ruleFiles) {
+    if (name.toLowerCase().endsWith('.md')) await rewriteFile(path.join('00-规则', name), rewriteLegacyLayerNames);
+  }
+  for (const layer of store.KB_LAYERS) {
+    await rewriteFile(path.join(layer, 'README.md'), rewriteLegacyLayerNames);
+  }
+  await rewriteFile(path.join('70-系统', 'Registry', 'objects.jsonl'), (text) => {
+    let changed = false;
+    const lines = text.split(/\r?\n/).map((line) => {
+      if (!line.trim()) return line;
+      try {
+        const obj = JSON.parse(line);
+        if (obj && typeof obj.path === 'string') {
+          const next = rewriteLegacyLayerNames(obj.path);
+          if (next !== obj.path) {
+            obj.path = next;
+            changed = true;
+            return JSON.stringify(obj);
+          }
+        }
+      } catch {
+        // 坏行原样保留
+      }
+      return line;
+    });
+    return changed ? `${lines.join('\n')}${text.endsWith('\n') ? '\n' : ''}` : null;
+  });
+  await rewriteFile(path.join('.obsidian', 'app.json'), (text) => {
+    try {
+      const cfg = JSON.parse(text);
+      if (cfg && typeof cfg.attachmentFolderPath === 'string') {
+        const next = rewriteLegacyLayerNames(cfg.attachmentFolderPath);
+        if (next !== cfg.attachmentFolderPath) {
+          cfg.attachmentFolderPath = next;
+          return `${JSON.stringify(cfg, null, 2)}\n`;
+        }
+      }
+    } catch {
+      // ignore
+    }
+    return null;
+  });
+  if (renamed.length || touched.length) {
+    log.info(`知识库目录编号迁移：${renamed.join('、') || '无重命名'}；同步引用 ${touched.length} 处`);
+  }
+  return { renamed, touched };
 }
 
 export async function ensureSkeleton() {
@@ -175,7 +278,6 @@ export async function ensureSkeleton() {
     'memory/dreaming/deep',
     '.dreams/session-corpus',
     'projects',
-    'skills',
     'tools',
     'notes',
     'cron',
@@ -189,12 +291,16 @@ export async function ensureSkeleton() {
 
   const vaultDir = store.vaultRoot();
   await ensureDir(vaultDir);
+  await migrateLegacyVaultLayout(vaultDir);
   for (const layer of store.KB_LAYERS) await ensureDir(path.join(vaultDir, layer));
-  // 分区子目录（清单：30 的 Inbox、45 的 Synthesis/Memory）
+  // 分区子目录（30 的 Inbox、50 的 Synthesis/Memory，以及技能书架 / 智能体学习 / html知识点）
   await ensureDir(path.join(vaultDir, '30-背景', 'Inbox'));
-  await ensureDir(path.join(vaultDir, '45-派生', 'Synthesis'));
-  await ensureDir(path.join(vaultDir, '45-派生', 'Memory'));
-  const systemDir = path.join(vaultDir, '90-系统');
+  await ensureDir(path.join(vaultDir, '50-派生', 'Synthesis'));
+  await ensureDir(path.join(vaultDir, '50-派生', 'Memory'));
+  await ensureDir(path.join(vaultDir, '10-素材', '技能书架'));
+  await ensureDir(path.join(vaultDir, '40-知识', '智能体学习'));
+  await ensureDir(path.join(vaultDir, '40-知识', 'html知识点'));
+  const systemDir = path.join(vaultDir, '70-系统');
   const systemSubdirs = ['Registry', 'Events', 'Health', 'Logs/components', 'Logs/llm', 'Logs/failed', 'Vectors', 'reports'];
   for (const sub of systemSubdirs) await ensureDir(path.join(systemDir, sub));
   for (const [rel, content] of Object.entries(KB_RULES)) {
@@ -211,6 +317,12 @@ export async function ensureSkeleton() {
     await vec.init(Number(getConfig().consciousness?.embedding?.dims) || 1024);
     // 向量扩展缺失时后台自动准备（不阻塞启动；失败 24h 内不重试，期间继续内置余弦回退）
     void ensureVectorExtension().catch(() => {});
+  }
+  if (dbState.ready) {
+    // 旧版会话导出照抄了 SQLite 原文；启动时幂等重写为「只保留用户消息与智能体正式回复」
+    void import('./kbGateway.js')
+      .then((gw) => gw.rebuildConversationExports())
+      .catch((e) => log.warn('会话导出整理失败（不影响启动）:', e.message));
   }
   log.info(
     `意识骨架就绪 root=${root} vault=${vaultDir} db=${dbState.ready ? `ready(${vec.vectorBackend()})` : `unavailable(${dbState.reason})`}`,
