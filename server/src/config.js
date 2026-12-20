@@ -72,7 +72,7 @@ export const DEFAULTS = {
       // legacy：按体量与闲置分档整理；allowDelete=false 时删除档改为归档
       // off：不自动处理会话
       policy: 'assistant',
-      closeIdleHours: 6,
+      closeIdleHours: 12,
       longLivedMinDays: 3,
       longIdleDays: 7,
       cronIdleHours: 2,

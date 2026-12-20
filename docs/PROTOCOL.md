@@ -177,7 +177,7 @@
 | `apply_connection` | 把当前 agent 的模型接口写为该桥接本机通道（`http://127.0.0.1:<tsnetMobile.localPort>/v1` + 专属口令；`adapter=hermes` 改 `config.yaml` 的 model 段并备份；`adapter=custom` 执行 `connection.command`，通过环境变量 `SP_BASE_URL`/`SP_API_KEY`/`SP_MODEL`/`SP_CONNECTION_JSON` 交由 agent 自备脚本改写；返回不含口令） |
 | `install_remote_helper` | `{url, remoteHost, remotePort?, localPort?, hostname?, adapter?}`：从代理下载对应平台 `tsnet-mobile`，落盘更新/持久化 `config.json`（`tsnetMobile.enabled=true`、`connection.adapter`），启动托管并返回二进制大小/状态 |
 
-> 桥接 1.1.0 起提供隐藏只读工具 `fs_read_attachment`（不列入 `tools/list`、不暴露给模型）：仅代理的单发 .html 附件入库拦截使用，按占位描述里的 `path + size`（有 `sha256` 则一并校验）读取文件。代理对占位描述只做与客户端无关的**结构识别**（OpenAI 兼容 file/input_file/document part；或整条消息只是一段/多段 XML 元素或方括号描述块，含 filename/path/size/sha256）。若客户端报出的是虚拟/应用私有路径，由桥接配置 `attachmentPathMap`（`[{from,to}]` 路径前缀映射，agent 安装时按自身环境填写）在桥接侧转成实际路径；旧桥接无此工具时代理退回 `fs_read` / `exec` 分块读取。
+> 桥接 1.2.1 起提供隐藏只读工具 `fs_read_attachment`（1.1.0 起已有该工具，1.2.1 起支持 `attachmentPathMap` 路径映射）（不列入 `tools/list`、不暴露给模型）：仅代理的单发 .html 附件入库拦截使用，按占位描述里的 `path + size`（有 `sha256` 则一并校验）读取文件。代理对占位描述只做与客户端无关的**结构识别**（OpenAI 兼容 file/input_file/document part；或整条消息只是一段/多段 XML 元素或方括号描述块，含 filename/path/size/sha256）。若客户端报出的是虚拟/应用私有路径，由桥接配置 `attachmentPathMap`（`[{from,to}]` 路径前缀映射，agent 安装时按自身环境填写）在桥接侧转成实际路径；旧桥接无此工具时代理退回 `fs_read` / `exec` 分块读取。
 
 `tsnetMobile` 配置：`{ enabled, binary, hostname, remoteHost, remotePort, localHost, localPort, stateDir, authKey }`（相对路径按 config.json 所在目录解析；默认关闭）。**两波安装**：第一波 `/v1/mcp-bridge/bundle` / `sp-bridge-*.zip` 只含 `bridge.mjs + config.json + README.txt`（`tsnetMobile.enabled=false`、`connection.adapter=''`）；连上后 `GET /v1/admin/mcp-hands` 会刷新 `/health` 并调 `probe_environment` 存 `probe`，管理端agent 行显示目标平台并可「推送远程助手」：`POST /v1/admin/mcp-hands/push-helper {endId, writeConfig}` 按探测的 `platformKey`/`recommendedAdapter` 选择变体，经 MCP `install_remote_helper` 让桥接从 `/v1/mcp-bridge/helper?end=&token=&platform=` 下载助手，更新并持久化 `config.json` 后启动；也可下载 `/v1/admin/mcp-hands/helper-bundle?endId=&platform=&writeConfig=&adapter=` 更新包覆盖安装。平台映射：linux-arm64、linux-x64、win32-x64、darwin-arm64、darwin-x64（`npm run build:tsnet-mobile:all` 或 `scripts/build-tsnet.js --target=<平台>` 构建）；带自动改配置版写入 `connection.adapter`（Hermes），仅隧道版留空。每个 agent 的桥接端口与 `tsnetMobile.localPort` 由 `agentTokens#ensureAgentPorts` 独立分配（首个 8765/18787，之后顺延），同设备多 agent 不共用助手/端口。启用后桥接托管手机侧 `tsnet-mobile` 子进程（`TSNET_MODE=client`，本机 `localHost:localPort` → 经 tailnet 拨号电脑端 `remoteHost:remotePort`；`TSNET_EXIT_ON_STDIN_EOF=1` 防孤儿），崩溃退避重启；本机端口已有同助手监听时 `reused` 复用、释放后接管。`/v1/admin/mcp-hands` 返回的 `ends[].tsnetMobile`、`ends[].probe` 供管理端显示与打开首次 `AUTH_URL`。`POST /v1/admin/mcp-hands/probe {endId}` 可手动重新探测。
 
@@ -255,7 +255,7 @@
 | `POST /v1/admin/sessions/cleanup` | 清理聊天记录 `{keyword?, keepPinned?, dryRun?}`：按关键词（匹配首句/标题/会话 ID，留空=全部）匹配会话，`dryRun:true` 预览；执行时先整库备份到 `data/backups/session-cleanup-*`，再同步删除 SQLite（事件/节点/归档/索引状态/检索索引）、`data/sessions` JSON、知识库 `20-对话` 导出 md 与注册表登记 |
 | `GET /v1/admin/recycle-bin` | 回收站：列出 `data/backups` 下的删除备份（排除日期命名的常规全量备份）、大小、会话/文件数、过期时间与当前保留天数 `recycleBin.retentionDays`（0=不自动删） |
 | `PUT /v1/admin/recycle-bin/settings` | 设置自动彻底删除天数 `{retentionDays: 0-3650}`，保存后立即清理已过期备份 |
-| `POST /v1/admin/recycle-bin/restore` | 从删除备份还原 `{name}`：聊天清理备份还原会话 JSON、`20-对话` 导出、SQLite 事件/节点/归档并同步注册表与索引；对话导出整理备份还原缺失的导出 md |
+| `POST /v1/admin/recycle-bin/restore` | 从删除备份还原 `{name}`：聊天清理/单条删除备份还原会话 JSON、`20-对话` 导出、SQLite 事件/节点/归档并同步注册表与索引；对话导出整理备份还原缺失的导出 md |
 | `POST /v1/admin/recycle-bin/purge` | 彻底删除一份回收站备份 `{name}`（不可恢复；常规全量备份拒绝删除） |
 | `POST /v1/admin/memory/remember` | 手动写入长期记忆（统一写入规则） |
 | `POST /v1/admin/consciousness/rebuild-index` | 重建记忆分块索引（增量；`{full:true}` 全量） |
@@ -286,7 +286,7 @@
 
 ## 6. 意识机制、系统提示词与核心文档
 
-**数据层（A）**：`transcript_events` 只追加（`{"type":"user"|"assistant","content"}`）；`session_nodes` 记录逻辑会话（归档/固定/闲置）；`session_transcript_archives`（zstd+sha256，reason=deleted|archived）与 `session_transcript_cold_archives`（大会话分片）承载归档；`session_transcript_index_state` 支撑增量索引。删除 = 压档后移除事件（可恢复）；归档 ≠ 删除；cron/subagent 会话只归档不删。
+**数据层（A）**：`transcript_events` 只追加（`{"type":"user"|"assistant","content"}`）；`session_nodes` 记录逻辑会话（归档/固定/闲置）；`session_transcript_archives`（zstd+sha256，reason=deleted|archived）与 `session_transcript_cold_archives`（大会话分片）承载归档；`session_transcript_index_state` 支撑增量索引。管理端单条删除先备份进回收站（`data/backups/session-delete-*`，可还原）再同步移除 SQLite 事件/节点/归档/索引、会话 JSON 与知识库导出，不写入会话归档；归档单独走归档表可恢复；归档 ≠ 删除；cron/subagent 会话只归档不删。
 
 **注入层（B）**：意识根 `data/consciousness/` 的四份核心文档（`SOUL/AGENTS/USER/MEMORY`）按固定顺序**每轮无条件注入**；只读内置基线 `BASELINE_PROMPT` 并入 `AGENTS.md` 注入块，不落可编辑文件。默认不做每文件截断；`consciousness.injectionLimits` 可 opt-in 配置每文件 token 上限，未配置时仅在上限总量超过 `coreTokenBudget` 时告警。`tools.md` 按当前手筛选注入，`getSystemPrompt()` 优先返回它（有内容时旧 `unified.md` 仅作回退且 `unify` 不覆盖；`promptInfo.source='tools'`），返回前附加注入说明：这是客户端软件的工具/格式约定参考，其中“你是某 Agent/软件/模型”等身份描述不覆盖 SOUL 与基线人格。当前手信息块（`currentHandBlock`）明确：当前手那一节已注入通常无需重读，查其他分节优先 `proxy__core_read` 的 `section`，整篇分页严格沿 `nextOffset`（可同轮并发相邻多段）；其他手授权只对用户本轮明确点名有效；随请求 `tools` 下发的本地工具走原生 `tool_calls`，未下发的本地提示词工具才走正文 XML。统一提示词仅承载各端“手/环境”（meta v3）。MEMORY/USER 唯一写入口遵守五条硬约束：一条一事、不写推导、写入前查重、超上限淘汰最旧、核心文件不加日期。
 
@@ -296,7 +296,7 @@
 
 **知识库与双向维护（E）**：唯一写入网关（uid → 校验 → 落盘 → 注册表 `70-系统/Registry` → 事件 `70-系统/Events`）；`00-规则/` 为权威规则层（7 个文件，bootstrap 播种），各分区 README 仅四行指针（两者不入索引/注册表/lint）；20-对话 按规则导出（导出日命名、`archived: true` frontmatter、`🧑/🌙` 正文）；50-派生分 `Synthesis/` 与 `Memory/`，派生页需 ≥2 个可解析源 uid。每日维护链：事件消费 → 补漏 → 双向对齐（外部删 `20-对话` md → 会话压档后从原文移除）→ 注册表自愈 → 去空段 → 索引去尸 → 主题派生（限 N 页）→ 结构 lint（只报告）。
 
-**运维层（F）**：事件消费每 15 分钟（失败死信）；23:00 会话整理（默认 `tidy.policy=assistant` 助理型：普通会话闲置 ≥6h 归档、长期会话 ≥7d、cron/subagent ≥2h；可选 `archive-30d` 项目型、`legacy` 旧分档、`off`；永不自动删除，pinned/main/指定键永不处理）；23:15 知识库维护；23:30 梦境；08:30 健康巡检（只读，仅生成报告；含规则查重）；周日 22:00 画像；每 3 天备份（SQLite + md + 本地 Git）。
+**运维层（F）**：事件消费每 15 分钟（失败死信）；23:00 会话整理（默认 `tidy.policy=assistant` 助理型：普通会话闲置 ≥12h 归档、长期会话 ≥7d、cron/subagent ≥2h；可选 `archive-30d` 项目型、`legacy` 旧分档、`off`；永不自动删除，pinned/main/指定键永不处理）；23:15 知识库维护；23:30 梦境；08:30 健康巡检（只读，仅生成报告；含规则查重）；周日 22:00 画像；每 3 天备份（SQLite + md + 本地 Git）。
 
 provider：默认 `builtin`（以上全部）；`mem0` 可选（人格与知识库仍本地，记忆读写走 Mem0，本地夜间回路不启动）。
 

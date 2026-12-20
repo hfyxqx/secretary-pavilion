@@ -12,7 +12,7 @@ export function readTidyPolicy(tidy: any): TidyPolicyState {
   const policy = ['assistant', 'archive-30d', 'legacy', 'off'].includes(String(tidy?.policy)) ? String(tidy.policy) : 'assistant';
   return {
     policy: policy as TidyPolicyState['policy'],
-    closeIdleHours: Math.max(0.25, Number(tidy?.closeIdleHours) || 6),
+    closeIdleHours: Math.max(0.25, Number(tidy?.closeIdleHours) || 12),
     longIdleDays: Math.max(1, Number(tidy?.longIdleDays) || 7),
     archiveAfterDays: Math.max(1, Number(tidy?.archiveAfterDays) || 30),
     allowDelete: tidy?.allowDelete === true,
@@ -81,7 +81,7 @@ export function renderTidyPolicyCard(tidy: any): { root: HTMLElement; get: () =>
       const closeHours = el('input', { type: 'number', min: '0.25', step: '0.25', style: 'width:72px;display:inline-block' });
       closeHours.value = String(state.closeIdleHours);
       closeHours.addEventListener('input', () => {
-        state.closeIdleHours = Math.max(0.25, Number(closeHours.value) || 6);
+        state.closeIdleHours = Math.max(0.25, Number(closeHours.value) || 12);
       });
       extra.appendChild(closeHours);
       extra.appendChild(el('span', {}, ' 小时归档；连续多天的长期会话闲置满 '));

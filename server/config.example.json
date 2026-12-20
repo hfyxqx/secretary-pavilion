@@ -50,7 +50,7 @@
     "vector": { "backend": "auto", "autofetch": true },
     "tidy": {
       "policy": "assistant",
-      "closeIdleHours": 6,
+      "closeIdleHours": 12,
       "longLivedMinDays": 3,
       "longIdleDays": 7,
       "cronIdleHours": 2,

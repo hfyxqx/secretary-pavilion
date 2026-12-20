@@ -37,7 +37,7 @@ export async function tidy({ now = Date.now(), dryRun = false } = {}) {
   const policy = ['assistant', 'archive-30d', 'legacy', 'off'].includes(String(cfg.policy)) ? String(cfg.policy) : 'assistant';
   const archiveAfterDays = Math.max(1, Number(cfg.archiveAfterDays) || 30);
   const allowDelete = cfg.allowDelete === true;
-  const closeIdleHours = Math.max(0.25, Number(cfg.closeIdleHours) || 6);
+  const closeIdleHours = Math.max(0.25, Number(cfg.closeIdleHours) || 12);
   const longLivedMinDays = Math.max(2, Number(cfg.longLivedMinDays) || 3);
   const longIdleDays = Math.max(1, Number(cfg.longIdleDays) || 7);
   const cronIdleHours = Math.max(0.25, Number(cfg.cronIdleHours) || 2);
