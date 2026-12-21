@@ -197,6 +197,10 @@ export function stripBridgeSetupMarker(text) {
   return raw.replace(/^\uFEFF?\s*\[SP-BRIDGE-SETUP\][ \t]*\r?\n?/, '');
 }
 
+export function isBridgeSetupCommand(text) {
+  return /^msg(?:01|02|1|2|3)$/i.test(String(text ?? '').trim());
+}
+
 export function isAuxiliaryPrompt(text) {
   const t = String(text || '').trim();
   if (!t) return false;

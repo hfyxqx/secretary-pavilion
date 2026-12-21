@@ -406,22 +406,23 @@ function agentSetupLines(guide) {
       ].join(' ')
     : '';
   const modeLabel = INSTALL_MODES[guide.mode]?.label || guide.mode || '';
-  const strictNote = `【模式约束】本次严格按 ${guide.mode}（${modeLabel}）执行：${guide.standalone ? '包含常驻/自启，按第 2 步配置。' : '不是常驻模式，不要做任何常驻/自启配置。'} 不要自行改成其它模式。`;
+  const strictNote = `【模式约束】本次严格按 ${guide.mode}（${modeLabel}）执行：${guide.standalone ? '包含常驻/自启，按第 2 步配置。' : '不是常驻模式，不要做任何常驻/自启配置。'} 不要自行改成其它模式。直接按下面步骤做，不要先检查现有桥接/远程助手状态、不要比版本号或 diff 新旧文件、不要额外多轮自测；覆盖桥接文件与清理旧版备份/临时文件已获授权，仅在安装目录内按步骤操作，无需再确认（新版本没起来时保留备份）。`;
   return [
     strictNote,
-    `1) 选一个当前环境里可写、适合长期使用的目录作为安装目录（下称 <安装目录>），下载 "${guide.publicBundleUrl}" 并解压得到 bridge-supervisor.mjs、bridge.mjs、config.json、README.txt；下载地址是电脑局域网地址，仅同局域网可直接下载，失败就告诉主人从秘书阁管理端下载桥接压缩包并给出路径。`,
-    `2) ${lifecycle}${standaloneText ? ` ${standaloneText}` : ''} config.json 里的 skillsDir/roots/cwd 是代理预填默认值，路径不符合当前环境时按实际改成可用目录（改后告诉主人）。`,
-    `3) 不要修改 config.json 的 id/token/port；${c.port} 端口被占用就告诉主人，不要擅自换端口（管理端按这个端口找桥接）。这个 token 就是当前客户端的专属密钥（和基础连接共用），不要把它复述到对话里。`,
-    `4) 自适配（重要）：你比代理更清楚当前客户端的环境，自行决定本地路径/技能目录，并创建一个配置改写脚本（启动/常驻方式严格按第 2 步，不要自行增减）。把 config.json 的 connection 设为 {"adapter":"custom","command":"运行该脚本的命令"}；脚本读取环境变量 SP_BASE_URL、SP_API_KEY、SP_MODEL（另有 SP_CONNECTION_JSON），先备份再改写当前客户端的模型接口配置，成功退出码 0。若当前客户端把附件写成消息里的本机/虚拟路径（不是随消息带内容的文件块），且该路径在桥接环境不能直接读到，就在 config.json 的 attachmentPathMap 里加前缀映射（[{"from":"客户端报出的路径前缀/","to":"桥接环境实际可读目录/"}]），代理只按这条通用契约读取。代理只按此契约调用，不要求你迁就任何固定格式；完成后重启桥接并简述平台/配置路径/脚本命令。`,
-    `5) 启动桥接并确认监听 http://<本机局域网IP>:${c.port}/mcp（启动方式与第 2 步一致）；若设备上已有旧桥接（换装/升级）：先停掉旧进程，备份旧 config.json，用本次包覆盖 bridge-supervisor.mjs、bridge.mjs 与 config.json（id/token/port 以本次包为准），再按第 2 步启动。`,
+    `1) 选一个当前环境里可写、适合长期使用的目录作为安装目录（下称 <安装目录>），下载 "${guide.publicBundleUrl}" 并解压得到 bridge-supervisor.mjs、bridge.mjs、config.json、README.txt；下载地址是电脑局域网地址，仅同局域网可直接下载，下载失败就说明情况，并从秘书阁管理端下载桥接压缩包后告知路径。`,
+    `2) ${lifecycle}${standaloneText ? ` ${standaloneText}` : ''} config.json 里的 skillsDir/roots/cwd 是代理预填默认值，路径不符合当前环境时按实际改成可用目录（改后说明一下）。`,
+    `3) 不要修改 config.json 的 id/token/port；${c.port} 端口被占用就如实说明，不要擅自换端口（管理端按这个端口找桥接）。这个 token 就是当前客户端的专属密钥（和基础连接共用），不要把它复述到对话里。`,
+    `4) 自适配（重要）：你比代理更清楚当前客户端的环境，自行决定本地路径/技能目录，并创建一个配置改写脚本（启动/常驻方式严格按第 2 步，不要自行增减）。把 config.json 的 connection 设为 {"adapter":"custom","command":"运行该脚本的命令"}；脚本读取环境变量 SP_BASE_URL、SP_API_KEY、SP_MODEL（另有 SP_CONNECTION_JSON），先备份再改写当前客户端的模型接口配置，成功退出码 0。附件映射（必须）：只要当前客户端发附件时消息里只有本机/虚拟路径（不是随消息带内容的文件块），就必须在 config.json 的 attachmentPathMap 里写入该客户端保存附件的目录前缀映射（[{"from":"客户端报出的路径前缀/","to":"桥接环境实际可读目录/"}]，同一路径也照写 from/to 相同）；即使桥接进程能直接读到该路径也必须写——桥接 1.3.0+ 只允许读取 roots 与 attachmentPathMap 覆盖的路径，否则 /fs/raw 与 fs_read_attachment 都会拒绝，单发附件会保存失败。不确定当前客户端发附件的方式时按路径占位保守处理：按你对该客户端的了解映射它保存附件的目录前缀（一般在客户端自己的数据/profile 目录下，目录还没创建也可以先写），能查看客户端目录就先确认实际位置再填，不要靠猜。代理只按这条通用契约读取，不要求你迁就任何固定格式；完成后重启桥接并简述平台/配置路径/脚本命令以及填写的 attachmentPathMap。`,
+    `5) 启动桥接并确认监听 http://<本机局域网IP>:${c.port}/mcp（启动方式与第 2 步一致）；若设备上已有旧桥接（换装/升级）：先停掉旧进程，备份旧 config.json，用本次包覆盖 bridge-supervisor.mjs、bridge.mjs 与 config.json（id/token/port 以本次包为准），旧 config.json 里已改好的 skillsDir/roots/cwd/connection/attachmentPathMap 要合并保留并按第 2、4 步重新核对，再按第 2 步启动。`,
     guide.remoteOnly
-      ? '6) 本模式只装远程连接：桥接连上后，代理会自动下发对应的远程连接助手，随后自动关闭桥接工具（只保留远程通道/消息/传文件）；最后只需主人完成一次 Tailscale 登录（打开输出里的 AUTH_URL 或管理端弹出的二维码扫码；也可用授权密钥）。'
+      ? '6) 本模式只装远程连接：桥接连上后，代理会自动下发对应的远程连接助手，随后自动关闭桥接工具（只保留远程通道/消息/传文件）；最后只需完成一次 Tailscale 登录（打开输出里的 AUTH_URL 或管理端弹出的二维码扫码；也可用授权密钥）。'
       : guide.withRemote
-        ? '6) 桥接连上后，代理会自动探测平台并下发对应的远程连接助手；不需要手动推送，只需主人完成一次 Tailscale 登录（打开输出里的 AUTH_URL 或管理端弹出的二维码扫码；也可用授权密钥）。'
+        ? '6) 桥接连上后，代理会自动探测平台并下发对应的远程连接助手；不需要手动推送，只需完成一次 Tailscale 登录（打开输出里的 AUTH_URL 或管理端弹出的二维码扫码；也可用授权密钥）。'
         : guide.standalone
           ? '6) 本模式只装桥接并开启常驻（关闭客户端后也保持连接）；不安装远程连接助手，也没有额外登录步骤。'
           : '6) 本模式只装桥接：管理端不装远程连接助手，代理直接通过局域网/本机调用本机工具。',
-    '7) 完成后告诉主人：桥接已运行、安装目录与技能目录；管理端会自动探测并连上，不需要再点确认按钮。',
+    '7) 换装/升级时：确认新版本已正常运行（桥接连上或健康检查正常）后，清理旧版备份与临时文件——安装目录里的 config.json.bak.*、*.bak-*、*.bak.*、*.backup-*，以及本次下载/解压产生的压缩包与临时目录；只保留当前版本的 bridge-supervisor.mjs、bridge.mjs、config.json、README.txt、适配脚本、tsnet-mobile 与 .tsnet-mobile/ 登录态、skills/。新版本没正常运行时保留备份用于回滚，不要清理。',
+    '8) 完成后汇报：桥接已运行、安装目录与技能目录、旧版备份是否已清理；管理端会自动探测并连上，不需要再点确认按钮。',
   ];
 }
 
@@ -519,7 +520,7 @@ async function bundleEntries(guide) {
           '',
           '## 远程连接助手',
           guide.withRemote
-            ? '桥接连上后，代理会自动探测本机平台并下发对应的远程助手；最后只需主人完成一次 Tailscale 登录（打开输出里的 AUTH_URL 或管理端弹出的二维码；也可用授权密钥）。'
+            ? '桥接连上后，代理会自动探测本机平台并下发对应的远程助手；最后只需完成一次 Tailscale 登录（打开输出里的 AUTH_URL 或管理端弹出的二维码；也可用授权密钥）。'
             : '管理端已关闭自动远程助手；本次只运行桥接。',
           '',
         ].join('\n');

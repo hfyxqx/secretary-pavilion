@@ -162,9 +162,9 @@ export async function watchForAuthQr(endId: string, name: string, opts: { expect
       if (hand?.autoApply) continue;
       const last = hand?.lastAutoApply;
       if (last && last.ok) {
-        toast(`已自动下发模型配置${last.baseUrl ? `：${last.baseUrl}` : ''}`);
+        toast(`已替换为远程配置${last.baseUrl ? `：${last.baseUrl}` : ''}`);
       } else if (last && last.ok === false) {
-        toast(`自动下发模型配置失败：${last.error || '未知原因'}，可稍后点「下发远程配置」重试`, { error: true });
+        toast(`替换为远程配置失败：${last.error || '未知原因'}，可稍后点「下发远程配置」重试`, { error: true });
       }
       return;
     }
@@ -220,9 +220,9 @@ async function watchBridgeInstall(endId: string, name: string, onDone?: () => vo
       if (tm?.ready) {
         if (hand.autoApply) continue;
         const last = hand.lastAutoApply;
-        if (last?.ok) toast(`已自动下发模型配置${last.baseUrl ? `：${last.baseUrl}` : ''}`);
+        if (last?.ok) toast(`已替换为远程配置${last.baseUrl ? `：${last.baseUrl}` : ''}`);
         else if (last?.ok === false) {
-          toast(`自动下发模型配置失败：${last.error || '未知原因'}，可稍后点「下发远程配置」重试`, { error: true });
+          toast(`替换为远程配置失败：${last.error || '未知原因'}，可稍后点「下发远程配置」重试`, { error: true });
         }
         return;
       }

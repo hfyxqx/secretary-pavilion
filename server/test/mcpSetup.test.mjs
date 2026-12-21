@@ -83,8 +83,22 @@ test('桥接安装助手：按已接入端生成通用教程/提示词/打包 zi
   assert.ok(agentSetup.bundleUrl.includes('/v1/mcp-bridge/bundle?code='));
   const stepsText = agentSetup.steps.join('\n');
   assert.ok(stepsText.includes('bridge.mjs') && stepsText.includes('SP_BASE_URL') && stepsText.includes('adapter":"custom'), '最新安装说明应带桥接文件与自适配契约');
+  assert.ok(
+    stepsText.includes('attachmentPathMap') && stepsText.includes('即使桥接进程能直接读到') && stepsText.includes('from/to 相同'),
+    '路径占位客户端必须无条件写 attachmentPathMap（含 from/to 相同），不能只按“不能直接读到”判断',
+  );
+  assert.ok(stepsText.includes('合并保留') && stepsText.includes('attachmentPathMap'), '换装覆盖 config.json 时应提醒保留旧附件映射');
+  assert.ok(
+    stepsText.includes('不要先检查现有桥接') && stepsText.includes('不要比版本号或 diff') && stepsText.includes('已获授权'),
+    '安装说明应要求直接按步骤换装，不做多余检查/对比，并声明覆盖已获授权',
+  );
+  assert.ok(
+    stepsText.includes('清理旧版备份与临时文件') && stepsText.includes('新版本没正常运行时保留备份用于回滚'),
+    '换装成功后应清理旧版备份/临时文件，失败时保留',
+  );
   assert.ok(stepsText.includes('自动') && stepsText.includes('Tailscale 登录'), '应说明桥接连上后自动下发远程助手、只需登录一次');
   assert.ok(!/你是运行在/.test(stepsText));
+  assert.ok(!stepsText.includes('主人'), '安装步骤不得使用“主人”称呼');
   assert.ok(!/HERMES_HOME|\.hermes|sdcard|config\.yaml|mcp_servers/i.test(stepsText), '通用安装说明不得含客户端专属格式');
   const coreFiles = ['README.txt', 'bridge-supervisor.mjs', 'bridge.mjs', 'config.json'];
   for (const name of coreFiles) assert.ok(guide.files.some((f) => f.path === name), `缺少 ${name}`);
@@ -104,6 +118,8 @@ test('桥接安装助手：按已接入端生成通用教程/提示词/打包 zi
   const readmeText = unzipEntries(bundle.buffer).get('README.txt').toString('utf8');
   assert.ok(readmeText.includes('自动') && readmeText.includes('Tailscale 登录'), 'README 应说明组合远程自动安装与一次登录');
   assert.ok(readmeText.includes('SP_BASE_URL') && readmeText.includes('adapter":"custom'), 'README 应保留自适配契约');
+  assert.ok(readmeText.includes('attachmentPathMap') && readmeText.includes('即使桥接进程能直接读到'), 'README 应同步附件映射的强制要求');
+  assert.ok(!readmeText.includes('主人'), 'README 不得使用“主人”称呼');
 
   // 没接入过的端生成失败
   await assert.rejects(() => setup.buildGuide('nobody'), /还没接入/);

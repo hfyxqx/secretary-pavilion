@@ -3,6 +3,7 @@ import { createLogger, estimateTokens, todayStr } from '../util.js';
 import * as archive from './archive.js';
 import * as nodes from './sessionNodes.js';
 import * as sessionLifecycle from './sessionLifecycle.js';
+import { extractMemoriesForSession } from './sessionMemory.js';
 import * as transcript from './transcript.js';
 import * as vault from './vault.js';
 
@@ -116,6 +117,13 @@ export async function tidy({ now = Date.now(), dryRun = false } = {}) {
         planned: true,
       });
       continue;
+    }
+
+    // 记忆抽取跟着归档设置走：非自动任务会话在归档前批量抽取一次，不再每轮调模型
+    if (!isCron) {
+      await extractMemoriesForSession({ sessionId: sid, endId: node.end_id, events, at: now }).catch((e) =>
+        log.warn(`归档记忆抽取异常 ${sid}:`, e?.message || e),
+      );
     }
 
     if (action === 'delete') {

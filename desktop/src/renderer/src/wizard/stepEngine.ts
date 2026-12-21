@@ -85,14 +85,14 @@ function logicPlan(prov: string, data: ConsciousnessData): { groups: Array<{ tit
         title: '每次对话',
         items: [
           { when: '每次对话开始', title: '回忆注入', desc: `SQLite 索引检索 + 每日笔记词频检索合并，取最相关的前 ${recallTopK} 条拼进上下文。` },
-          { when: '每轮对话后', title: '收录要点', desc: '从这一轮挑出值得记住的（偏好、身份事实、重要决定、进行中的事项），追加到当天每日笔记；对话事件同时写进 SQLite。' },
+          { when: '每轮对话后', title: '记录对话', desc: '按会话 id 归并记录（同一会话下的多轮消息/绑定算同一条，不按一句一条）；消息明细写进 SQLite 会话事件，不调模型抽取记忆；用户明说「记住：…」时直接写入长期记忆。' },
         ],
       },
       {
         title: '定时维护（时间与数字来自当前配置）',
         items: [
           { when: `每 ${eventsMinutes} 分钟`, title: '事件消费', desc: '消费新产生的会话事件，更新会话节点与状态记录；失败的事件单独留底，不丢。' },
-          { when: tidyAt, title: '会话整理', desc: '按体量与闲置时长把陈旧会话归档（删除前先归档，可恢复）；main 端与固定会话不动。' },
+          { when: tidyAt, title: '会话整理', desc: '按体量与闲置时长把陈旧会话归档（删除前先归档，可恢复）；归档时从整段会话抽取长期记忆（偏好、身份事实、重要决定、进行中的事项）写入每日笔记；main 端与固定会话不动。' },
           { when: knowledgeAt, title: '知识库与索引', desc: '已归档对话导出成知识库「20-对话」的 md；校准注册表与磁盘；增量分块重建索引（关键词 + 向量）。' },
           { when: dreamAt, title: '整理提升', desc: 'Light → REM → Deep 三步整理最近每日笔记：改写长期记忆 MEMORY / USER，并写 DREAMS 日志；动手前先快照核心文档。' },
           { when: healthAt, title: '健康巡检', desc: '只读检查注册表、磁盘、索引与归档是否一致，生成一份巡检报告（只报告，不改数据）。' },

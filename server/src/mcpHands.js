@@ -307,6 +307,9 @@ export async function connectHand(spec) {
     cur.connectedAt = Date.now();
     cur.lastError = '';
     log.info(`MCP 手 ${id} 已连接（${tools.length} 个工具）${cur.serverInfo?.name ? ` · ${cur.serverInfo.name}` : ''}`);
+    void import('./sessionSync.js')
+      .then((ss) => ss.onHandConnected(id))
+      .catch(() => {});
     // 连上就立即探测环境（探头只有 stat/access，很快）：管理端打开「推送远程助手」时不用等 60 秒定时器
     if (cur.toolMap.has('probe_environment')) {
       await probeEnvironmentViaMcp(id).catch(() => {});
@@ -898,6 +901,18 @@ export function getHandBridgeMeta(id) {
     allowArbitraryPaths: health?.allowArbitraryPaths === true,
     configVersion: Number(health?.configVersion) || 0,
     capabilities: health?.capabilities && typeof health.capabilities === 'object' ? health.capabilities : null,
+  };
+}
+
+/** 当前手桥接 /health 上报的会话同步配置状态（configured/adapter/timeoutMs）；旧桥接无该字段时为 null。 */
+export function getHandSessionSyncHealth(id) {
+  const h = hands.get(safeId(id));
+  const info = h?.bridgeHealth?.sessionSync;
+  if (!info || typeof info !== 'object') return null;
+  return {
+    configured: info.configured === true,
+    adapter: String(info.adapter || ''),
+    timeoutMs: Number(info.timeoutMs) || 0,
   };
 }
 

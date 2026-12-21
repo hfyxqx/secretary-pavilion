@@ -571,6 +571,43 @@ export async function adminRoutes(req, res, url) {
     return true;
   }
 
+  // ---- 多端会话同步（通用契约：端侧 sessionSync 适配器） ----
+  if (url.pathname === '/v1/admin/session-sync' && req.method === 'GET') {
+    const ss = await import('../sessionSync.js');
+    sendJSON(res, 200, await ss.getSessionSyncStatus());
+    return true;
+  }
+  if (url.pathname === '/v1/admin/session-sync/flush' && req.method === 'POST') {
+    const body = await readJSON(req).catch(() => ({}));
+    const ss = await import('../sessionSync.js');
+    await ss.flushPendingSync({ ...(body.endId ? { endId: String(body.endId) } : {}) });
+    sendJSON(res, 200, { ok: true, ...(await ss.getSessionSyncStatus()) });
+    return true;
+  }
+  const sessSync = /^\/v1\/admin\/sessions\/([^/]+)\/sync$/.exec(url.pathname);
+  if (sessSync && (req.method === 'POST' || req.method === 'GET')) {
+    const sid = decodeURIComponent(sessSync[1]);
+    const ss = await import('../sessionSync.js');
+    if (req.method === 'GET') {
+      const session = await getSession(sid).catch(() => null);
+      if (!session) {
+        sendError(res, 404, '会话不存在', 'not_found');
+        return true;
+      }
+      sendJSON(res, 200, { ok: true, sessionId: sid, bindings: await ss.getSessionBindings(sid) });
+      return true;
+    }
+    const body = await readJSON(req).catch(() => ({}));
+    const endIds = Array.isArray(body.endIds) && body.endIds.length
+      ? body.endIds.map((x) => String(x))
+      : body.endId
+        ? [String(body.endId)]
+        : null;
+    const out = await ss.syncSession(sid, { endIds, force: body.force === true });
+    sendJSON(res, 200, out);
+    return true;
+  }
+
   // ---- 会话归档管理（清单 A 层） ----
   const sessAction = /^\/v1\/admin\/sessions\/([^/]+)\/(archive|restore|pin)$/.exec(url.pathname);
   if (sessAction && req.method === 'POST') {
@@ -601,6 +638,9 @@ export async function adminRoutes(req, res, url) {
     const stored = await getSession(sid).catch(() => null);
     const endId = node?.end_id || Object.keys(stored?.ends || {})[0];
     const sessionKey = node?.session_key || sessionNodes.sessionKeyFor({ sessionId: sid, endId });
+    await import('../consciousness/sessionMemory.js')
+      .then((m) => m.extractMemoriesForSession({ sessionId: sid, endId, events, at: Date.now() }))
+      .catch(() => {});
     const exported = await vaultEngine.exportSession({
       sessionId: sid,
       endId,

@@ -387,10 +387,10 @@ async function openPushHelper(id: string, name: string, probe: EnvironmentProbe 
     let applyNote = '';
     if (res?.writeConfig) {
       applyNote = res.applyPending
-        ? ' · Tailscale 登录完成后自动下发模型配置'
+        ? ' · Tailscale 登录完成后自动替换为远程配置'
         : res.applied
-          ? ' · 已自动改好模型接口'
-          : ` · 自动改配置未成功：${res.applyError || '可稍后点「下发远程配置」重试'}`;
+          ? ' · 已替换为远程配置'
+          : ` · 替换为远程配置未成功：${res.applyError || '可稍后点「下发远程配置」重试'}`;
     }
     toast(
       `已推送远程助手（${res?.platformKey || curProbe?.platformKey || '未知平台'}${res?.adapter ? ' · 自动改配置' : ' · 仅隧道'}）${applyNote}`,
@@ -514,12 +514,12 @@ function build(
         meta.appendChild(authBtn);
       }
       if (b?.autoApply) {
-        const pendingPill = pill(tm.ready ? '正在下发模型配置' : '待自动下发模型配置', 'warn');
-        pendingPill.title = 'Tailscale 登录就绪后会自动改写模型接口配置';
+        const pendingPill = pill(tm.ready ? '正在替换为远程配置' : '待替换为远程配置', 'warn');
+        pendingPill.title = 'Tailscale 登录就绪后会把模型接口替换为远程配置';
         meta.appendChild(pendingPill);
       } else if (b?.lastAutoApply && tm.ready && Date.now() - (Number(b.lastAutoApply.at) || 0) < 10 * 60 * 1000) {
         const la = b.lastAutoApply;
-        const applyPill = pill(la.ok ? '模型配置已自动下发' : '模型配置自动下发失败', la.ok ? 'ok' : 'err');
+        const applyPill = pill(la.ok ? '已替换为远程配置' : '替换为远程配置失败', la.ok ? 'ok' : 'err');
         applyPill.title = la.ok ? la.baseUrl || '' : la.error || '';
         meta.appendChild(applyPill);
       }

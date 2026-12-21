@@ -2,7 +2,7 @@ import { getConfig } from '../config.js';
 import * as identity from '../identity.js';
 import * as notes from '../memory/notes.js';
 import { createLogger, estimateTokens } from '../util.js';
-import { extractMemories } from './extract.js';
+import { extractMemoriesFromTranscript } from './extract.js';
 import * as db from '../consciousness/db.js';
 import * as dreaming from '../consciousness/dreaming.js';
 import * as index from '../consciousness/index.js';
@@ -72,15 +72,28 @@ export async function afterTurn({ userMsg, assistantMsg, endId, sessionId }) {
       const { appendMemory } = await import('../consciousness/memoryWrite.js');
       await appendMemory({ file: 'MEMORY.md', text: memo[1].split(/\r?\n/)[0], entry: 'user-explicit' });
     }
-    const items = await extractMemories(userMsg, assistantMsg);
-    let count = 0;
-    for (const item of items.slice(0, 5)) {
-      if (await notes.appendNote(item, { source: endId })) count += 1;
-    }
-    return { ok: true, notes: count, provider: 'builtin' };
+    return { ok: true, notes: 0, provider: 'builtin' };
   } catch (e) {
     log.warn('记忆 flush 失败:', e.message);
     return { ok: false, error: e.message };
+  }
+}
+
+/** 会话归档时从整段对话抽取长期记忆（不再每轮抽取；由手动归档/会话整理跟着归档设置触发）。 */
+export async function archiveSession({ transcriptText = '', endId = '', date = '' } = {}) {
+  try {
+    const items = await extractMemoriesFromTranscript(transcriptText);
+    // 一条归档会话只写一条记录：多个要点合并成一句，不按一句一条拆开
+    const merged = items
+      .map((x) => String(x || '').trim())
+      .filter(Boolean)
+      .join('；');
+    if (!merged) return { ok: true, notes: 0, provider: 'builtin' };
+    const wrote = await notes.appendNote(merged, { source: endId, ...(date ? { date } : {}) });
+    return { ok: true, notes: wrote ? 1 : 0, provider: 'builtin' };
+  } catch (e) {
+    log.warn('归档记忆抽取失败:', e.message);
+    return { ok: false, error: e.message, provider: 'builtin' };
   }
 }
 

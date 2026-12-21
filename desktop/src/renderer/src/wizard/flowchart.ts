@@ -128,7 +128,7 @@ export function renderConversationFlow(maxRounds: number): HTMLElement {
     c.edge('M 360 326 L 360 350');
     c.box(185, 350, 350, 42, ['保存会话 / 截取系统提示词']);
     c.edge('M 360 392 L 360 414');
-    c.box(165, 414, 390, 46, ['收录要点 → 当日笔记', '会话事件写入 JSONL，等待后台消费']);
+    c.box(165, 414, 390, 46, ['记录对话（按会话 id 归并）', '多轮消息算同一条；归档时再抽取记忆']);
     c.edge('M 360 460 L 360 484');
     c.box(280, 484, 160, 30, ['本轮结束'], 'terminal');
 

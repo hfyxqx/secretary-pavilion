@@ -96,15 +96,24 @@ export const PROXY_TOOL_DEFS = [
     function: {
       name: 'proxy__bridge_setup',
       description:
-        '获取当前这只手安装/更新秘书阁桥接与远程连接的最新说明。主人说“装桥接/远程连接”或只发 msg0/msg1/msg2/msg3 时先调用本工具，按返回的 steps 与 bundleUrl 执行；不需要主人粘贴长提示词。mode：msg1 只装桥接；msg2 只装远程连接；msg3 两波一次解决；msg01 桥接+常驻桥接（不装远程）；msg02 桥接+常驻桥接+远程。严格按所传 mode：只有 msg01/msg02 配置常驻/自启，msg1/msg2/msg3 禁止创建任何常驻/自启脚本或后台常驻进程。',
+        '获取当前这只手安装/更新秘书阁桥接与远程连接的最新说明。收到“装桥接/远程连接”或 msg0/msg1/msg2/msg3 时先调用本工具，按返回的 steps 与 bundleUrl 执行；不需要粘贴长提示词。mode：msg1 只装桥接；msg2 只装远程连接；msg3 两波一次解决；msg01 桥接+常驻桥接（不装远程）；msg02 桥接+常驻桥接+远程。严格按所传 mode：只有 msg01/msg02 配置常驻/自启，msg1/msg2/msg3 禁止创建任何常驻/自启脚本或后台常驻进程。',
       parameters: {
         type: 'object',
         properties: {
           mode: { type: 'string', enum: ['msg01', 'msg02', 'msg1', 'msg2', 'msg3'], description: '安装模式：msg1 只装桥接；msg2 只装远程；msg3 两波一次解决；msg01 桥接+常驻无远程；msg02 桥接+常驻+远程' },
-          standalone: { type: 'boolean', description: '主人明确要求关闭客户端后也保持连接时传 true（仅同设备可用）' },
+          standalone: { type: 'boolean', description: '要关闭客户端后也保持连接时传 true（仅同设备可用）' },
           withRemote: { type: 'boolean', description: '是否同时安装远程连接助手，默认 true；只要桥接时传 false' },
         },
       },
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'proxy__session_sync_setup',
+      description:
+        '获取通用多端会话同步适配契约：让当前客户端把自己本地的聊天列表/记录按统一协议暴露给代理（list/read/write）。用户要求跨端同步会话、续聊另一端的会话，或要把聊天记录写进当前客户端列表时先调用本工具，再按契约在当前端自适配适配器命令并写进桥接 config.json 的 sessionSync；不要假设具体客户端存储格式。',
+      parameters: { type: 'object', properties: {} },
     },
   },
   {
@@ -774,6 +783,34 @@ export async function executeProxyTool(name, args, ctx = {}) {
         standalone: args?.standalone === true,
         ...(typeof args?.withRemote === 'boolean' ? { withRemote: args.withRemote } : {}),
       });
+    }
+    case 'proxy__session_sync_setup': {
+      const endId = String(ctx?.endId || '').trim().toLowerCase();
+      return {
+        ok: true,
+        endId,
+        transport: '桥接 config.json 的 sessionSync = { "adapter": "custom", "command": "运行适配器脚本的命令", "timeoutMs": 15000 }；桥接通过 stdin 传一行 JSON 请求、stdout 回一行 JSON 响应。',
+        operations: {
+          capabilities: '请求 {"operation":"capabilities"}；响应 {"ok":true,"capabilities":{"write":true,"list":true,"read":true,"update":false,"delete":false,"useProxySessionId":false,"supportsToolCalls":false,"supportsImages":false,"maxMessages":0}}',
+          list: '请求 {"operation":"list"}；响应 {"ok":true,"conversations":[{"localId":"...","title":"...","createdAt":0,"updatedAt":0,"messageCount":0}]}',
+          read: '请求 {"operation":"read","localId":"..."}；响应 {"ok":true,"conversation":{"proxySessionId":"可选","localId":"...","title":"...","messages":[...]}}',
+          write: '请求 {"operation":"write","mode":"upsert","proxySessionId":"s_...","localId":"可选（已有绑定时传入）","conversation":{"proxySessionId":"s_...","title":"...","createdAt":0,"updatedAt":0,"messages":[{"syncKey":"...","seq":1,"role":"user|assistant|system|tool","content":"...","createdAt":0}]}}；响应 {"ok":true,"localId":"客户端本地会话 id","created":true,"messageCount":2}',
+        },
+        rules: [
+          '适配器运行在当前客户端自己的环境里，按当前客户端实际存储/导入接口读写聊天列表；代理和桥接不写死任何客户端路径或格式。',
+          'write 必须幂等：同一 proxySessionId / syncKey 重复写入更新同一会话，不生成重复对话；能直接用代理会话 id 当本地 id 时声明 useProxySessionId:true。',
+          '客户端本地聊天列表写不进去或没有本地会话存储时，capabilities.write=false；不要假装支持，代理会降级为只保留代理侧会话。',
+          '工具调用/图片等不能渲染时在 capabilities 声明 false，并只写文本/你支持的块。',
+          '写完返回真实 localId；代理会记绑定，客户端以后带这个显式 id 继续聊天时自动续回同一条代理会话。',
+        ],
+        steps: [
+          '由你（当前端 agent）在当前客户端环境里自己完成，不依赖外部或开发端代写/代传：先找到当前桥接的 config.json（当前手 MCP 配置里的 --config 参数或已知安装目录），备份后再改。',
+          '在当前客户端环境里写一个会话同步适配脚本（任何语言/可执行命令均可），按当前客户端实际的本地存储/导入接口实现 capabilities 操作；写入前备份原数据库/文件，保证幂等（同一 proxySessionId / syncKey 更新同一会话，不新建重复对话）。',
+          '自测：单独运行脚本，stdin 喂 {"operation":"capabilities"}，确认 stdout 只有合法 JSON（日志不要打到 stdout）；再用 write/read 各测一次。',
+          '把桥接 config.json 的 sessionSync 设为 {"adapter":"custom","command":"运行该脚本的命令","timeoutMs":15000}，保留其它配置；如果当前桥接由外壳托管，结束内层 bridge.mjs 让外壳自动拉起，或重启客户端 MCP/插件让桥接重新读取配置。',
+          '完成后确认桥接 /health 的 sessionSync.configured=true（或等代理重新探测到 configured:true）；之后代理的每轮对话自动同步与「同步到各端」会把会话写进该客户端列表。',
+        ],
+      };
     }
     case 'proxy__transfer_file':
       return await transferFile(args, ctx);

@@ -1,5 +1,5 @@
 import { app, BrowserWindow, dialog, ipcMain, Menu, nativeImage, nativeTheme, shell, Tray } from 'electron';
-import { spawnSync } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -35,6 +35,7 @@ let mainWindow: BrowserWindow | null = null;
 let tray: Tray | null = null;
 let trayBalloonShown = false;
 let quitting = false;
+let restarting = false;
 let cachedRepoRoot: string | null = null;
 
 /** 管理端与代理同仓：从应用目录向上找包含 server/src/server.js 的仓库根。 */
@@ -223,6 +224,177 @@ function stopProxy(): boolean {
   return true;
 }
 
+const sleep = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
+
+function nodeBin(): string {
+  return process.platform === 'win32' ? 'node.exe' : 'node';
+}
+
+function startProxyDetached(): number | null {
+  const root = repoRoot();
+  const logPath = path.join(root, 'logs', 'proxy.log');
+  let out: number;
+  try {
+    fs.mkdirSync(path.dirname(logPath), { recursive: true });
+    out = fs.openSync(logPath, 'a');
+  } catch (e) {
+    console.warn('[lifecycle] 打开代理日志失败:', e);
+    return null;
+  }
+  try {
+    const child = spawn(nodeBin(), ['server/src/server.js'], {
+      cwd: root,
+      detached: true,
+      stdio: ['ignore', out, out],
+      windowsHide: true,
+    });
+    child.unref();
+    if (!child.pid) return null;
+    const pids = readPids();
+    pids.proxy = child.pid;
+    savePids(pids);
+    console.log(`[lifecycle] 已启动代理进程 ${child.pid}`);
+    return child.pid;
+  } catch (e) {
+    console.warn('[lifecycle] 启动代理失败:', e);
+    return null;
+  } finally {
+    try {
+      fs.closeSync(out);
+    } catch {
+      // ignore
+    }
+  }
+}
+
+async function waitPortFree(port: number, timeoutMs = 8000): Promise<boolean> {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    if (!pidFromPort()) return true;
+    await sleep(150);
+  }
+  return !pidFromPort();
+}
+
+async function waitProxyHealthy(port: number, timeoutMs = 15000): Promise<boolean> {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    try {
+      const res = await fetch(`http://127.0.0.1:${port}/v1/health`, { signal: AbortSignal.timeout(1000) });
+      if (res.ok) {
+        const j = (await res.json().catch(() => null)) as { ok?: boolean; uptime?: number } | null;
+        if (j?.ok === true && typeof j.uptime === 'number') return true;
+      }
+    } catch {
+      // 还没起来，继续等
+    }
+    await sleep(300);
+  }
+  return false;
+}
+
+function notify(title: string, content: string): void {
+  if (tray && process.platform === 'win32') tray.displayBalloon({ title, content });
+}
+
+async function restartProxy(): Promise<void> {
+  if (restarting) return;
+  restarting = true;
+  try {
+    console.log('[lifecycle] 托盘操作：重启代理');
+    stopProxy();
+    await waitPortFree(proxyPort());
+    const pid = startProxyDetached();
+    if (!pid) {
+      notify('重启代理失败', '未能启动代理进程，请查看 logs/proxy.log');
+      return;
+    }
+    const ok = await waitProxyHealthy(proxyPort());
+    if (ok) {
+      console.log(`[lifecycle] 代理已重启 (pid ${pid})`);
+      notify('代理已重启', '秘书阁代理已重新启动');
+    } else {
+      console.warn(`[lifecycle] 代理已启动但未就绪 (pid ${pid})`);
+      notify('重启代理失败', '代理进程已启动但未就绪，请查看 logs/proxy.log');
+    }
+  } finally {
+    restarting = false;
+  }
+}
+
+/** 脱离当前 Electron 进程运行启动器：等旧管理端/代理退出并释放端口后，重新拉起代理与管理端。 */
+function spawnRelauncher(): boolean {
+  const root = repoRoot();
+  const oldAdmin = readPids().admin;
+  const oldPids = [process.pid, oldAdmin].filter((n): n is number => Number.isInteger(n) && n > 0);
+  const helper = `
+const { spawn } = require('node:child_process');
+const net = require('node:net');
+const path = require('node:path');
+const repo = ${JSON.stringify(root)};
+const oldPids = ${JSON.stringify(oldPids)};
+const port = ${proxyPort()};
+const nodeBin = ${JSON.stringify(nodeBin())};
+const alive = (pid) => { try { process.kill(pid, 0); return true; } catch { return false; } };
+const portFree = () => new Promise((resolve) => {
+  const s = net.connect({ host: '127.0.0.1', port });
+  const done = (v) => { s.destroy(); resolve(v); };
+  s.setTimeout(400, () => done(false));
+  s.on('connect', () => done(false));
+  s.on('error', () => done(true));
+});
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+(async () => {
+  const start = Date.now();
+  while (Date.now() - start < 20000) {
+    if (oldPids.every((p) => !alive(p)) && await portFree()) break;
+    await sleep(250);
+  }
+  await sleep(300);
+  const child = spawn(nodeBin, [path.join(repo, 'scripts', 'launch.js')], {
+    cwd: repo,
+    detached: true,
+    stdio: 'ignore',
+    windowsHide: true,
+  });
+  child.unref();
+})().catch(() => process.exit(1));
+`;
+  try {
+    const child = spawn(nodeBin(), ['-e', helper], {
+      cwd: root,
+      detached: true,
+      stdio: 'ignore',
+      windowsHide: true,
+    });
+    child.unref();
+    return true;
+  } catch (e) {
+    console.warn('[lifecycle] 启动整体重启助手失败:', e);
+    return false;
+  }
+}
+
+async function restartEverything(): Promise<void> {
+  if (quitting) return;
+  console.log('[lifecycle] 托盘操作：整体重启');
+  if (process.env.ELECTRON_RENDERER_URL) {
+    // 开发模式由 electron-vite dev 托管管理端：Electron 退出时它也会退出，需由外部助手重新跑 launch.js
+    if (!spawnRelauncher()) {
+      notify('整体重启失败', '未能启动重启助手，请查看 logs 目录');
+      return;
+    }
+    await quitFully();
+    return;
+  }
+  // 打包/独立运行：先重启代理，再让 Electron 拉起自身新实例
+  stopProxy();
+  await waitPortFree(proxyPort());
+  startProxyDetached();
+  app.relaunch();
+  app.exit(0);
+}
+
 function showMainWindow(): void {
   if (!mainWindow || mainWindow.isDestroyed()) createWindow();
   const win = mainWindow;
@@ -273,6 +445,9 @@ function createTray(): void {
     Menu.buildFromTemplate([
       { label: '打开管理端', click: () => showMainWindow() },
       { label: '仅关闭窗口', click: () => hideMainWindow() },
+      { type: 'separator' },
+      { label: '重启代理', click: () => void restartProxy() },
+      { label: '整体重启', click: () => void restartEverything() },
       { type: 'separator' },
       { label: '彻底关闭（同时停止代理）', click: () => void quitFully() },
     ]),

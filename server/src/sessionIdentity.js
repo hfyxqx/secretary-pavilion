@@ -9,6 +9,7 @@ const HEADER_KEYS = [
   'x-chat-id',
   'x-thread-id',
   'x-client-session-id',
+  'x-hermes-session-id',
   'session-id',
   'conversation-id',
   'chat-id',
@@ -53,7 +54,7 @@ function pick(obj, keys) {
 
 /**
  * 从请求中解析客户端会话标识。
- * @returns {{ id: string, via: string } | null}
+ * @returns {{ id: string, raw: string, via: string } | null}
  *   id 为入库/续会话使用的稳定会话 id；via 说明来自哪里（便于排查）。
  */
 export function resolveClientSessionId(req, body, endId = '') {
@@ -104,5 +105,5 @@ export function resolveClientSessionId(req, body, endId = '') {
     const prefix = `c_${safeEnd}_`;
     id = clean.startsWith(prefix) ? clean : `${prefix}${clean}`.slice(0, 128);
   }
-  return { id, via };
+  return { id, raw: clean, via };
 }

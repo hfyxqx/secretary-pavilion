@@ -14,6 +14,7 @@
   "attachmentPathMap": [],
   "remoteOnly": false,
   "connection": { "adapter": "", "configPath": "", "command": "" },
+  "sessionSync": { "adapter": "", "command": "", "timeoutMs": 15000 },
   "tsnetMobile": {
     "enabled": false,
     "binary": "./tsnet-mobile",

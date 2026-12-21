@@ -711,16 +711,33 @@ export async function handleChat(req, res, body) {
   const allowedHandSet = new Set([String(endId).toLowerCase(), ...allowedHands.map((x) => x.toLowerCase())]);
 
   const clientSession = resolveClientSessionId(req, body, endId);
-  const explicitSessionId = clientSession?.id || null;
+  let explicitSessionId = clientSession?.id || null;
   let sessionId = explicitSessionId;
   let session = sessionId ? await store.getSession(sessionId) : null;
+  let boundFromLocalId = false;
+  if (!session && !auxiliary && clientSession) {
+    try {
+      const ss = await import('./sessionSync.js');
+      const bound = await ss.findBoundSessionId(endId, [explicitSessionId, clientSession.raw]);
+      if (bound && bound !== explicitSessionId) {
+        const bs = await store.getSession(bound).catch(() => null);
+        if (bs) {
+          session = bs;
+          sessionId = bound;
+          boundFromLocalId = true;
+        }
+      }
+    } catch {
+      // 绑定查询失败不阻断聊天
+    }
+  }
   const hasReminderMessage = incoming.some(
     (m) =>
       m.role === 'user' &&
       /<system-reminder>/i.test(typeof m.content === 'string' ? m.content : JSON.stringify(m.content || '')),
   );
   const isDshClient = hasReminderMessage || /deepseek-harness|dsh-profile/i.test(String(req.headers['user-agent'] || ''));
-  if (session && explicitSessionId && isDshClient) {
+  if (session && explicitSessionId && !boundFromLocalId && isDshClient) {
     // DSH 客户端切新会话时可能还带着上一会话的 X-Session-Id；若 incoming 的首条真实 user 与旧会话不同，按新会话处理
     const sessionFirst = (session.messages || [])
       .filter((m) => m.role === 'user')
@@ -773,6 +790,11 @@ export async function handleChat(req, res, body) {
       };
     }),
   };
+  if (!auxiliary && clientSession?.raw && clientSession.raw !== session.id) {
+    void import('./sessionSync.js')
+      .then((m) => m.recordObservedLocalId(endId, clientSession.raw, session.id))
+      .catch(() => {});
+  }
   if (!auxiliary) {
     store.touchClient(endId, snapshot);
     if (software) store.touchEnd(endId, { name: software });
@@ -1375,6 +1397,9 @@ export async function handleChat(req, res, body) {
 
     if (!auxiliary && !pendingClientCalls && lastCleanContent.trim()) {
       flushTurn({ userMsg: latestUserContent, assistantMsg: lastCleanContent, endId, sessionId: session.id }).catch(() => {});
+      void import('./sessionSync.js')
+        .then((m) => m.onSessionUpdated(session.id, { sourceEnd: endId }))
+        .catch(() => {});
     }
   } catch (e) {
     const abortedByClient = aborted || e?.name === 'AbortError' || /客户端已断开/.test(String(e?.message || ''));

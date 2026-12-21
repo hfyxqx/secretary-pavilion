@@ -452,6 +452,12 @@ export async function renderSessions(host: HTMLElement, opts?: { sessionId?: str
       const archiveBtn = button('归档', 'ghost', () => void run(() => archive(id), archiveBtn));
       actions.appendChild(archiveBtn);
     }
+    const syncBtn = button('同步到各端', 'ghost', () => {
+      void run(async () => {
+        await syncSessionToEnds(id);
+      }, syncBtn);
+    });
+    actions.appendChild(syncBtn);
     const deleteBtn = button('删除', 'danger', () => void run(() => remove(id, deleteBtn)));
     actions.appendChild(deleteBtn);
     head.appendChild(actions);
@@ -503,6 +509,32 @@ export async function renderSessions(host: HTMLElement, opts?: { sessionId?: str
       return;
     }
     renderDetail(r.data, id);
+  }
+
+  async function syncSessionToEnds(id: string): Promise<{ ok: boolean; error?: string }> {
+    const r = await api<{
+      ok?: boolean;
+      error?: string;
+      results?: Array<{ endId: string; ok?: boolean; skipped?: boolean; localId?: string; error?: string }>;
+    }>(`/v1/admin/sessions/${encodeURIComponent(id)}/sync`, 'POST', {});
+    if (!r.ok) {
+      toast(errText(r), { error: true });
+      return { ok: false, error: errText(r) };
+    }
+    const results = Array.isArray(r.data?.results) ? r.data.results : [];
+    if (!results.length) {
+      const msg = String(r.data?.error || '没有可同步的端（先给端配置会话同步适配器）');
+      toast(msg, { error: true });
+      return { ok: false, error: msg };
+    }
+    const okEnds = results.filter((x) => x.ok || x.skipped).map((x) => x.endId);
+    const failed = results.filter((x) => !x.ok && !x.skipped);
+    if (okEnds.length) toast(`已同步到客户端：${okEnds.join('、')}`);
+    if (failed.length) {
+      toast(`同步失败：${failed.map((x) => `${x.endId}（${x.error || '失败'}）`).join('；')}`, { error: true });
+      if (!okEnds.length) return { ok: false, error: failed.map((x) => `${x.endId}: ${x.error || '失败'}`).join('；') };
+    }
+    return { ok: okEnds.length > 0, error: failed.length ? `部分端失败：${failed.map((x) => x.endId).join('、')}` : undefined };
   }
 
   /* ---------- 操作 ---------- */

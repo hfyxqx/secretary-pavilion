@@ -29,7 +29,20 @@ test('内置基线与代理工具：指导 agent 调 proxy__bridge_setup 获取�
 
   const { BASELINE_PROMPT } = await import('../src/baselinePrompt.js');
   assert.ok(BASELINE_PROMPT.includes('proxy__bridge_setup'), '内置基线应告诉 agent 去哪查最新说明');
+  assert.ok(!BASELINE_PROMPT.includes('主人'), '内置基线不得使用“主人”称呼');
+  assert.ok(
+    BASELINE_PROMPT.includes('称呼正在对话的人') &&
+      BASELINE_PROMPT.includes('先看 USER.md 里的称呼') &&
+      BASELINE_PROMPT.includes('完全没有相关定义时才在思考里暂用“用户”代指'),
+    '基线应规定称呼优先按 USER.md，其次按对方身份/用途，最后才用“用户”代指',
+  );
   assert.ok(BASELINE_PROMPT.includes('一次登录'), '基线应说明远程连接只需一次登录');
+  assert.ok(
+    BASELINE_PROMPT.includes('按所发 mode 和返回的 steps 顺序直接执行') &&
+      BASELINE_PROMPT.includes('不要先检查现有桥接') &&
+      BASELINE_PROMPT.includes('清理旧版备份'),
+    '基线应要求 msgX 直接按 steps 换装，不做额外检查，并在成功后清理旧版',
+  );
 
   const { buildToolDefs } = await import('../src/tools.js');
   const defs = buildToolDefs({ endId: 'hermes', allowedHands: [], isAgent: true });

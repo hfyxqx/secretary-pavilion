@@ -9,6 +9,12 @@ export async function flushTurn(args) {
   return getEngine().afterTurn(args);
 }
 
+export async function flushArchivedSession(args) {
+  const engine = getEngine();
+  if (typeof engine.archiveSession !== 'function') return { ok: true, notes: 0, skipped: 'unsupported' };
+  return engine.archiveSession(args);
+}
+
 export async function consolidate() {
   const engine = getEngine();
   if (!engine.consolidate) return { skipped: '当前引擎不支持整理' };

@@ -16,7 +16,7 @@ import { fileURLToPath } from 'node:url';
 import readline from 'node:readline';
 import net from 'node:net';
 
-const VERSION = '1.3.2';
+const VERSION = '1.3.3';
 const CONFIG_VERSION = 2;
 const MAX_BODY_BYTES = 64 * 1024 * 1024;
 const MAX_EXEC_OUTPUT = 64 * 1024;
@@ -74,6 +74,8 @@ const DEFAULTS = {
   cwd: '',
   // 自动改写 agent 模型配置的适配器（如 Hermes 的 config.yaml）；空由 agent 类型推断/不支持
   connection: { adapter: '', configPath: '', command: '' },
+  // 通用会话同步适配器：端侧 agent 按统一契约自备命令（stdin JSON → stdout JSON），桥接只负责调用
+  sessionSync: { adapter: '', command: '', timeoutMs: 15000 },
   // 客户端报出的附件路径若在桥接环境不可直接访问（虚拟路径/应用私有目录），由 agent 在这里填前缀映射：
   // [{ "from": "/client-virtual/prefix/", "to": "/real/local/dir/" }]；保持通用，不在代码里写死任何客户端。
   attachmentPathMap: [],
@@ -152,6 +154,12 @@ export function resolveConfig(overrides = {}, opts = {}) {
   conn.configPath = conn.configPath ? relToBase(conn.configPath) : '';
   conn.command = String(conn.command || '').trim();
   cfg.connection = conn;
+  const explicitSync = overrides.sessionSync && typeof overrides.sessionSync === 'object' ? overrides.sessionSync : {};
+  const sync = { ...DEFAULTS.sessionSync, ...Object.fromEntries(Object.entries(explicitSync).filter(([, v]) => v !== undefined && v !== null)) };
+  sync.adapter = String(sync.adapter || '').trim().toLowerCase();
+  sync.command = String(sync.command || '').trim();
+  sync.timeoutMs = Math.min(120000, Math.max(1000, Number(sync.timeoutMs) || 15000));
+  cfg.sessionSync = sync;
   const rawMap = Array.isArray(overrides.attachmentPathMap) ? overrides.attachmentPathMap : DEFAULTS.attachmentPathMap;
   cfg.attachmentPathMap = rawMap
     .filter((m) => m && typeof m === 'object' && String(m.from || '').trim() && String(m.to || '').trim())
@@ -532,6 +540,10 @@ export function probeEnvironment(cfg) {
     android: { isAndroid, termux: isTermux, proot },
     configAdapters: adapters,
     recommendedAdapter,
+    sessionSync: (() => {
+      const s = sessionSyncSpec(cfg);
+      return { configured: s.configured, adapter: s.adapter };
+    })(),
   };
 }
 
@@ -617,6 +629,116 @@ async function applyConnectionForAgent(cfg, args = {}) {
     model: fields.default || '',
     backup,
     changed: before !== next,
+  });
+}
+
+const MAX_SESSION_SYNC_OUTPUT = 32 * 1024 * 1024;
+
+export function sessionSyncSpec(cfg) {
+  const s = cfg?.sessionSync || DEFAULTS.sessionSync;
+  const command = String(s.command || '').trim();
+  const adapter = String(s.adapter || '').trim().toLowerCase() || (command ? 'custom' : '');
+  return {
+    configured: Boolean(command),
+    adapter,
+    command,
+    timeoutMs: Math.min(120000, Math.max(1000, Number(s.timeoutMs) || 15000)),
+  };
+}
+
+/**
+ * 调一次端侧会话同步适配器：stdin 传一行 JSON，stdout 回一段 JSON。
+ * 请求体固定为 { operation: 'capabilities'|'list'|'read'|'write', ...参数 }。
+ */
+export function runSessionSyncAdapter(cfg, request) {
+  const spec = sessionSyncSpec(cfg);
+  if (!spec.configured) {
+    return Promise.resolve({
+      ok: false,
+      error: '该端没有配置会话同步适配器（config.json 的 sessionSync.command 为空）',
+      configured: false,
+    });
+  }
+  return new Promise((resolve) => {
+    let child;
+    try {
+      child = spawn(spec.command, [], {
+        shell: true,
+        cwd: existsSync(cfg.cwd) ? cfg.cwd : cfg.__baseDir || process.cwd(),
+        env: { ...process.env, SP_SESSION_SYNC_OPERATION: String(request?.operation || '') },
+        stdio: ['pipe', 'pipe', 'pipe'],
+        windowsHide: true,
+      });
+    } catch (e) {
+      resolve({ ok: false, error: `会话同步适配器启动失败：${e?.message || e}` });
+      return;
+    }
+    let stdout = '';
+    let stderr = '';
+    let done = false;
+    let size = 0;
+    const finish = (out) => {
+      if (done) return;
+      done = true;
+      clearTimeout(timer);
+      try {
+        child.kill();
+      } catch {
+        // ignore
+      }
+      resolve(out);
+    };
+    const timer = setTimeout(() => {
+      finish({ ok: false, error: `会话同步适配器超时（${spec.timeoutMs}ms）` });
+    }, spec.timeoutMs);
+    child.stdout.on('data', (chunk) => {
+      size += chunk.length;
+      if (size > MAX_SESSION_SYNC_OUTPUT) {
+        finish({ ok: false, error: `会话同步适配器输出过大（>${MAX_SESSION_SYNC_OUTPUT} 字节）` });
+        return;
+      }
+      stdout += chunk.toString('utf8');
+    });
+    child.stderr.on('data', (chunk) => {
+      if (stderr.length < 16000) stderr += chunk.toString('utf8');
+    });
+    child.on('error', (e) => finish({ ok: false, error: `会话同步适配器执行失败：${e?.message || e}` }));
+    child.on('close', (code) => {
+      if (done) return;
+      const text = stdout.trim();
+      const parse = (raw) => {
+        try {
+          const val = JSON.parse(raw);
+          return val && typeof val === 'object' && !Array.isArray(val) ? val : null;
+        } catch {
+          return null;
+        }
+      };
+      let parsed = parse(text);
+      if (!parsed) {
+        const lines = text.split(/\r?\n/).map((l) => l.trim()).filter(Boolean).reverse();
+        for (const line of lines) {
+          if (!line.startsWith('{')) continue;
+          parsed = parse(line);
+          if (parsed) break;
+        }
+      }
+      if (!parsed) {
+        finish({
+          ok: false,
+          error: `会话同步适配器没有返回合法 JSON（退出码 ${code ?? '?'}）${stderr ? `：${stderr.trim().slice(0, 400)}` : ''}`,
+        });
+        return;
+      }
+      if (parsed.ok !== false) parsed.ok = true;
+      if (parsed.ok === false && !parsed.error) parsed.error = stderr.trim().slice(0, 400) || `会话同步适配器失败（退出码 ${code ?? '?'}）`;
+      finish(parsed);
+    });
+    try {
+      child.stdin.end(`${JSON.stringify(request || {})}\n`);
+    } catch {
+      // ignore broken pipe; close handler will report
+    }
   });
 }
 
@@ -1284,6 +1406,52 @@ export function createBridgeServer(overrides = {}, runtime = {}) {
       sendJson(401, { error: 'unauthorized' });
       return;
     }
+    if (url.pathname.startsWith('/session-sync/')) {
+      if (req.method !== 'POST') {
+        sendJson(405, { error: 'method not allowed' });
+        return;
+      }
+      const op = url.pathname.slice('/session-sync/'.length);
+      if (!['capabilities', 'list', 'read', 'write'].includes(op)) {
+        sendJson(404, { error: 'not found' });
+        return;
+      }
+      const spec = sessionSyncSpec(cfg);
+      if (op === 'capabilities') {
+        if (!spec.configured) {
+          sendJson(200, { ok: true, configured: false, adapter: '', capabilities: { write: false, list: false, read: false } });
+          return;
+        }
+        const out = await runSessionSyncAdapter(cfg, { operation: 'capabilities' });
+        sendJson(200, out);
+        return;
+      }
+      if (!spec.configured) {
+        sendJson(200, { ok: false, error: '该端没有配置会话同步适配器（config.json 的 sessionSync.command 为空）' });
+        return;
+      }
+      let raw;
+      try {
+        raw = await readBody(req, op === 'write' ? MAX_BODY_BYTES : 4 * 1024 * 1024);
+      } catch (e) {
+        sendJson(e?.code === 'TOO_LARGE' ? 413 : 400, { error: 'invalid body' });
+        return;
+      }
+      let body = {};
+      try {
+        body = raw.trim() ? JSON.parse(raw) : {};
+      } catch {
+        sendJson(400, { error: 'invalid json' });
+        return;
+      }
+      if (!body || typeof body !== 'object' || Array.isArray(body)) {
+        sendJson(400, { error: 'invalid body' });
+        return;
+      }
+      const out = await runSessionSyncAdapter(cfg, { operation: op, ...body });
+      sendJson(200, out);
+      return;
+    }
     if (url.pathname === '/bridge-component/uninstall' && req.method === 'POST') {
       cfg.remoteOnly = true;
       await persistConfigPatch({ remoteOnly: true });
@@ -1577,7 +1745,8 @@ export function createBridgeServer(overrides = {}, runtime = {}) {
       return;
     }
     if (url.pathname === '/health' && req.method === 'GET') {
-      sendJson(200, { ok: true, id: cfg.id, name: cfg.name, agent: cfg.agent, platform: process.platform, skillsDir: cfg.skillsDir, roots: cfg.roots, skillsDirWarning: cfg.skillsDirWarning || '', allowExec: cfg.allowExec, allowArbitraryPaths: cfg.allowArbitraryPaths === true, fsRawContained: true, configVersion: CONFIG_VERSION, capabilities: { fsRawContained: true, attachmentPathMap: true, tsnetAuthKey: true, allowArbitraryPaths: cfg.allowArbitraryPaths === true }, remoteOnly: cfg.remoteOnly === true, tools: toolDefs(cfg).map((d) => d.name), version: VERSION, tsnetMobile: tsnetMobile.status() });
+      const syncSpec = sessionSyncSpec(cfg);
+      sendJson(200, { ok: true, id: cfg.id, name: cfg.name, agent: cfg.agent, platform: process.platform, skillsDir: cfg.skillsDir, roots: cfg.roots, skillsDirWarning: cfg.skillsDirWarning || '', allowExec: cfg.allowExec, allowArbitraryPaths: cfg.allowArbitraryPaths === true, fsRawContained: true, configVersion: CONFIG_VERSION, capabilities: { fsRawContained: true, attachmentPathMap: true, tsnetAuthKey: true, allowArbitraryPaths: cfg.allowArbitraryPaths === true, sessionSync: true }, sessionSync: { configured: syncSpec.configured, adapter: syncSpec.adapter, timeoutMs: syncSpec.timeoutMs }, remoteOnly: cfg.remoteOnly === true, tools: toolDefs(cfg).map((d) => d.name), version: VERSION, tsnetMobile: tsnetMobile.status() });
       return;
     }
     if (url.pathname.startsWith('/mcp') && req.method !== 'POST') {

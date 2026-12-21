@@ -1,7 +1,7 @@
 import { getConfig } from './config.js';
 import { composeInjection } from './identity.js';
 import { annotateSource } from './marker.js';
-import { getSystemPrompt, latestCaptures } from './prompt.js';
+import { getSystemPrompt, isBridgeSetupCommand, latestCaptures } from './prompt.js';
 import { getRegistry } from './store.js';
 import * as mcpHands from './mcpHands.js';
 import { createLogger, estimateMessagesTokens } from './util.js';
@@ -225,6 +225,12 @@ async function currentHandBlock(endId, handCtx = null, clientToolNames = []) {
   lines.push(
     '- tools.md 里可能按软件分了多节（如多个 agent 软件的历史说明）；当前这只手那一节已随本段上下文注入，通常不必再用 `proxy__core_read` 重读 tools.md。回答“我在哪/我是谁/我有什么能力”时以本段和实际可用工具为准，不要把其他软件的名字或路径当成自己当前的环境。确需查看其他分节时，用 `proxy__core_read` 传 section（如 section="hermes"）只读那一节；确实要整篇分页时，严格沿返回的 `nextOffset` 逐段读取（可同轮并发提交相邻多段），不要自己估算或来回跳 offset。',
   );
+  const syncHealth = mcpHands.getHandSessionSyncHealth?.(id) || null;
+  if (syncHealth && syncHealth.configured !== true) {
+    lines.push(
+      '- 当前手桥接支持通用会话同步，但还没有配置端侧会话同步适配器（桥接 config.json 的 sessionSync.command 为空），所以聊天记录暂时写不进当前客户端列表；需要跨端同步会话或写入客户端列表时，先调用 `proxy__session_sync_setup` 获取契约，由你在当前端环境里自行配置适配器并重启桥接，不要假设外部连接会代写。',
+    );
+  }
   lines.push('- 本段是每轮实时生成的当前能力说明，优先于历史对话消息或记忆里“没有工具 / 工具还没注册”之类的旧说法；直接用上面列出的本地工具即可。');
   return lines.join('\n');
 }
@@ -262,14 +268,17 @@ export async function buildSystemParts({ latestUserContent, endId, clientToolNam
   }
 
   let recallBlock = '';
-  try {
-    const { search } = await import('./memory/engine.js');
-    const hits = await search(latestUserContent || '', getConfig().memoryRecallTopK || 5);
-    if (hits.length) {
-      recallBlock = `【相关记忆（每日/项目/知识库/索引）】\n${hits.map((h) => `- (${h.date}) ${h.line}`).join('\n')}`;
+  // 安装编号（msg01~msg3）是操作指令，不是对话：不召回旧会话里的安装记录，避免干扰本次换装
+  if (!isBridgeSetupCommand(latestUserContent)) {
+    try {
+      const { search } = await import('./memory/engine.js');
+      const hits = await search(latestUserContent || '', getConfig().memoryRecallTopK || 5);
+      if (hits.length) {
+        recallBlock = `【相关记忆（每日/项目/知识库/索引）】\n${hits.map((h) => `- (${h.date}) ${h.line}`).join('\n')}`;
+      }
+    } catch (e) {
+      log.warn('记忆检索失败（不阻断对话）:', e.message);
     }
-  } catch (e) {
-    log.warn('记忆检索失败（不阻断对话）:', e.message);
   }
   if (recallBlock) systemParts.push({ role: 'system', content: recallBlock });
 
