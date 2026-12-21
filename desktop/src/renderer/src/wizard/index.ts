@@ -11,8 +11,8 @@ const STEPS = [
   { key: 'intro', title: 'TA是什么' },
   { key: 'model', title: '接入模型 API' },
   { key: 'consciousness', title: '意识引擎' },
-  { key: 'engineView', title: '核心文档与流程' },
   { key: 'import', title: '导入已有意识' },
+  { key: 'engineView', title: '核心文档与流程' },
   { key: 'connect', title: '连接第一台 agent' },
 ] as const;
 

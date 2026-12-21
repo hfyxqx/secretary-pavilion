@@ -6,6 +6,7 @@ import { StringDecoder } from 'node:string_decoder';
 import { vaultRoot } from './consciousness/store.js';
 import { atomicWrite, createLogger, ensureDir, sha256 } from './util.js';
 import { streamHandAttachmentToTemp } from './kbAttachStream.js';
+import { openShelfBackup } from './shelfTrash.js';
 import {
   FILE_PART_TYPES,
   firstString,
@@ -330,15 +331,20 @@ function suggestHtmlName(att, now, used) {
     .replace(/\\/g, '/')
     .split('/')
     .pop();
+  const extMatch = /\.(html?|xhtml)$/i.exec(rawFile);
+  const extRaw = (extMatch?.[1] || 'html').toLowerCase();
+  const ext = extRaw === 'htm' ? 'htm' : extRaw === 'xhtml' ? 'xhtml' : 'html';
   const fromFile = safeBaseName(rawFile.replace(/\.(html?|xhtml)$/i, ''));
   let base = fromTitle || fromFile || `html-${timestampSlug(now)}`;
-  if (used.has(base)) {
+  let fileName = `${base}.${ext}`;
+  if (used.has(fileName)) {
     let n = 2;
-    while (used.has(`${base}-${n}`)) n += 1;
+    while (used.has(`${base}-${n}.${ext}`)) n += 1;
     base = `${base}-${n}`;
+    fileName = `${base}.${ext}`;
   }
-  used.add(base);
-  return base;
+  used.add(fileName);
+  return { base, fileName, ext };
 }
 
 /** 存入 40-知识/html书架/：文件名取 <title>（回退附件名/时间戳）；同名覆盖，覆盖前备份旧版。
@@ -355,19 +361,31 @@ export async function storeHtmlAttachments(attachments, { now = new Date() } = {
       : att.tempPath
         ? await extractExplainMarkdownFromFile(att.tempPath).catch(() => null)
         : null;
-    const base = suggestHtmlName({ ...att, explainTitle: explain?.title || '' }, now, used);
-    const fileName = `${base}.html`;
+    const { base, fileName } = suggestHtmlName({ ...att, explainTitle: explain?.title || '' }, now, used);
     const full = path.join(dir, fileName);
+    const mdName = `${base}.md`;
+    const mdFull = path.join(dir, mdName);
     const existed = await fs.stat(full).then((st) => st.isFile()).catch(() => false);
+    let mdExisted = false;
+    let prevMd = '';
+    if (explain?.markdown) {
+      mdExisted = await fs.stat(mdFull).then((st) => st.isFile()).catch(() => false);
+      if (mdExisted) prevMd = await fs.readFile(mdFull, 'utf8').catch(() => '');
+    }
     let backup = '';
-    if (existed) {
+    let mdBackup = '';
+    let recycleName = '';
+    if (existed || mdExisted) {
       try {
-        const backupDir = path.join(dir, '.backups');
-        await ensureDir(backupDir);
-        const stamp = new Date().toISOString().replace(/[:.]/g, '-');
-        const backupPath = path.join(backupDir, `${base}-${stamp}.html`);
-        await fs.copyFile(full, backupPath);
-        backup = `${HTML_KNOWLEDGE_SUBDIR}/.backups/${path.basename(backupPath)}`;
+        const job = await openShelfBackup('shelf-old-html');
+        if (existed) await job.addFile({ rel: fileName, src: full });
+        if (mdExisted) await job.addFile({ rel: mdName, src: mdFull });
+        const done = await job.finish();
+        if (done) {
+          backup = done.backup;
+          if (mdExisted) mdBackup = done.backup;
+          recycleName = done.name;
+        }
       } catch {
         // 备份失败不阻断覆盖（与书架导入一致）
       }
@@ -383,24 +401,7 @@ export async function storeHtmlAttachments(attachments, { now = new Date() } = {
       await atomicWrite(full, att.html);
     }
     let mdRelPath = '';
-    let mdBackup = '';
     if (explain?.markdown) {
-      const mdName = `${base}.md`;
-      const mdFull = path.join(dir, mdName);
-      const mdExisted = await fs.stat(mdFull).then((st) => st.isFile()).catch(() => false);
-      const prevMd = mdExisted ? await fs.readFile(mdFull, 'utf8').catch(() => '') : '';
-      if (mdExisted) {
-        try {
-          const backupDir = path.join(dir, '.backups');
-          await ensureDir(backupDir);
-          const stamp = new Date().toISOString().replace(/[:.]/g, '-');
-          const backupPath = path.join(backupDir, `${base}-${stamp}.md`);
-          await fs.copyFile(mdFull, backupPath);
-          mdBackup = `${HTML_KNOWLEDGE_SUBDIR}/.backups/${path.basename(backupPath)}`;
-        } catch {
-          // 备份失败不阻断覆盖
-        }
-      }
       const uid = existingUid(prevMd) || `obj_${crypto.randomBytes(6).toString('hex')}`;
       const title = frontmatterValue(explain.title || base);
       const mdText = [
@@ -420,7 +421,15 @@ export async function storeHtmlAttachments(attachments, { now = new Date() } = {
       mdRelPath = `${HTML_KNOWLEDGE_SUBDIR}/${mdName}`;
       wroteMd = true;
     }
-    saved.push({ name: fileName, relPath: `${HTML_KNOWLEDGE_SUBDIR}/${fileName}`, replaced: existed, backup, mdRelPath, mdBackup });
+    saved.push({
+      name: fileName,
+      relPath: `${HTML_KNOWLEDGE_SUBDIR}/${fileName}`,
+      replaced: existed,
+      backup,
+      mdRelPath,
+      mdBackup,
+      ...(recycleName ? { recycleName } : {}),
+    });
   }
   if (wroteMd) void triggerShelfIndexRebuild();
   return saved;
@@ -444,6 +453,7 @@ export async function deleteHtmlShelfItems(names = []) {
   const deleted = [];
   const failed = [];
   let mdRemoved = false;
+  let job = null;
   const list = Array.isArray(names) ? names.slice(0, 500) : [];
   for (let i = 0; i < list.length; i += 1) {
     const raw = list[i];
@@ -460,37 +470,38 @@ export async function deleteHtmlShelfItems(names = []) {
       const st = await fs.stat(abs).catch(() => null);
       if (!st || !st.isFile()) throw new Error('文件不存在');
       if (!/\.html?$/i.test(abs)) throw new Error('不是 HTML 文件');
-      const backupDir = path.join(dir, '.backups');
-      await ensureDir(backupDir);
-      const base = path.basename(abs);
-      const ext = path.extname(base);
-      const stem = base.slice(0, -ext.length);
-      const backupName = stem + '-' + stamp + '-' + i + ext;
-      await fs.copyFile(abs, path.join(backupDir, backupName));
-      const backup = HTML_KNOWLEDGE_SUBDIR + '/.backups/' + backupName;
-      let mdBackup = '';
+      if (!job) job = await openShelfBackup('shelf-html');
+      await job.addFile({ rel, src: abs });
       let mdExists = false;
       const mdAbs = abs.replace(/\.html?$/i, '.md');
       if (mdAbs !== abs) {
         mdExists = await fs.stat(mdAbs).then((s) => s.isFile()).catch(() => false);
-        if (mdExists) {
-          const mdBackupName = stem + '-' + stamp + '-' + i + '.md';
-          await fs.copyFile(mdAbs, path.join(backupDir, mdBackupName));
-          mdBackup = HTML_KNOWLEDGE_SUBDIR + '/.backups/' + mdBackupName;
-        }
+        if (mdExists) await job.addFile({ rel: rel.replace(/\.html?$/i, '.md'), src: mdAbs });
       }
       await fs.unlink(abs);
       if (mdExists) {
         await fs.unlink(mdAbs).catch(() => {});
         mdRemoved = true;
       }
-      deleted.push({ name: rel, backup, ...(mdBackup ? { mdBackup } : {}) });
+      deleted.push({ name: rel });
     } catch (e) {
       failed.push({ name: String(raw ?? ''), error: e && e.message ? e.message : String(e) });
     }
   }
+  let recycleName = '';
+  if (job) {
+    try {
+      const done = await job.finish();
+      if (done) {
+        recycleName = done.name;
+        for (const d of deleted) d.backup = done.backup;
+      }
+    } catch {
+      // 回收站归档失败不影响已完成的删除
+    }
+  }
   if (mdRemoved) void triggerShelfIndexRebuild('html-shelf-delete');
-  return { ok: failed.length === 0 || deleted.length > 0, deleted, failed };
+  return { ok: failed.length === 0 || deleted.length > 0, deleted, failed, ...(recycleName ? { recycleName } : {}) };
 }
 
 /** 本地手动上传 HTML 文件到 40-知识/html书架/（与单发附件入库同一套命名/备份/抽 .md 逻辑）。 */
@@ -545,7 +556,7 @@ export async function exportHtmlShelfFiles(names = []) {
       const abs = path.resolve(dir, ...rel.split('/'));
       const check = process.platform === 'win32' ? abs.toLowerCase() : abs;
       if (!check.startsWith(rootLower + path.sep)) continue;
-      if (!/[.]html?$/i.test(abs)) continue;
+      if (!/[.](html?|xhtml)$/i.test(abs)) continue;
       const st = await fs.stat(abs).catch(() => null);
       if (!st || !st.isFile()) continue;
       if (!seen.has(rel)) {

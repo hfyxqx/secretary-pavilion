@@ -328,7 +328,7 @@ export function renderUpstreamsPanel(onSaved?: () => void): UpstreamsPanelHandle
     discardBtn = button('放弃修改', 'ghost');
     saveBtn.addEventListener('click', () => void save());
     discardBtn.addEventListener('click', () => void discard());
-    actions.append(addBtn, saveBtn, discardBtn);
+    actions.append(addBtn, discardBtn, saveBtn);
     dirtyNote = el('span', { class: 'note warn' }, '有改动还没保存。');
     actions.appendChild(dirtyNote);
     host.appendChild(actions);

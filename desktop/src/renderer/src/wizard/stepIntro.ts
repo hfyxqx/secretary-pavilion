@@ -12,14 +12,14 @@ const FLOW: Array<{ icon: string; title: string; desc: string; time: string; pre
   {
     icon: '◈',
     title: '意识引擎与核心文档',
-    desc: '默认用内置引擎；看一眼六份核心文档各管什么，之后可以导入旧助手记忆或让 AI 帮写。',
+    desc: '默认用内置引擎；先导入旧助手记忆或从头编写核心文档，再看这个引擎的文档状态与运行流程。',
     time: '约 1–2 分钟',
     prep: '可选：本机已有的 agent 软件',
   },
   {
     icon: '⌁',
     title: '连接第一台 agent',
-    desc: '为你常用的 agent 生成专属连接和专属口令，填进客户端就能用；也可以先不接。',
+    desc: '为你常用的 agent 生成专属连接和专属密钥，填进客户端就能用；也可以先不接。',
     time: '约 2 分钟',
     prep: '一个 agent 客户端（电脑或手机）',
   },
@@ -91,8 +91,8 @@ export function renderStepIntro(ctx: WizardCtx): void {
   const actions = el('div', { class: 'step-actions' });
   const start = bigButton('开始设置');
   const browse = ghostButton('先逛管理台');
-  actions.appendChild(start);
   actions.appendChild(browse);
+  actions.appendChild(start);
   p.appendChild(actions);
   start.addEventListener('click', async () => {
     start.disabled = true;

@@ -413,8 +413,8 @@ async function renderDocs(body: HTMLElement, initialFile: string | undefined, ho
       sync();
     });
     const meter = el('span', { class: 'muted mono', style: 'font-size:12px;margin-left:auto' });
-    row.appendChild(save);
     row.appendChild(revert);
+    row.appendChild(save);
     row.appendChild(meter);
     editor.appendChild(row);
     editor.appendChild(note('保存前会先给你看改了什么；保存是整份替换，代理不会自动备份旧内容。'));

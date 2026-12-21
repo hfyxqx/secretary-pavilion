@@ -345,13 +345,13 @@ export async function renderSkills(host: HTMLElement, opts?: { file?: string; se
   const removeSkill = async (skill: ShelfSkill): Promise<void> => {
     const confirmed = await modal({
       title: `删除技能「${skill.displayName || skill.name}」？`,
-      body: '会从书架删掉它的 zip 技能包并清掉书架元数据；删除前会把原 zip 备份到书架隐藏目录 .backups/，可找回。已传送到客户端的技能不受影响；还没送达的传送记录会一并取消。',
+      body: '会从书架删掉它的 zip 技能包并清掉书架元数据；删除后会放进回收站，可还原。已传送到客户端的技能不受影响；还没送达的传送记录会一并取消。',
       confirmLabel: '删除',
       cancelLabel: '取消',
       danger: true,
     });
     if (!confirmed) return;
-    const r = await api<{ ok?: boolean; error?: string; backup?: string }>(
+    const r = await api<{ ok?: boolean; error?: string; backup?: string; recycleName?: string }>(
       `/v1/admin/skills/${encodeURIComponent(skill.name)}`,
       'DELETE',
     );
@@ -359,7 +359,7 @@ export async function renderSkills(host: HTMLElement, opts?: { file?: string; se
       toast(r.error || '删除失败', { error: true });
       return;
     }
-    toast(`已删除「${skill.displayName || skill.name}」${r.data?.backup ? '（旧包已备份）' : ''}`);
+    toast(`已删除「${skill.displayName || skill.name}」${r.data?.recycleName ? '（已进回收站，可还原）' : r.data?.backup ? '（旧包已备份）' : ''}`);
     await load(false);
   };
 
@@ -368,7 +368,7 @@ export async function renderSkills(host: HTMLElement, opts?: { file?: string; se
     if (!names.length) return;
     const confirmed = await modal({
       title: `删除所选 ${names.length} 个技能？`,
-      body: '会从书架删掉所选技能的 zip 并清掉书架元数据；删除前会把每个原 zip 备份到 10-素材/技能书架/.backups/，可找回。已传送到客户端的技能不受影响；还没送达的传送记录会一并取消。',
+      body: '会从书架删掉所选技能的 zip 并清掉书架元数据；删除后会放进回收站，可还原。已传送到客户端的技能不受影响；还没送达的传送记录会一并取消。',
       confirmLabel: `删除 ${names.length} 个`,
       cancelLabel: '取消',
       danger: true,
@@ -389,7 +389,7 @@ export async function renderSkills(host: HTMLElement, opts?: { file?: string; se
     if (failed.length) {
       toast(`已删除 ${deleted.length} 个，${failed.length} 个失败：${failed[0].error || '未知原因'}`, { error: true });
     } else {
-      toast(`已删除 ${deleted.length} 个技能（原包已备份到 .backups/）`);
+      toast(`已删除 ${deleted.length} 个技能（已进回收站，可还原）`);
     }
     for (const n of names) shelfSelected.delete(n);
     shelfBatch = false;
@@ -998,8 +998,8 @@ export async function renderSkills(host: HTMLElement, opts?: { file?: string; se
         shelfList.classList.remove('skill-grid');
         const box = emptyState('书架还是空的');
         const row = el('div', { class: 'row', style: 'justify-content:center;gap:8px;margin-top:10px' });
-        row.appendChild(button('导入 ZIP 技能', 'primary', () => fileInput.click()));
         row.appendChild(button('去迁移页挑技能', 'ghost', () => gotoPage('migrate')));
+        row.appendChild(button('导入 ZIP 技能', 'primary', () => fileInput.click()));
         box.appendChild(row);
         shelfList.appendChild(box);
         return;

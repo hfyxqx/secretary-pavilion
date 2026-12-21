@@ -9,9 +9,9 @@ import * as toolsDoc from './toolsDoc.js';
 import { cleanAgentId, ensureAgentToken, listAgentTokens, markAgentConfirmed, removeAgentToken } from './agentTokens.js';
 
 /**
- * 统一新旧连接：注册表里已连过代理、但还没有专属口令记录的端（例如早期用全局 authToken 连的 Operit）
- * 补建专属口令；若它的系统提示词已经落在 tools.md `end:<id>` 分节，则标成“已确认/已处理”。
- * 幂等：已有口令的端不动，只补 confirmed 状态。
+ * 统一新旧连接：注册表里已连过代理、但还没有专属密钥记录的端（例如早期用全局 authToken 连的 Operit）
+ * 补建专属密钥；若它的系统提示词已经落在 tools.md `end:<id>` 分节，则标成“已确认/已处理”。
+ * 幂等：已有密钥的端不动，只补 confirmed 状态。
  */
 export async function backfillAgentConnections() {
   const reg = store.getRegistry();
@@ -47,8 +47,8 @@ export async function backfillAgentConnections() {
 }
 
 /**
- * 彻底移除一个 agent 的连接与相关记录：口令、桥接配置与转发表、设备登记、截取的提示词、
- * tools.md 分节、技能传送记录。先删登记再删口令，避免期间刷新列表触发 backfill 复活；
+ * 彻底移除一个 agent 的连接与相关记录：密钥、桥接配置与转发表、设备登记、截取的提示词、
+ * tools.md 分节、技能传送记录。先删登记再删密钥，避免期间刷新列表触发 backfill 复活；
  * 聊天会话与知识库内容不动。
  */
 export async function removeAgentConnection(endIdRaw) {
@@ -69,7 +69,7 @@ export async function removeAgentConnection(endIdRaw) {
 
 /**
  * 重置引导状态 + 清空全部 agent 接入记录（用于重测全流程）：引导步骤/完成标记复位，
- * 所有端的口令、桥接配置与转发表、设备登记、截取提示词、tools.md 的 end:* 分节、
+ * 所有端的密钥、桥接配置与转发表、设备登记、截取提示词、tools.md 的 end:* 分节、
  * 技能传送记录、统一提示词一起清理；聊天、记忆、知识库、核心文档、模型配置不动。
  * 清理前把受影响文件备份到 data/backups/reset-<时间戳>/，可找回。
  */
@@ -129,18 +129,40 @@ export async function resetOnboardingData() {
   return { ok: true, backupDir: backupRel, removedAgents };
 }
 
+const autoConfirmRunning = new Set();
+
+/** 新 agent 首次发过测试消息并截取到主系统提示词后，自动完成接入收尾（等价于点“已连接并发送过测试”）。 */
+export async function autoConfirmNewAgent(endIdRaw) {
+  const id = cleanAgentId(endIdRaw);
+  if (!id || autoConfirmRunning.has(id)) return null;
+  autoConfirmRunning.add(id);
+  try {
+    const tokens = await listAgentTokens();
+    const tokenRec = tokens.find((t) => t.id === id);
+    if (!tokenRec || tokenRec.confirmedAt) return null;
+    const captures = await prompt.latestCaptures().catch(() => ({}));
+    const cap = captures?.[id] || null;
+    if (!cap || !String(cap.content || '').trim()) return null;
+    return await confirmNewAgent(id);
+  } catch {
+    return null;
+  } finally {
+    autoConfirmRunning.delete(id);
+  }
+}
+
 export async function confirmNewAgent(endIdRaw) {
   const id = cleanAgentId(endIdRaw);
   if (!id) throw new Error('缺少 agent id');
   const tokens = await listAgentTokens();
   const tokenRec = tokens.find((t) => t.id === id);
-  if (!tokenRec) throw new Error(`还没有为 ${id} 生成接入口令`);
+  if (!tokenRec) throw new Error(`还没有为 ${id} 生成接入密钥`);
   const reg = store.getRegistry();
   const endRec = reg.ends?.[id] || null;
   const captures = await prompt.latestCaptures();
   const cap = captures?.[id] || null;
   if (!endRec && !cap) {
-    throw new Error(`还没检测到 ${tokenRec.name || id} 用这个口令连过代理：先在客户端里发一条测试消息，再回来点这个按钮`);
+    throw new Error(`还没检测到 ${tokenRec.name || id} 用这个密钥连过代理：先在客户端里发一条测试消息，再回来点这个按钮`);
   }
   if (!cap || !String(cap.content || '').trim()) {
     throw new Error(`${tokenRec.name || id} 已经连上，但还没截取到系统提示词：确认客户端会发送 system 提示词后再点一次`);
@@ -169,7 +191,7 @@ export async function confirmNewAgent(endIdRaw) {
     toolsSection = { saved: true, kept: false, title: up.title, chars: up.chars };
   }
 
-  // 顺手让该端的专属口令记录显示名跟上（仅当它还是默认 id 名时）
+  // 顺手让该端的专属密钥记录显示名跟上（仅当它还是默认 id 名时）
   if (tokenRec && (!tokenRec.name || tokenRec.name.toLowerCase() === id)) {
     const { ensureAgentToken } = await import('./agentTokens.js');
     await ensureAgentToken({ id, name: displayName });

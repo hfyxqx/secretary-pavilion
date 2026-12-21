@@ -9,6 +9,7 @@ import * as indexRebuild from './consciousness/indexRebuild.js';
 import * as registry from './consciousness/registry.js';
 import { vaultRoot } from './consciousness/store.js';
 import * as sessionStore from './store.js';
+import * as shelfTrash from './shelfTrash.js';
 
 const log = createLogger('recycle');
 
@@ -31,6 +32,8 @@ function retentionDays() {
 }
 
 function classify(name) {
+  const shelf = shelfTrash.shelfBackupMeta(name);
+  if (shelf) return shelf;
   if (name.startsWith('session-cleanup-')) return { kind: 'session-cleanup', label: '聊天记录清理', restorable: true };
   if (name.startsWith('session-delete-')) return { kind: 'session-delete', label: '删除对话', restorable: true };
   if (name.startsWith('conv-export-')) return { kind: 'conv-export', label: '对话导出整理', restorable: true };
@@ -89,6 +92,8 @@ async function scanItems() {
     } else if (meta.kind === 'conv-export') {
       const files = await fs.readdir(full).catch(() => []);
       kbCount = files.filter((f) => f.endsWith('.md')).length;
+    } else if (String(meta.kind || '').startsWith('shelf-')) {
+      kbCount = Array.isArray(manifest.items) ? manifest.items.length : 0;
     }
     items.push({
       name: ent.name,
@@ -100,6 +105,7 @@ async function scanItems() {
       sizeBytes,
       sessionCount,
       kbFileCount: kbCount,
+      fileCount: kbCount,
     });
   }
   items.sort((a, b) => b.createdAt - a.createdAt || a.name.localeCompare(b.name));
@@ -335,6 +341,18 @@ export async function restoreBackup(rawName) {
   if (!meta.restorable) return { ok: false, error: `「${meta.label}」备份不支持从回收站一键还原` };
 
   const warnings = [];
+  if (String(meta.kind || '').startsWith('shelf-')) {
+    const manifest = await readManifest(dir);
+    const out = await shelfTrash.restoreShelfBackup(dir, manifest);
+    if (!out || out.ok === false) return { ok: false, error: out?.error || '还原书架备份失败' };
+    log.info(`回收站还原书架 ${name}：文件 ${out.files || 0}（跳过已有 ${out.filesSkipped || 0}）`);
+    return {
+      ok: true,
+      name,
+      restored: { files: out.files || 0, filesSkipped: out.filesSkipped || 0, filesOverwritten: out.filesOverwritten || 0 },
+      warnings,
+    };
+  }
   if (meta.kind === 'session-cleanup' || meta.kind === 'session-delete') {
     const manifest = await readManifest(dir);
     const sessionFilesSrc = path.join(dir, 'sessions');

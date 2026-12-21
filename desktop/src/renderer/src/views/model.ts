@@ -76,7 +76,7 @@ export async function renderModel(host: HTMLElement): Promise<void> {
   saveBtn.type = 'submit';
   discardBtn.type = 'button';
   const actions = el('div', { class: 'row', style: 'margin-top:12px;gap:8px;align-items:center' });
-  actions.append(saveBtn, discardBtn, dirtyNote);
+  actions.append(discardBtn, saveBtn, dirtyNote);
   numCard.appendChild(actions);
 
   const numbersDirty = (): boolean => snapshot() !== baseline;

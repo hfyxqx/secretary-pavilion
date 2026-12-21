@@ -293,6 +293,14 @@ export async function adminRoutes(req, res, url) {
       probe: statusById.get(id)?.probe || null,
       autoApply: statusById.get(id)?.autoApply === true,
       lastAutoApply: statusById.get(id)?.lastAutoApply || null,
+      autoRemote: statusById.get(id)?.autoRemote !== false,
+      autoRemoteState: statusById.get(id)?.autoRemoteState || '',
+      autoRemoteError: statusById.get(id)?.autoRemoteError || '',
+      autoRemoteAt: statusById.get(id)?.autoRemoteAt || 0,
+      remoteDisabled: statusById.get(id)?.remoteDisabled === true,
+      autoUpdateState: statusById.get(id)?.autoUpdateState || '',
+      autoUpdateError: statusById.get(id)?.autoUpdateError || '',
+      autoUpdateAt: statusById.get(id)?.autoUpdateAt || 0,
     }));
     sendJSON(res, 200, { ok: true, hands, ends, latestBridgeVersion: mcp.bridgeLatestVersion() });
     return true;
@@ -341,15 +349,33 @@ export async function adminRoutes(req, res, url) {
   if (url.pathname === '/v1/admin/mcp-hands/guide' && req.method === 'GET') {
     try {
       const mcpSetup = await import('../mcpSetup.js');
+      const wr = url.searchParams.get('withRemote');
+      const withRemote = wr === null ? undefined : !/^(0|false|no)$/i.test(wr);
       sendJSON(
         res,
         200,
         await mcpSetup.buildGuide(url.searchParams.get('endId') || '', {
           standalone: url.searchParams.get('standalone') === '1',
+          ...(withRemote === undefined ? {} : { withRemote }),
         }),
       );
     } catch (e) {
       sendError(res, 400, e.message, 'invalid_request_error');
+    }
+    return true;
+  }
+  if (url.pathname === '/v1/admin/mcp-hands/remote-pref' && req.method === 'POST') {
+    const body = await readJSON(req).catch(() => ({}));
+    const endId = String(body.endId || '').trim();
+    if (!endId) {
+      sendError(res, 400, '缺少 endId', 'invalid_request_error');
+      return true;
+    }
+    try {
+      const mcp = await import('../mcpHands.js');
+      sendJSON(res, 200, await mcp.setAutoRemotePref(endId, body.enabled !== false));
+    } catch (e) {
+      sendJSON(res, 200, { ok: false, error: e instanceof Error ? e.message : String(e) });
     }
     return true;
   }
@@ -358,21 +384,40 @@ export async function adminRoutes(req, res, url) {
     await mcpSetup.handleAdminBundle(req, res, url);
     return true;
   }
+  if (url.pathname === '/v1/admin/mcp-hands/arm' && req.method === 'POST') {
+    const body = await readJSON(req).catch(() => ({}));
+    const endId = String(body.endId || '').trim();
+    if (!endId) {
+      sendError(res, 400, '缺少 endId', 'invalid_request_error');
+      return true;
+    }
+    try {
+      const mcp = await import('../mcpHands.js');
+      sendJSON(res, 200, await mcp.armHandConnection(endId, body.url));
+    } catch (e) {
+      sendJSON(res, 200, { ok: false, error: e instanceof Error ? e.message : String(e) });
+    }
+    return true;
+  }
   if (url.pathname === '/v1/admin/mcp-hands/activate' && req.method === 'POST') {
     const body = await readJSON(req).catch(() => ({}));
     try {
       const mcpSetup = await import('../mcpSetup.js');
-      const guide = await mcpSetup.buildGuide(String(body.endId || ''));
+      const guide = await mcpSetup.buildGuide(String(body.endId || ''), {
+        ...(typeof body.withRemote === 'boolean' ? { withRemote: body.withRemote } : {}),
+      });
       const cfg = getConfig();
       const list = Array.isArray(cfg.mcpHands) ? cfg.mcpHands.slice() : [];
       const idx = list.findIndex((x) => x && String(x.id || '').toLowerCase() === guide.endId);
+      const prev = idx >= 0 && list[idx] && typeof list[idx] === 'object' ? list[idx] : {};
       const next = {
-        ...(idx >= 0 && list[idx] && typeof list[idx] === 'object' ? list[idx] : {}),
+        ...prev,
         id: guide.endId,
         name: guide.name,
         url: String(body.url || guide.suggestedUrl),
         token: guide.config.token,
         enabled: true,
+        autoRemote: typeof body.withRemote === 'boolean' ? body.withRemote : prev.autoRemote !== false,
       };
       if (idx >= 0) list[idx] = next;
       else list.push(next);
@@ -427,6 +472,22 @@ export async function adminRoutes(req, res, url) {
     try {
       const mcp = await import('../mcpHands.js');
       const out = await mcp.uninstallBridgeComponent(endId);
+      sendJSON(res, 200, out);
+    } catch (e) {
+      sendJSON(res, 200, { ok: false, error: e instanceof Error ? e.message : String(e) });
+    }
+    return true;
+  }
+  if (url.pathname === '/v1/admin/mcp-hands/disable-remote' && req.method === 'POST') {
+    const body = await readJSON(req).catch(() => ({}));
+    const endId = String(body.endId || '').trim();
+    if (!endId) {
+      sendError(res, 400, '缺少 endId', 'invalid_request_error');
+      return true;
+    }
+    try {
+      const mcp = await import('../mcpHands.js');
+      const out = await mcp.disableRemoteHelper(endId);
       sendJSON(res, 200, out);
     } catch (e) {
       sendJSON(res, 200, { ok: false, error: e instanceof Error ? e.message : String(e) });

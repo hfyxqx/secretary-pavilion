@@ -757,7 +757,7 @@ async function renderLong(
       warnHost.replaceChildren();
       sync();
     });
-    actions.append(save, revert);
+    actions.append(revert, save);
     box.append(actions, errLine);
 
     function sync(): void {

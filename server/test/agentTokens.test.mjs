@@ -28,7 +28,7 @@ function fakeRes() {
   };
 }
 
-test('普通连接口令：每 agent 一个专属口令、一一对应，并绑定请求的端身份', async () => {
+test('基础连接密钥：每 agent 一个专属密钥、一一对应，并绑定请求的端身份', async () => {
   const cfg = await loadTempConfig(dataDir);
   cfg.consciousness.embedding.provider = 'none';
   cfg.authToken = 'admin-secret';

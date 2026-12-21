@@ -1,4 +1,4 @@
-// 普通连接（聊天接入）的 per-agent 口令：一个 agent 一个令牌，用口令直接识别端身份
+// 基础连接（聊天接入）的 per-agent 密钥：一个 agent 一个令牌，用密钥直接识别端身份
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { DATA_DIR } from './config.js';
@@ -40,7 +40,7 @@ async function saveAgentTokens(map) {
   await atomicWrite(TOKENS_FILE(), `${JSON.stringify(map, null, 2)}\n`);
 }
 
-/** 给一个 agent 生成/复用专属口令（同一个 id 稳定不变）。 */
+/** 给一个 agent 生成/复用专属密钥（同一个 id 稳定不变）。 */
 export async function ensureAgentToken({ id, name = '' } = {}) {
   return withLock(async () => {
     const agentId = cleanAgentId(id);
@@ -110,7 +110,7 @@ export async function ensureAgentPorts(id) {
   });
 }
 
-/** 标记这个 agent 已确认连上并处理过系统提示词（管理端据此收起 API 地址/口令）。 */
+/** 标记这个 agent 已确认连上并处理过系统提示词（管理端据此收起 API 地址/密钥）。 */
 export async function markAgentConfirmed(id, meta = {}) {
   return withLock(async () => {
     const agentId = cleanAgentId(id);

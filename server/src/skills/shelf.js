@@ -4,6 +4,7 @@ import { atomicWrite, createLogger, ensureDir, readFileIfExists, sha256 } from '
 import { consciousnessRoot, vaultRoot } from '../consciousness/store.js';
 import { cleanDescription, hasCjk, parseSkillMd } from './describe.js';
 import { buildZip, openZipBuffer, openZipFile } from './zip.js';
+import { openShelfBackup } from '../shelfTrash.js';
 
 const log = createLogger('skills');
 
@@ -434,11 +435,21 @@ export async function importShelfSkillZip({ filename = '', buffer, overwrite = f
   if (!zipPath) return { ok: false, error: '技能名称非法' };
   const existed = await fs.stat(zipPath).then((st) => st.isFile()).catch(() => false);
   if (existed && !overwrite) return { ok: false, conflict: true, name };
+  let oldBackup = '';
+  let oldRecycleName = '';
   if (existed) {
     try {
-      const backupDir = path.join(shelfRoot(), '.backups');
-      await ensureDir(backupDir);
-      await fs.copyFile(zipPath, path.join(backupDir, `${name}-${Date.now()}.zip`));
+      const beforeMeta = await readShelfMeta();
+      const job = await openShelfBackup('shelf-old-skill', {
+        skillName: name,
+        skillMeta: beforeMeta.skills?.[name] || null,
+      });
+      await job.addFile({ rel: `${name}.zip`, src: zipPath });
+      const done = await job.finish();
+      if (done) {
+        oldBackup = done.backup;
+        oldRecycleName = done.name;
+      }
     } catch {
       // 备份失败不阻断覆盖
     }
@@ -471,10 +482,11 @@ export async function importShelfSkillZip({ filename = '', buffer, overwrite = f
     skipped: skipped.length,
     zipBytes: zipBuf.length,
     overwritten: existed,
+    ...(oldBackup ? { backup: oldBackup, recycleName: oldRecycleName } : {}),
   };
 }
 
-/** 从书架删除一个技能：zip 先备份到 .backups/ 再删，并清掉书架元数据。 */
+/** 从书架删除一个技能：先把 zip 收进回收站备份，再删掉并清书架元数据。 */
 export async function deleteShelfSkill(nameRaw) {
   await migrateLegacyShelfDirs().catch(() => {});
   const name = String(nameRaw ?? '');
@@ -482,24 +494,28 @@ export async function deleteShelfSkill(nameRaw) {
   if (!zipPath) return { ok: false, error: '技能名称非法' };
   const existed = await fs.stat(zipPath).then((st) => st.isFile()).catch(() => false);
   if (!existed) return { ok: false, notFound: true, error: '书架里没有这个技能' };
+  const metaBefore = await readShelfMeta();
+  const skillMeta = metaBefore.skills?.[name] || null;
   let backup = '';
+  let recycleName = '';
   try {
-    const backupDir = path.join(shelfRoot(), '.backups');
-    await ensureDir(backupDir);
-    const backupPath = path.join(backupDir, `${name}-${Date.now()}.zip`);
-    await fs.copyFile(zipPath, backupPath);
-    backup = `10-素材/技能书架/.backups/${path.basename(backupPath)}`;
+    const job = await openShelfBackup('shelf-skill', { skillName: name, skillMeta });
+    await job.addFile({ rel: `${name}.zip`, src: zipPath });
+    const done = await job.finish();
+    if (done) {
+      backup = done.backup;
+      recycleName = done.name;
+    }
   } catch {
     // 备份失败不阻断删除
   }
   await fs.unlink(zipPath);
-  const meta = await readShelfMeta();
-  if (meta.skills?.[name]) {
-    delete meta.skills[name];
-    await writeShelfMeta(meta);
+  if (metaBefore.skills?.[name]) {
+    delete metaBefore.skills[name];
+    await writeShelfMeta(metaBefore);
   }
-  log.info(`已从书架删除技能：${name}${backup ? `（备份 ${backup}）` : ''}`);
-  return { ok: true, name, backup };
+  log.info(`已从书架删除技能：${name}${recycleName ? `（进回收站 ${recycleName}）` : ''}`);
+  return { ok: true, name, backup, recycleName };
 }
 
 export async function readShelfMeta() {

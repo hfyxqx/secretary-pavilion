@@ -90,7 +90,7 @@ function configuredBridgePort(endId) {
   return 0;
 }
 
-/** 与普通连接共用同一个 per-agent 专属口令：一个 agent 只有一个口令。 */
+/** 与基础连接共用同一个 per-agent 专属密钥：一个 agent 只有一个专属密钥。 */
 export async function ensureBridgeToken(endId) {
   const id = safeEndId(endId);
   if (!id) throw new Error('缺少端 id');
@@ -105,7 +105,7 @@ export async function verifyBridgeToken(endId, token) {
   return Boolean(rec && rec.id === id && sha256Equal(rec.token, token));
 }
 
-// 公开下载（bundle / helper）改用一次性短码：绑定端与用途，5 分钟过期，单次使用，不把长期口令放进 URL
+// 公开下载（bundle / helper）改用一次性短码：绑定端与用途，5 分钟过期，单次使用，不把长期密钥放进 URL
 const DOWNLOAD_CODE_TTL_MS = 5 * 60 * 1000;
 const DOWNLOAD_CODE_MAX = 200;
 const downloadCodes = new Map();
@@ -221,14 +221,27 @@ export function makeZip(entries) {
 }
 
 const BRIDGE_SRC_FILE = () => path.join(REPO_ROOT, 'bridge', 'bridge.mjs');
+const BRIDGE_SUPERVISOR_FILE = () => path.join(REPO_ROOT, 'bridge', 'bridge-supervisor.mjs');
+
+const INSTALL_MODES = {
+  msg01: { label: '桥接 + 常驻桥接（不装远程）', remote: false, standalone: true, remoteOnly: false },
+  msg02: { label: '桥接 + 常驻桥接 + 远程（安卓/Windows 常驻）', remote: true, standalone: true, remoteOnly: false },
+  msg1: { label: '只装桥接', remote: false, standalone: false, remoteOnly: false },
+  msg2: { label: '只装远程连接', remote: true, standalone: false, remoteOnly: true },
+  msg3: { label: '先装桥接，探测后再自动续装对应版本远程', remote: true, standalone: false, remoteOnly: false },
+};
+export function installModeInfo(mode) {
+  const key = String(mode || '').trim().toLowerCase();
+  return INSTALL_MODES[key] ? { mode: key, ...INSTALL_MODES[key] } : null;
+}
 
 async function coreGuide(endIdRaw, opts = {}) {
   const endId = safeEndId(endIdRaw);
   if (!endId) throw new Error('缺少端 id');
   const reg = getRegistry();
   const rec = reg.ends?.[endId];
-  if (!rec) throw new Error(`这个端还没接入代理: ${endId}（先让它在对话里连上代理）`);
-  const name = rec.name || endId;
+  if (!rec && opts.allowUnregistered !== true) throw new Error(`这个端还没接入代理: ${endId}（先让它在对话里连上代理）`);
+  const name = String(opts.name || rec?.name || endId).trim() || endId;
   const agent = guessAgent(endId, name);
   const defs = agentDefaults();
   const token = await ensureBridgeToken(endId);
@@ -278,50 +291,51 @@ async function coreGuide(endIdRaw, opts = {}) {
   const localhostUrl = `http://127.0.0.1:${bridgePort}/mcp`;
 
   const standaloneAllowed = isLocalConfiguredHand(endId);
-  const standalone = opts.standalone === true;
-  if (standalone && !standaloneAllowed) {
+  const modeInfo = installModeInfo(opts.mode);
+  const standalone = modeInfo ? modeInfo.standalone : opts.standalone === true;
+  const handRec = (Array.isArray(getConfig().mcpHands) ? getConfig().mcpHands : []).find((x) => x && safeEndId(x.id) === endId);
+  const withRemote = modeInfo ? modeInfo.remote : opts.withRemote === undefined ? handRec?.autoRemote !== false : opts.withRemote !== false;
+  const remoteOnly = modeInfo ? modeInfo.remoteOnly : false;
+  if (standalone && !standaloneAllowed && !modeInfo) {
     throw new Error('仅当代理与 agent 客户端在同一台设备时，才可开启“关闭客户端后也保持连接”');
   }
   const lifecycleHint = standalone
     ? '已手动开启“关闭客户端后也保持连接”（仅同设备）：除随客户端启动的配置外，再额外配置后台常驻/开机自启，以不带 --stdio 的方式运行桥接。'
     : '默认与客户端启动绑定：桥接作为客户端自己的 MCP server 用 --stdio 随客户端启动/退出；不要额外创建开机自启、计划任务或独立后台常驻进程。';
   const standaloneStep = standalone
-    ? '（手动选项已开启）额外配置后台常驻/开机自启：使用 node bridge.mjs --config config.json（不带 --stdio）在后台运行；Windows 可用启动目录隐藏脚本或计划任务，Linux/macOS 用 systemd/nohup。不需要时在管理端取消该选项并按提示停用。'
+    ? '（手动选项已开启）额外配置后台常驻/开机自启：使用 node bridge-supervisor.mjs --config config.json（不带 --stdio）在后台运行；Windows 可用启动目录隐藏脚本或计划任务，Linux/macOS 用 systemd/nohup。不需要时在管理端取消该选项并按提示停用。'
     : '';
   const installStep = '安装位置由 agent 按当前环境自行决定：选一个当前环境里可写、适合常驻的目录即可。';
 
   let tutorial;
   let prompt;
   if (wave === 'mcp') {
+    const spoken = modeInfo?.mode
+      ? modeInfo.mode
+      : withRemote
+        ? `帮我把秘书阁的桥接和远程连接装上${standalone ? '，关闭客户端后也保持连接' : ''}`
+        : `帮我把秘书阁的桥接装上，不用远程连接${standalone ? '，关闭客户端后也保持连接' : ''}`;
     tutorial = [
-      `确认 ${name} 已经连过代理（能正常和它对话；只接了普通连接也可以先装桥接）。`,
-      `第一波只装 MCP 桥接：点「复制给它的提示词」发给 ${name}，或下载桥接压缩包（bridge.mjs + config.json + 说明）。`,
-      installStep,
-      lifecycleHint,
-      ...(standaloneStep ? [standaloneStep] : []),
-      `桥接跑起来后，连接地址用 ${suggestedUrl}（和代理同一台电脑就用 ${localhostUrl}），令牌已经在压缩包的 config.json 里。`,
-      '回到本页点这个 agent 行的「安装桥接…」，看完教程点「好了，已装好桥接」（相当于保存地址并连接）：显示「桥接已连接」就能直接派工具和发技能了。',
-      '桥接连上后代理会通过 MCP 只读探测宿主系统与配置可写性，再在设备行里按结果选择推送第二波远程连接助手（不同平台 / 带不带自动改配置）。',
-      '桥接连上后会自动把 Skill 书架里的「讲解HTML」技能装进这只手（走 install_skill；已装过或书架上没有就跳过），不用再手动去书架点传送。',
+      `确认 ${name} 已经接上代理并能正常对话。`,
+      `对 ${name} 只发一句：「${spoken}」——TA 会自己向代理查询最新安装说明并完成安装。`,
+      remoteOnly
+        ? 'msg2 只装远程连接：桥接只作为远程助手的运行宿主，连上后代理会自动下发远程助手并关闭桥接工具，只保留远程通道（消息/传文件）；最后只需登录一次。'
+        : withRemote
+          ? '桥接连上后，管理端会自动探测环境并下发远程连接助手；最后只需完成一次 Tailscale 登录（管理端会弹出二维码，或按输出打开 AUTH_URL / 填授权密钥）。'
+        : standalone
+            ? '常驻桥接：不推送远程助手；关闭客户端后仍保持桥接连接（Windows 与安卓/Termux proot 均可用对应自启方式）。'
+            : '只装桥接：不推送远程助手，秘书阁通过局域网/本机直接调用工具。',
+      '需要手动兜底时可下载桥接压缩包（bridge-supervisor.mjs + bridge.mjs + config.json + README），放到 agent 设备解压。',
+      '装好后回到本页点「好了，已装好桥接」保存桥接地址并开始连接。',
     ];
-    const step2 = `2) 默认把桥接注册为当前客户端自己的 MCP server（如果有 MCP 配置入口，填 command: node，args: ["<安装目录>/bridge.mjs", "--config", "<安装目录>/config.json", "--stdio"]，随客户端启动/退出）；如果客户端没有自动启动入口，也只在客户端运行期间用 --stdio 启动。config.json 里的 skillsDir/roots/cwd 是代理预填的默认值，路径不存在或不符合当前环境时按实际改成可用目录（改后告诉我）。`;
-    const downloadNote = '下载地址是电脑的局域网地址，仅当前设备与电脑在同一局域网时可直接下载';
-    prompt = [
-      `在这台设备上（当前客户端：${name}）帮我安装「秘书阁桥接程序」并让它${standalone ? '随客户端启动并额外后台常驻（已手动开启同设备保持连接）' : '随客户端启动/退出（默认不要后台常驻）'}（第一波：只装 MCP server，让秘书阁可以无对话调用本机工具、读写文件、执行命令并接收技能；暂不带远程助手）。`,
-      `1) 选一个当前环境里可写、适合常驻的目录作为安装目录（下称 <安装目录>），建好后下载安装包并解压进去：用当前环境可用的方式下载 "${publicBundleUrl}"（${downloadNote}，例如 curl -fsSL "${publicBundleUrl}" -o sp-bridge.zip，Windows 可用 Invoke-WebRequest -Uri "${publicBundleUrl}" -OutFile sp-bridge.zip；连不上或失败就让我从秘书阁管理端下载 zip 后告诉你 zip 路径），应得到 bridge.mjs、config.json。`,
-      step2,
-      `2b) ${lifecycleHint}${standaloneStep ? ` ${standaloneStep}` : ''}`,
-      `3) 不要修改 config.json 的 id/token/port；${bridgePort} 端口被占用就告诉我，不要擅自换端口（管理端按这个端口找桥接）。这个 token 就是当前客户端的专属口令（和普通连接用的是同一个）。`,
-      `4) 自适配（重要）：你比代理更清楚当前客户端的环境，自行决定本地路径/常驻方式/技能目录，并创建一个配置改写脚本。把 config.json 的 connection 设为 {"adapter":"custom","command":"运行该脚本的命令"}；脚本读取环境变量 SP_BASE_URL、SP_API_KEY、SP_MODEL（另有 SP_CONNECTION_JSON），先备份再改写当前客户端的模型接口配置，成功退出码 0。若当前客户端把附件写成消息里的本机/虚拟路径（不是随消息带内容的文件块），且该路径在桥接环境不能直接读到，就在 config.json 的 attachmentPathMap 里加前缀映射（[{"from":"客户端报出的路径前缀/","to":"桥接环境实际可读目录/"}]），代理只按这条通用契约读取。代理只按此契约调用，不要求你迁就任何固定格式；完成后重启桥接并简述平台/配置路径/脚本命令。`,
-      `5) 完成后告诉我：桥接已运行、监听地址 http://<本机局域网IP>:<port>/mcp、你实际使用的安装目录与技能目录；并提醒我回秘书阁管理端「Agent 与工具」里 ${name} 那一行点「安装桥接…」→「好了，已装好桥接」保存桥接地址（否则管理端仍显示未装桥接）。后续管理端会通过 MCP 探测环境并按需推送第二波远程连接助手（tsnetMobile/connection 由代理或配置脚本维护）。`,
-    ].join('\n');
+    prompt = spoken;
   } else {
     const helperNotes = [];
     if (!platformInfo) helperNotes.push(`平台 ${platform} 暂无对应助手版本。`);
     else if (!hasHelperBinary) helperNotes.push(`电脑端尚未准备 ${platform} 版助手二进制（需先构建/放置）。`);
     if (tsnetMobile.enabled) {
       helperNotes.push(
-        `助手就绪后该 agent 的模型接口可改为 http://127.0.0.1:${mobilePort}/v1（口令仍是该 agent 专属口令）；电脑端 tailnet 节点为 ${remoteHost}:${proxyPort}。`,
+        `助手就绪后该 agent 的模型接口可改为 http://127.0.0.1:${mobilePort}/v1（密钥仍是该 agent 专属密钥）；电脑端 tailnet 节点为 ${remoteHost}:${proxyPort}。`,
         '首次启动按桥接输出里的 AUTH_URL 登录 Tailscale 授权一次（或在 config 填 authKey）。',
       );
     } else {
@@ -336,7 +350,7 @@ async function coreGuide(endIdRaw, opts = {}) {
       '这是第二波远程连接助手更新包（不是第一次安装 MCP 桥接用的包）；请已有桥接后再推送。',
       `解压覆盖现有桥接目录：更新 config.json、加入 ${bundleName}，然后重启桥接插件/进程（或由代理端通过 install_remote_helper 直接推送，无需手工）。`,
       ...helperNotes,
-      '桥接重启后回到管理端设备行查看「手机助手」状态；首次登录可点「Tailscale 登录」打开 AUTH_URL。',
+      '桥接重启后回到管理端设备行查看「远程助手」状态；首次登录可点「Tailscale 登录」打开 AUTH_URL。',
       adapter
         ? '助手就绪后可在设备行点「下发远程配置」让代理改写该 agent 的模型配置。'
         : '此版本不带自动改配置；需要切模型地址时交给 agent 的自适配脚本或手动填写。',
@@ -361,6 +375,9 @@ async function coreGuide(endIdRaw, opts = {}) {
     tsnetMobile,
     standaloneAllowed,
     standalone,
+    withRemote,
+    remoteOnly,
+    mode: modeInfo?.mode || (remoteOnly ? 'msg2' : standalone ? (withRemote ? 'msg02' : 'msg01') : withRemote ? 'msg3' : 'msg1'),
     hasHelperBinary,
     bundleName,
     installDir: defs.installDir,
@@ -368,38 +385,146 @@ async function coreGuide(endIdRaw, opts = {}) {
     localhostUrl,
     publicBundleUrl,
     tutorial,
-    prompt: `${BRIDGE_SETUP_MARKER}\n${prompt}`,
+    prompt: wave === 'helper' ? `${BRIDGE_SETUP_MARKER}\n${prompt}` : prompt,
+  };
+}
+
+/** 给已接入 agent 的实时安装步骤（供 proxy__bridge_setup 工具与压缩包 README 共用）。 */
+function agentSetupLines(guide) {
+  const c = guide.config;
+  const lifecycle = guide.standalone
+    ? '已开启常驻桥接（关闭客户端后也保持连接）：由外壳 bridge-supervisor.mjs 以后台方式常驻，不跟随客户端启停。'
+    : '本模式不是常驻：把桥接注册为当前客户端自己的 MCP server（如果有 MCP 配置入口），command 用 node，args 为 ["<安装目录>/bridge-supervisor.mjs", "--config", "<安装目录>/config.json", "--stdio"]，只随客户端启动/退出；不要额外创建开机自启、计划任务、VBS/launchd/Termux:Boot/service.d 脚本或独立后台常驻进程，也不要自行考虑常驻。';
+  const standaloneText = guide.standalone
+    ? [
+        '（常驻）不要用 --stdio 绑在任何客户端上，用外壳 `node bridge-supervisor.mjs --config config.json` 后台运行并开机自启：',
+        'Windows：在启动目录放隐藏 VBS 脚本，或用计划任务在登录时运行该命令（示例：WScript.Shell.Run "node <安装目录>/bridge-supervisor.mjs --config <安装目录>/config.json", 0, False）。',
+        '安卓二选一：',
+        'A. 无 root：装独立 Termux 与同来源的 Termux:Boot；Termux 内 `pkg install nodejs`，把桥接目录放到 Termux 家目录；写启动脚本（#!/data/data/com.termux/files/usr/bin/sh，先 `termux-wake-lock`，再 `cd <安装目录> && nohup node bridge-supervisor.mjs --config config.json >>bridge.log 2>&1 &`）放进 ~/.termux/boot/，开机自动拉起；Termux 是独立 UID，关掉 agent 客户端不会被一起杀。',
+        'B. 有 root：写 Magisk/KernelSU 的 /data/adb/service.d/sp-bridge.sh（#!/system/bin/sh，chmod 755，同样后台启动 `node bridge-supervisor.mjs --config config.json` 并重定向日志；Node 用 root 可执行的绝对路径），由 root 开机拉起，不依赖任何客户端 App。',
+        '不要把常驻进程只放在 agent 客户端自带 proot 里（会随 App 被系统按 UID 杀掉，不算常驻）；Linux 用 systemd，macOS 用 launchd/nohup。以后「更新桥接部件」只替换内层 bridge.mjs，由外壳自动热重启，不需要再重启客户端或外壳。',
+      ].join(' ')
+    : '';
+  const modeLabel = INSTALL_MODES[guide.mode]?.label || guide.mode || '';
+  const strictNote = `【模式约束】本次严格按 ${guide.mode}（${modeLabel}）执行：${guide.standalone ? '包含常驻/自启，按第 2 步配置。' : '不是常驻模式，不要做任何常驻/自启配置。'} 不要自行改成其它模式。`;
+  return [
+    strictNote,
+    `1) 选一个当前环境里可写、适合长期使用的目录作为安装目录（下称 <安装目录>），下载 "${guide.publicBundleUrl}" 并解压得到 bridge-supervisor.mjs、bridge.mjs、config.json、README.txt；下载地址是电脑局域网地址，仅同局域网可直接下载，失败就告诉主人从秘书阁管理端下载桥接压缩包并给出路径。`,
+    `2) ${lifecycle}${standaloneText ? ` ${standaloneText}` : ''} config.json 里的 skillsDir/roots/cwd 是代理预填默认值，路径不符合当前环境时按实际改成可用目录（改后告诉主人）。`,
+    `3) 不要修改 config.json 的 id/token/port；${c.port} 端口被占用就告诉主人，不要擅自换端口（管理端按这个端口找桥接）。这个 token 就是当前客户端的专属密钥（和基础连接共用），不要把它复述到对话里。`,
+    `4) 自适配（重要）：你比代理更清楚当前客户端的环境，自行决定本地路径/技能目录，并创建一个配置改写脚本（启动/常驻方式严格按第 2 步，不要自行增减）。把 config.json 的 connection 设为 {"adapter":"custom","command":"运行该脚本的命令"}；脚本读取环境变量 SP_BASE_URL、SP_API_KEY、SP_MODEL（另有 SP_CONNECTION_JSON），先备份再改写当前客户端的模型接口配置，成功退出码 0。若当前客户端把附件写成消息里的本机/虚拟路径（不是随消息带内容的文件块），且该路径在桥接环境不能直接读到，就在 config.json 的 attachmentPathMap 里加前缀映射（[{"from":"客户端报出的路径前缀/","to":"桥接环境实际可读目录/"}]），代理只按这条通用契约读取。代理只按此契约调用，不要求你迁就任何固定格式；完成后重启桥接并简述平台/配置路径/脚本命令。`,
+    `5) 启动桥接并确认监听 http://<本机局域网IP>:${c.port}/mcp（启动方式与第 2 步一致）；若设备上已有旧桥接（换装/升级）：先停掉旧进程，备份旧 config.json，用本次包覆盖 bridge-supervisor.mjs、bridge.mjs 与 config.json（id/token/port 以本次包为准），再按第 2 步启动。`,
+    guide.remoteOnly
+      ? '6) 本模式只装远程连接：桥接连上后，代理会自动下发对应的远程连接助手，随后自动关闭桥接工具（只保留远程通道/消息/传文件）；最后只需主人完成一次 Tailscale 登录（打开输出里的 AUTH_URL 或管理端弹出的二维码扫码；也可用授权密钥）。'
+      : guide.withRemote
+        ? '6) 桥接连上后，代理会自动探测平台并下发对应的远程连接助手；不需要手动推送，只需主人完成一次 Tailscale 登录（打开输出里的 AUTH_URL 或管理端弹出的二维码扫码；也可用授权密钥）。'
+        : guide.standalone
+          ? '6) 本模式只装桥接并开启常驻（关闭客户端后也保持连接）；不安装远程连接助手，也没有额外登录步骤。'
+          : '6) 本模式只装桥接：管理端不装远程连接助手，代理直接通过局域网/本机调用本机工具。',
+    '7) 完成后告诉主人：桥接已运行、安装目录与技能目录；管理端会自动探测并连上，不需要再点确认按钮。',
+  ];
+}
+
+/** 给内置代理工具 proxy__bridge_setup 的最新安装说明（按当前手实时生成，不落盘）。 */
+export async function buildAgentSetup(endIdRaw, opts = {}) {
+  const id = safeEndId(endIdRaw);
+  if (!id) throw new Error('缺少当前手 id');
+  const modeInfo = installModeInfo(opts.mode);
+  let withRemote = typeof opts.withRemote === 'boolean' ? opts.withRemote : undefined;
+  if (modeInfo) withRemote = modeInfo.remote;
+  if (withRemote === undefined) {
+    const list = Array.isArray(getConfig().mcpHands) ? getConfig().mcpHands : [];
+    const rec = list.find((x) => x && safeEndId(x.id) === id);
+    withRemote = rec?.autoRemote !== false;
+  }
+  if (modeInfo) {
+    const mcpHands = await import('./mcpHands.js');
+    await mcpHands.setInstallMode(id, modeInfo.mode).catch(() => {});
+  }
+  const guide = await coreGuide(id, {
+    wave: 'mcp',
+    ...(modeInfo ? { mode: modeInfo.mode } : {}),
+    standalone: modeInfo ? modeInfo.standalone : opts.standalone === true,
+    withRemote,
+    allowUnregistered: true,
+    ...(opts.name ? { name: opts.name } : {}),
+  });
+  const { token: _token, ...safeConfig } = guide.config;
+  return {
+    ok: true,
+    endId: guide.endId,
+    name: guide.name,
+    mode: guide.mode,
+    spoken: guide.prompt,
+    steps: agentSetupLines(guide),
+    bundleUrl: guide.publicBundleUrl,
+    bundleFilename: `sp-bridge-${guide.endId}.zip`,
+    suggestedUrl: guide.suggestedUrl,
+    localhostUrl: guide.localhostUrl,
+    withRemote: guide.withRemote,
+    remoteOnly: guide.remoteOnly === true,
+    standalone: guide.standalone,
+    config: safeConfig,
+    files: ['bridge-supervisor.mjs', 'bridge.mjs', 'config.json', 'README.txt'],
+    hint: '下载包里的 config.json 已填好专属密钥；不要把密钥复述到对话里。',
   };
 }
 
 async function bundleEntries(guide) {
   const bridgeSrc = await fs.readFile(BRIDGE_SRC_FILE(), 'utf8');
+  const supervisorSrc = await fs.readFile(BRIDGE_SUPERVISOR_FILE(), 'utf8');
   const configText = `${JSON.stringify(guide.config, null, 2)}\n`;
   const tm = guide.config.tsnetMobile || {};
-  const readme = [
-    `# 秘书阁桥接程序（${guide.name}）`,
-    '',
-    ...guide.tutorial.map((s, i) => `${i + 1}. ${s}`),
-    '',
-    '## 配置',
-    '```json',
-    configText.trim(),
-    '```',
-    '',
-    '## 启动',
-    '```',
-    `node bridge.mjs --config config.json`,
-    '```',
-    '',
-    guide.wave === 'helper' ? '## 第二波：远程连接助手（tsnet-mobile）' : '## 第一波：MCP 桥接',
+  const readme =
     guide.wave === 'helper'
-      ? tm.enabled
-        ? `本包含 ${guide.bundleName || 'tsnet-mobile'}；桥接启动时会自动拉起并跟随桥接退出，崩了自动重启。首次启动按输出里的 AUTH_URL 登录一次 Tailscale；就绪后手机 agent 模型接口可填 http://127.0.0.1:${tm.localPort}/v1。`
-        : '电脑端内置 Tailscale 尚未就绪，tsnetMobile 暂未启用；在电脑端启用 Tailscale 后重新生成。'
-      : '第一波只包含 MCP 桥接（不带远程助手）；桥接连上后由代理探测环境，再选择推送第二波远程连接助手。',
-    '',
-  ].join('\n');
+      ? [
+          `# 秘书阁桥接程序（${guide.name}）`,
+          '',
+          ...guide.tutorial.map((s, i) => `${i + 1}. ${s}`),
+          '',
+          '## 配置',
+          '```json',
+          configText.trim(),
+          '```',
+          '',
+          '## 启动',
+          '```',
+          `node bridge-supervisor.mjs --config config.json`,
+          '```',
+          '',
+          '## 第二波：远程连接助手（tsnet-mobile）',
+          tm.enabled
+            ? `本包含 ${guide.bundleName || 'tsnet-mobile'}；桥接启动时会自动拉起并跟随桥接退出，崩了自动重启。首次启动按输出里的 AUTH_URL 登录一次 Tailscale；就绪后手机 agent 模型接口可填 http://127.0.0.1:${tm.localPort}/v1。`
+            : '电脑端内置 Tailscale 尚未就绪，tsnetMobile 暂未启用；在电脑端启用 Tailscale 后重新生成。',
+          '',
+        ].join('\n')
+      : [
+          `# 秘书阁桥接程序（${guide.name}）`,
+          '',
+          ...agentSetupLines(guide),
+          '',
+          '## 配置',
+          '```json',
+          configText.trim(),
+          '```',
+          '',
+          '## 启动',
+          '```',
+          `node bridge-supervisor.mjs --config config.json`,
+          '```',
+          '',
+          '## 连接地址',
+          `- 局域网：${guide.suggestedUrl}`,
+          `- 同一台电脑：${guide.localhostUrl}`,
+          '',
+          '## 远程连接助手',
+          guide.withRemote
+            ? '桥接连上后，代理会自动探测本机平台并下发对应的远程助手；最后只需主人完成一次 Tailscale 登录（打开输出里的 AUTH_URL 或管理端弹出的二维码；也可用授权密钥）。'
+            : '管理端已关闭自动远程助手；本次只运行桥接。',
+          '',
+        ].join('\n');
   const entries = [
+    { name: 'bridge-supervisor.mjs', data: Buffer.from(supervisorSrc, 'utf8') },
     { name: 'bridge.mjs', data: Buffer.from(bridgeSrc, 'utf8') },
     { name: 'config.json', data: Buffer.from(configText, 'utf8') },
     { name: 'README.txt', data: Buffer.from(readme, 'utf8') },

@@ -94,6 +94,22 @@ export const PROXY_TOOL_DEFS = [
   {
     type: 'function',
     function: {
+      name: 'proxy__bridge_setup',
+      description:
+        '获取当前这只手安装/更新秘书阁桥接与远程连接的最新说明。主人说“装桥接/远程连接”或只发 msg0/msg1/msg2/msg3 时先调用本工具，按返回的 steps 与 bundleUrl 执行；不需要主人粘贴长提示词。mode：msg1 只装桥接；msg2 只装远程连接；msg3 两波一次解决；msg01 桥接+常驻桥接（不装远程）；msg02 桥接+常驻桥接+远程。严格按所传 mode：只有 msg01/msg02 配置常驻/自启，msg1/msg2/msg3 禁止创建任何常驻/自启脚本或后台常驻进程。',
+      parameters: {
+        type: 'object',
+        properties: {
+          mode: { type: 'string', enum: ['msg01', 'msg02', 'msg1', 'msg2', 'msg3'], description: '安装模式：msg1 只装桥接；msg2 只装远程；msg3 两波一次解决；msg01 桥接+常驻无远程；msg02 桥接+常驻+远程' },
+          standalone: { type: 'boolean', description: '主人明确要求关闭客户端后也保持连接时传 true（仅同设备可用）' },
+          withRemote: { type: 'boolean', description: '是否同时安装远程连接助手，默认 true；只要桥接时传 false' },
+        },
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
       name: 'proxy__transfer_status',
       description:
         '查询 proxy__transfer_file 启动的传输任务状态/进度。传大文件时循环调用它（每次最多等 waitSeconds 秒，默认 20，最大 25），直到 done=true 或 ok=false；不传 jobId 时列出当前/最近任务。不要自己写脚本等待。',
@@ -735,7 +751,7 @@ export async function executeProxyTool(name, args, ctx = {}) {
     }
     case 'proxy__core_write': {
       if (ctx?.isAgent && getConfig().agentCoreWrite !== true) {
-        return { ok: false, error: '普通连接口令不能写入核心文档（请让用户在管理端修改）' };
+        return { ok: false, error: '基础连接密钥不能写入核心文档（请让用户在管理端修改）' };
       }
       const next = await identity.writeDoc(args?.file, args?.content ?? '', args?.mode === 'append' ? 'append' : 'replace');
       return { ok: true, file: args?.file, chars: next.length };
@@ -747,6 +763,17 @@ export async function executeProxyTool(name, args, ctx = {}) {
     case 'proxy__memory_append': {
       const ok = await notes.appendNote(args?.text, { source: 'agent' });
       return { ok };
+    }
+    case 'proxy__bridge_setup': {
+      const ctxEnd = String(ctx?.endId || '').trim().toLowerCase();
+      if (!ctxEnd) return { ok: false, error: '找不到当前手 id，先完成基础连接再装桥接' };
+      const mcpSetup = await import('./mcpSetup.js');
+      return await mcpSetup.buildAgentSetup(ctxEnd, {
+        name: ctx?.endName || undefined,
+        ...(typeof args?.mode === 'string' && args.mode.trim() ? { mode: args.mode.trim().toLowerCase() } : {}),
+        standalone: args?.standalone === true,
+        ...(typeof args?.withRemote === 'boolean' ? { withRemote: args.withRemote } : {}),
+      });
     }
     case 'proxy__transfer_file':
       return await transferFile(args, ctx);

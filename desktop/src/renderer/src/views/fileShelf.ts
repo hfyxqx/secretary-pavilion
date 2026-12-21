@@ -57,7 +57,7 @@ export interface FileShelfConfig {
   metaOf: (item: ShelfFileItem) => string;
 }
 
-/** HTML / 文档书架共用的文件书架：点卡片打开、单个删除、批量选择删除（删除前备份到 .backups/）。 */
+/** HTML / 文档书架共用的文件书架：点卡片打开、单个删除、批量选择删除（删除后进回收站可还原）。 */
 export async function renderFileShelf(host: HTMLElement, cfg: FileShelfConfig): Promise<void> {
   const root = el('div');
   const refreshBtn = button('刷新', 'ghost', () => void load(true));
@@ -292,7 +292,7 @@ export async function renderFileShelf(host: HTMLElement, cfg: FileShelfConfig): 
     if (failed.length) {
       toast(`已删除 ${deleted.length} 个，${failed.length} 个失败：${failed[0].error || '未知原因'}`, { error: true });
     } else {
-      toast(list.length > 1 ? `已删除 ${deleted.length} 个${cfg.itemLabel}（已备份到 .backups/）` : `已删除${cfg.itemLabel}（已备份到 .backups/）`);
+      toast(list.length > 1 ? `已删除 ${deleted.length} 个${cfg.itemLabel}（已进回收站，可还原）` : `已删除${cfg.itemLabel}（已进回收站，可还原）`);
     }
     for (const k of list) selected.delete(k);
     if (!selected.size) batchMode = false;

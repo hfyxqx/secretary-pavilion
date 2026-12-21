@@ -244,12 +244,12 @@ export function renderStepImport(ctx: WizardCtx): void {
     if (!software.length) {
       status.appendChild(statusBox('waiting', '没有扫到已知的 agent 软件（OpenClaw / Hermes / OpenBot / Claude Code / Codex / Gemini CLI / OpenCode）。可以重扫，或返回重选。'));
       const row = stepActions();
-      const again = bigButton('重新扫描');
-      again.addEventListener('click', () => void showScan());
-      row.appendChild(again);
       const backBtn = ghostButton('返回重选');
       backBtn.addEventListener('click', () => showModal());
       row.appendChild(backBtn);
+      const again = bigButton('重新扫描');
+      again.addEventListener('click', () => void showScan());
+      row.appendChild(again);
       status.appendChild(row);
       return;
     }
@@ -484,8 +484,8 @@ export function renderStepImport(ctx: WizardCtx): void {
     const row = stepActions();
     const yes = bigButton('提取已启用的 skill');
     const no = ghostButton('不用提取，跳过');
-    row.appendChild(yes);
     row.appendChild(no);
+    row.appendChild(yes);
     box.appendChild(row);
     p.appendChild(box);
     yes.addEventListener('click', () => void showSkills(target));

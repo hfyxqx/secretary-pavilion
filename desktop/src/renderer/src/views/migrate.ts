@@ -347,7 +347,7 @@ export async function renderMigrate(host: HTMLElement): Promise<void> {
     const pickBtn = button('按勾选导入', 'primary');
     pickBtn.dataset.pick = '1';
     const allBtn = button('全部导入（含专用）', 'ghost');
-    actionsBottom.append(pickBtn, allBtn);
+    actionsBottom.append(allBtn, pickBtn);
     planOut.appendChild(actionsBottom);
     planOut.appendChild(
       note('导入前会把要覆盖/写入的文件备份到迁移备份目录；导入后可在下方看到逐项结果与回滚命令。'),

@@ -191,7 +191,7 @@ export async function renderAccessPage(host: HTMLElement, opts?: { file?: string
     if (!host.isConnected) return;
     agentsLoading = false;
     if (!cc.ok || !cc.data) {
-      connsError = cc.error || '读取 agent 连接口令失败';
+      connsError = cc.error || '读取 agent 连接密钥失败';
     } else {
       conns = cc.data;
     }
@@ -220,7 +220,7 @@ export async function renderAccessPage(host: HTMLElement, opts?: { file?: string
   const adminTokenCard = (st: AccessStatus): HTMLElement => {
     const box = card('管理口令（全局）');
     box.appendChild(
-      note('管理端和引导页用这个口令；agent 客户端优先用该 agent 自己的专属口令，全局口令也可以作为兼容口令直接连代理。'),
+      note('管理端和引导页用这个口令；agent 客户端优先用该 agent 自己的专属密钥，全局口令也可以作为兼容口令直接连代理。'),
     );
     if (freshToken) {
       box.appendChild(
@@ -246,13 +246,13 @@ export async function renderAccessPage(host: HTMLElement, opts?: { file?: string
       return box;
     }
     box.appendChild(
-      note('已设置。重设后管理端旧口令立即失效（管理端本机会自动保存新口令）；各 agent 的专属口令不受影响。'),
+      note('已设置。重设后管理端旧口令立即失效（管理端本机会自动保存新口令）；各 agent 的专属密钥不受影响。'),
     );
     const row = el('div', { class: 'row', style: 'margin-top:10px' });
     const btn = button('重设口令', 'ghost', async () => {
       const confirmed = await modal({
         title: '重设管理口令？',
-        body: '重设后管理端需要用新口令重新连接，原口令无法找回；各 agent 的专属口令不受影响。管理端本机会自动保存新口令。',
+        body: '重设后管理端需要用新口令重新连接，原口令无法找回；各 agent 的专属密钥不受影响。管理端本机会自动保存新口令。',
         confirmLabel: '重设口令',
         cancelLabel: '取消',
         danger: true,
@@ -268,7 +268,7 @@ export async function renderAccessPage(host: HTMLElement, opts?: { file?: string
   const remoteAgentsCard = (st: AccessStatus): HTMLElement => {
     const box = card('远程接入信息（按 agent）');
     box.appendChild(
-      note('每个 agent 有自己的专属口令和远程地址：正在用哪个 agent 客户端，就填那个 agent 的那一份；口令互不通用。'),
+      note('每个 agent 有自己的专属密钥和远程地址：正在用哪个 agent 客户端，就填那个 agent 的那一份；密钥互不通用。'),
     );
     if (!conns) {
       if (connsError && !agentsLoading) {
@@ -281,7 +281,7 @@ export async function renderAccessPage(host: HTMLElement, opts?: { file?: string
     }
     const list = Array.isArray(conns.connections) ? conns.connections : [];
     if (!list.length) {
-      box.appendChild(emptyState('还没有为 agent 生成连接口令。', { label: '去接入 agent', onClick: goDevices }));
+      box.appendChild(emptyState('还没有为 agent 生成连接密钥。', { label: '去接入 agent', onClick: goDevices }));
       return box;
     }
     const remote = activeRemote(st);
@@ -299,12 +299,12 @@ export async function renderAccessPage(host: HTMLElement, opts?: { file?: string
       if (tm?.enabled) {
         tags.appendChild(
           tm.ready
-            ? pill('手机助手已就绪', 'ok')
+            ? pill('远程助手已就绪', 'ok')
             : tm.state === 'auth_required'
-              ? pill('手机助手待登录', 'warn')
+              ? pill('远程助手待登录', 'warn')
               : tm.state === 'error'
-                ? pill('手机助手出错', 'err')
-                : pill('手机助手启动中', 'off'),
+                ? pill('远程助手出错', 'err')
+                : pill('远程助手启动中', 'off'),
         );
       }
       head.appendChild(tags);
@@ -313,7 +313,7 @@ export async function renderAccessPage(host: HTMLElement, opts?: { file?: string
       const settled = Boolean(c.confirmedAt || c.connected || h?.mcpStatus === 'connected');
       if (settled && !expandedAgents.has(c.id)) {
         item.appendChild(
-          el('div', { class: 'muted', style: 'font-size:12px;margin-top:4px' }, '已接入，远程地址与口令默认收起。'),
+          el('div', { class: 'muted', style: 'font-size:12px;margin-top:4px' }, '已接入，远程地址与专属密钥默认收起。'),
         );
         const toggleRow = el('div', { class: 'row', style: 'margin-top:8px;flex-wrap:wrap' });
         toggleRow.appendChild(
@@ -338,7 +338,7 @@ export async function renderAccessPage(host: HTMLElement, opts?: { file?: string
         item.appendChild(
           copyField('完整端点（chat/completions）', remote.chat, '客户端要求填完整 Chat Completions URL 时用这条。'),
         );
-        item.appendChild(copyField('专属口令（Bearer）', c.token || '', '只属于这个 agent 的口令。'));
+        item.appendChild(copyField('专属密钥（Bearer）', c.token || '', '只属于这个 agent 的专属密钥。'));
       } else {
         item.appendChild(
           note('还没有可用的远程通道：先在下面启用「内置 Tailscale」或「Cloudflare 临时地址」，这里就会出现远程地址。', 'warn'),
@@ -352,14 +352,14 @@ export async function renderAccessPage(host: HTMLElement, opts?: { file?: string
             copyField(
               '手机本机地址（填在手机客户端里）',
               local,
-              '手机上的远程助手已就绪；在手机客户端里填这条地址，口令仍是上面的专属口令，手机不需要装 Tailscale App。',
+              '手机上的远程助手已就绪；在手机客户端里填这条地址，密钥仍是上面的专属密钥，手机不需要装 Tailscale App。',
             ),
           );
         } else if (tm.state === 'auth_required' && tm.authUrl) {
           const authUrl = tm.authUrl;
           item.appendChild(statusBox('waiting', '手机端远程助手还需要用 Tailscale 登录一次。'));
           const row = el('div', { class: 'row', style: 'margin-top:8px;flex-wrap:wrap' });
-          row.appendChild(button('手机扫码登录', 'ghost', () => openTailscaleLoginQr(c.name || c.id, authUrl)));
+          row.appendChild(button('手机扫码登录', 'ghost', () => openTailscaleLoginQr(c.name || c.id, authUrl, c.id)));
           row.appendChild(button('电脑浏览器登录', 'ghost', () => window.open(authUrl, '_blank')));
           item.appendChild(row);
           item.appendChild(
@@ -395,7 +395,7 @@ export async function renderAccessPage(host: HTMLElement, opts?: { file?: string
           if (remote) {
             lines.push(`远程地址（Base URL）：${remote.base}`);
             lines.push(`完整端点：${remote.chat}`);
-            lines.push(`专属口令（Bearer）：${c.token || ''}`);
+            lines.push(`专属密钥（Bearer）：${c.token || ''}`);
           }
           if (tm?.ready) lines.push(`手机本机地址：http://127.0.0.1:${tm.localPort ?? c.mobilePort ?? 18787}/v1`);
           if (!remote && !tm?.ready) lines.push('（还没有可用的远程通道或手机端助手）');
@@ -444,7 +444,7 @@ export async function renderAccessPage(host: HTMLElement, opts?: { file?: string
       stopBtn.addEventListener('click', async () => {
         const ok = await modal({
           title: '停用内置 Tailscale？',
-          body: '停用后在外面的手机/电脑会暂时连不上代理，已生成的专属口令仍然有效，随时可以再启用。',
+          body: '停用后在外面的手机/电脑会暂时连不上代理，已生成的专属密钥仍然有效，随时可以再启用。',
           confirmLabel: '停用',
           cancelLabel: '取消',
         });
@@ -464,8 +464,8 @@ export async function renderAccessPage(host: HTMLElement, opts?: { file?: string
       box.appendChild(statusBox('waiting', '需要登录一次 Tailscale 账号，登录后会自动就绪。'));
       box.appendChild(copyField('登录链接（浏览器打开）', ts.authUrl));
       const row = el('div', { class: 'row', style: 'margin-top:10px' });
-      row.appendChild(button('手机扫码登录', 'primary', () => openTailscaleLoginQr('内置 Tailscale', ts.authUrl)));
       row.appendChild(button('打开登录页面', 'ghost', () => window.open(ts.authUrl, '_blank')));
+      row.appendChild(button('手机扫码登录', 'primary', () => openTailscaleLoginQr('内置 Tailscale', ts.authUrl)));
       box.appendChild(row);
 
       box.appendChild(
@@ -566,7 +566,7 @@ export async function renderAccessPage(host: HTMLElement, opts?: { file?: string
     );
 
     if (cf.state === 'running' && cf.url) {
-      box.appendChild(copyField('通道地址（Base URL）', `${cf.url}/v1`, '公网地址，务必配合专属口令或管理口令使用。'));
+      box.appendChild(copyField('通道地址（Base URL）', `${cf.url}/v1`, '公网地址，务必配合专属密钥或管理口令使用。'));
       const row = el('div', { class: 'row', style: 'margin-top:10px' });
       const closeBtn = button('关闭隧道', 'ghost');
       closeBtn.addEventListener('click', async () => {
@@ -656,7 +656,7 @@ export async function renderAccessPage(host: HTMLElement, opts?: { file?: string
       el(
         'li',
         {},
-        '客户端配置：打开对应 agent 的模型 / API 设置，填「远程接入信息（按 agent）」里对应 agent 的远程地址和专属口令；Tailscale 通道手机装 Tailscale 或 NovaScale，Cloudflare 通道不用额外 App。',
+        '客户端配置：打开对应 agent 的模型 / API 设置，填「远程接入信息（按 agent）」里对应 agent 的远程地址和专属密钥；Tailscale 通道手机装 Tailscale 或 NovaScale，Cloudflare 通道不用额外 App。',
       ),
     );
     ol.appendChild(
@@ -746,7 +746,7 @@ export async function renderAccessPage(host: HTMLElement, opts?: { file?: string
   }
 
   const root = el('div');
-  root.appendChild(pageHeader('远程访问', '出门在外也能连上代理：按 agent 拿远程地址和专属口令'));
+  root.appendChild(pageHeader('远程访问', '出门在外也能连上代理：按 agent 拿远程地址和专属密钥'));
   const body = el('div');
   body.appendChild(skeleton('detail', 4));
   root.appendChild(body);

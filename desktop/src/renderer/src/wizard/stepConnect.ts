@@ -62,7 +62,7 @@ export function renderStepConnect(ctx: WizardCtx): void {
         const authFailTotal = Object.values(status.authFails || {}).reduce((a, b) => a + b, 0);
         if (authFailTotal > 0 && candidates.length === 0) {
           statusHost.replaceChildren(
-            statusBox('err', `有 ${authFailTotal} 次请求被口令拦截（未通过鉴权）：请在客户端里填写上面显示的专属口令，保存后再发一句话。`),
+            statusBox('err', `有 ${authFailTotal} 次请求被口令拦截（未通过鉴权）：请在客户端里填写上面显示的专属密钥，保存后再发一句话。`),
           );
         }
         if (!candidates.length) {
@@ -83,12 +83,12 @@ export function renderStepConnect(ctx: WizardCtx): void {
         el(
           'div',
           { class: 'status-box ok', style: 'margin-bottom:10px' },
-          `已为「${conn.id}」生成专属连接。下面的专属口令只给这一台 agent 用，不是管理端口令，也不能访问管理界面。`,
+          `已为「${conn.id}」生成专属连接。下面的专属密钥只给这一台 agent 用，不是管理端口令，也不能访问管理界面。`,
         ),
       );
       credentialsHost.appendChild(copyLine('模型接口地址（完整路径）', ctx.clientCfg.chatEndpoint, '如果客户端要求填「Base URL/基础地址」，用下面那条。'));
       credentialsHost.appendChild(copyLine('基础地址（Base URL）', `${ctx.clientCfg.baseUrl}/v1`, '有的客户端会自己补 /chat/completions，就填这条。两条只填一条，错了客户端会连不上。'));
-      credentialsHost.appendChild(copyLine('专属口令', conn.token, '如果客户端要求 Bearer，就填在对应栏里；之后在「Agent 与工具」里也能看到这条连接。'));
+      credentialsHost.appendChild(copyLine('专属密钥', conn.token, '如果客户端要求 Bearer，就填在对应栏里；之后在「Agent 与工具」里也能看到这条连接。'));
 
       const probeRow = el('div', { class: 'row', style: 'margin-top:10px' });
       const probeBtn = ghostButton('本机自检这条地址');
@@ -108,7 +108,7 @@ export function renderStepConnect(ctx: WizardCtx): void {
     };
 
     const nameField = el('div');
-    nameField.appendChild(el('label', {}, '给这台 agent 起个名字（会为TA生成专属连接与专属口令）'));
+    nameField.appendChild(el('label', {}, '给这台 agent 起个名字（会为TA生成专属连接与专属密钥）'));
     const nameInput = el('input', { type: 'text', placeholder: '例如：我的手机 / Hermes' });
     nameInput.value = 'my-agent';
     nameField.appendChild(nameInput);
@@ -193,8 +193,8 @@ export function renderStepConnect(ctx: WizardCtx): void {
       const tryBtn = bigButton('试一句');
       const secondBtn = ghostButton('接第二台设备');
       const enter = bigButton('进入管理台');
-      actions.appendChild(tryBtn);
       actions.appendChild(secondBtn);
+      actions.appendChild(tryBtn);
       actions.appendChild(enter);
       p.appendChild(actions);
       const runComplete = async (btn: HTMLButtonElement, next?: { page?: string; testbench?: boolean }): Promise<void> => {
@@ -225,8 +225,8 @@ export function renderStepConnect(ctx: WizardCtx): void {
       const row = stepActions();
       const save = bigButton('保存系统提示词');
       const skip = ghostButton('客户端没带系统提示词，跳过保存');
-      row.appendChild(save);
       row.appendChild(skip);
+      row.appendChild(save);
       capHost.appendChild(row);
       capHost.appendChild(el('div', { class: 'muted', style: 'font-size:11.5px;margin-top:8px' }, '保存后会按软件分节记入核心文档 tools.md，供模型区分不同 agent 软件。'));
       const out = el('div');

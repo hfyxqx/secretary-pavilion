@@ -16,7 +16,7 @@ import { fileURLToPath } from 'node:url';
 import readline from 'node:readline';
 import net from 'node:net';
 
-const VERSION = '1.3.0';
+const VERSION = '1.3.2';
 const CONFIG_VERSION = 2;
 const MAX_BODY_BYTES = 64 * 1024 * 1024;
 const MAX_EXEC_OUTPUT = 64 * 1024;
@@ -137,6 +137,7 @@ export function resolveConfig(overrides = {}, opts = {}) {
   };
   tm.enabled = tm.enabled === true;
   tm.binary = relToBase(tm.binary || 'tsnet-mobile');
+  if (process.platform === 'win32' && !/\.exe$/i.test(tm.binary)) tm.binary = `${tm.binary}.exe`;
   tm.stateDir = relToBase(tm.stateDir || '.tsnet-mobile');
   tm.hostname = String(tm.hostname || '').trim() || `sp-${String(cfg.id || 'hand').toLowerCase().replace(/[^a-z0-9-]/g, '-')}`.slice(0, 63);
   tm.remoteHost = String(tm.remoteHost || '').trim();
@@ -546,7 +547,7 @@ async function applyConnectionForAgent(cfg, args = {}) {
   const baseUrl =
     String(args.baseUrl || '').trim() ||
     (tm.enabled ? `http://127.0.0.1:${Number(tm.localPort) || 18787}/v1` : '');
-  if (!baseUrl) return toolError('未启用手机侧 tsnet 助手，无法确定本机代理地址（tsnetMobile.enabled=false）');
+  if (!baseUrl) return toolError('未启用远程助手，无法确定本机代理地址（tsnetMobile.enabled=false）');
   const apiKey = String(args.apiKey || cfg.token || '').trim();
   if (!apiKey) return toolError('桥接缺少 token，无法写入 agent 口令');
   if (adapter !== 'hermes') {
@@ -876,7 +877,7 @@ export function createTsnetMobileSupervisor(cfg, deps = {}) {
       return;
     }
     if (text.startsWith('ERROR:')) {
-      setError(text.slice('ERROR:'.length).trim() || '手机侧 tsnet 助手报错');
+      setError(text.slice('ERROR:'.length).trim() || '远程助手报错');
       return;
     }
     if (text.startsWith('PING')) {
@@ -955,7 +956,7 @@ export function createTsnetMobileSupervisor(cfg, deps = {}) {
       return;
     }
     if (!tm.binary || !existsSync(tm.binary)) {
-      setError(`找不到手机侧 tsnet 助手: ${tm.binary}`);
+      setError(`找不到远程助手: ${tm.binary}`);
       return;
     }
     const execBin = executableBinaryPath(tm.binary);
@@ -986,7 +987,7 @@ export function createTsnetMobileSupervisor(cfg, deps = {}) {
         stdio: ['pipe', 'pipe', 'pipe'],
       });
     } catch (e) {
-      setError(`启动手机侧 tsnet 助手失败: ${e?.message || String(e)}`);
+      setError(`启动远程助手失败: ${e?.message || String(e)}`);
       scheduleRestart();
       return;
     }
@@ -1016,7 +1017,7 @@ export function createTsnetMobileSupervisor(cfg, deps = {}) {
       if (child !== c) return;
       child = null;
       st.pid = null;
-      setError(`手机侧 tsnet 助手错误: ${e?.message || String(e)}`);
+      setError(`远程助手错误: ${e?.message || String(e)}`);
       scheduleRestart();
     });
     c.on?.('exit', (code, signal) => {
@@ -1027,7 +1028,7 @@ export function createTsnetMobileSupervisor(cfg, deps = {}) {
         st.state = 'stopped';
         return;
       }
-      if (!st.error) st.error = `手机侧 tsnet 助手退出（code=${code ?? '-'}${signal ? ` signal=${signal}` : ''}）`;
+      if (!st.error) st.error = `远程助手退出（code=${code ?? '-'}${signal ? ` signal=${signal}` : ''}）`;
       if (st.state !== 'error') st.state = 'exited';
       st.reused = false;
       scheduleRestart();
@@ -1043,7 +1044,7 @@ export function createTsnetMobileSupervisor(cfg, deps = {}) {
         return;
       }
       if (!tm.binary || !existsSync(tm.binary)) {
-        setError(`找不到手机侧 tsnet 助手: ${tm.binary}`);
+        setError(`找不到远程助手: ${tm.binary}`);
         return;
       }
       let open = false;
@@ -1123,7 +1124,20 @@ export function createTsnetMobileSupervisor(cfg, deps = {}) {
     start();
   }
 
-  return { start, stop, restart, status, ensure };
+  function disable() {
+    tm.enabled = false;
+    stop();
+    st.enabled = false;
+    st.state = 'disabled';
+    st.authUrl = '';
+    st.ip = '';
+    st.dnsName = '';
+    st.error = '';
+    st.lastLine = '';
+    return status();
+  }
+
+  return { start, stop, restart, disable, status, ensure };
 }
 
 export function createBridgeServer(overrides = {}, runtime = {}) {
@@ -1276,6 +1290,20 @@ export function createBridgeServer(overrides = {}, runtime = {}) {
       sendJson(200, { ok: true, remoteOnly: true });
       return;
     }
+    if (url.pathname === '/bridge-component/remote-disable' && req.method === 'POST') {
+      const st = tsnetMobile.disable();
+      if (runtime.configPath) {
+        try {
+          const raw = JSON.parse(await fs.readFile(runtime.configPath, 'utf8'));
+          raw.tsnetMobile = { ...(raw.tsnetMobile && typeof raw.tsnetMobile === 'object' ? raw.tsnetMobile : {}), enabled: false };
+          await atomicWriteFile(runtime.configPath, `${JSON.stringify(raw, null, 2)}\n`);
+        } catch {
+          // 配置落盘失败不影响本次运行
+        }
+      }
+      sendJson(200, { ok: true, tsnetMobile: st });
+      return;
+    }
     if (url.pathname === '/bridge-component/update' && req.method === 'POST') {
       let raw;
       try {
@@ -1319,9 +1347,44 @@ export function createBridgeServer(overrides = {}, runtime = {}) {
           await fs.chmod(tmp, 0o755).catch(() => {});
           await fs.rename(tmp, scriptPath);
         }
+        let supervisorUpdated = false;
+        const supContent = typeof body?.supervisor === 'string' ? body.supervisor : '';
+        if (supContent.length > 500 && supContent.includes('bridge-supervisor')) {
+          const supPath = path.join(path.dirname(scriptPath), 'bridge-supervisor.mjs');
+          try {
+            const prevSup = await fs.readFile(supPath, 'utf8').catch(() => null);
+            if (prevSup !== supContent) {
+              if (prevSup !== null) await fs.writeFile(`${supPath}.bak-${Date.now()}`, prevSup, 'utf8').catch(() => {});
+              await fs.writeFile(supPath, supContent, 'utf8');
+            }
+            supervisorUpdated = true;
+          } catch {
+            // 外壳文件更新失败不影响内层热重启
+          }
+        }
         cfg.remoteOnly = false;
         await persistConfigPatch({ remoteOnly: false });
-        sendJson(200, { ok: true, remoteOnly: false, updated: changed, backup, restartRequired: changed });
+        const supervised = typeof process.send === 'function' && process.connected !== false;
+        const restartRequested = changed && supervised;
+        sendJson(200, {
+          ok: true,
+          remoteOnly: false,
+          updated: changed,
+          backup,
+          supervisorUpdated,
+          supervised,
+          restartRequested,
+          restartRequired: changed && !restartRequested,
+        });
+        if (restartRequested) {
+          setTimeout(() => {
+            try {
+              process.send({ type: 'bridge-restart', version: VERSION });
+            } catch {
+              // ignore
+            }
+          }, 150);
+        }
       } catch (e) {
         sendJson(500, { error: e?.message || String(e) });
       }
@@ -1685,6 +1748,7 @@ async function main() {
   process.once('SIGINT', () => shutdown(0));
   process.once('SIGTERM', () => shutdown(0));
   process.on('exit', () => tsnetMobile.stop());
+  if (process.channel) process.on('disconnect', () => shutdown(0));
   if (cli.stdio) attachStdio(handleRpc, { onClose: () => shutdown(0) });
   const msg = `[sp-bridge] ${cfg.id} listening on http://${cfg.host}:${port}/mcp (agent=${cfg.agent}, skills=${cfg.skillsDir}, roots=${cfg.roots.join(',')})`;
   // stdio 模式下 stdout 只能输出 JSON-RPC 行，日志改走 stderr

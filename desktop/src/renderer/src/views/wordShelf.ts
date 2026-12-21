@@ -16,14 +16,14 @@ export async function renderWordShelf(host: HTMLElement, opts?: { embedded?: boo
     itemLabel: '文档',
     emptyText: '书架还是空的。给 agent 发一份 Word / PDF / TXT 等文档附件（不附文字），会自动存进这里。',
     noteText: (dirText) =>
-      `${dirText}。聊天里单发 .docx/.doc/.rtf/.wps/.pdf/.txt 文档附件会自动存进这里；点击卡片由系统默认软件打开，管理端不内嵌预览；删除前会先备份到 .backups/。`,
+      `${dirText}。聊天里单发 .docx/.doc/.rtf/.wps/.pdf/.txt 文档附件会自动存进这里；点击卡片由系统默认软件打开，管理端不内嵌预览；删除后会放进回收站，可还原。`,
     deleteOneConfirm: (_it, title) => ({
       title: `删除「${title}」？`,
-      body: '会从文档书架删掉这个文件；删除前会先备份到 文本/.backups/，可找回。',
+      body: '会从文档书架删掉这个文件；删除后会放进回收站，可还原。',
     }),
     deleteManyConfirm: (count) => ({
       title: `删除所选 ${count} 个文档？`,
-      body: '会从文档书架删掉所选文件；删除前都会备份到 文本/.backups/，可找回。',
+      body: '会从文档书架删掉所选文件；删除后会放进回收站，可还原。',
     }),
     titleOf: (it) => it.title || it.name.replace(/\.[^.]+$/, ''),
     metaOf: (it) =>

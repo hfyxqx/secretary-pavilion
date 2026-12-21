@@ -54,10 +54,12 @@ test('书架迁入知识库 10-素材/技能书架；删除技能先备份再清
   const del = await shelf.deleteShelfSkill('测试技能');
   assert.equal(del.ok, true);
   assert.equal(del.name, '测试技能');
-  assert.match(del.backup, /^10-素材\/技能书架\/\.backups\//);
+  assert.match(del.backup, /^backups\/shelf-skill-/);
+  assert.ok(del.recycleName, '应生成回收站条目');
   assert.equal(fs.existsSync(path.join(shelf.shelfRoot(), '测试技能.zip')), false);
-  const bkDir = path.join(shelf.shelfRoot(), '.backups');
-  assert.ok(fs.readdirSync(bkDir).some((f) => f.startsWith('测试技能-') && f.endsWith('.zip')), '应备份原 zip');
+  const bkDir = path.join(dataDir, 'backups', del.recycleName);
+  assert.equal(fs.existsSync(path.join(bkDir, 'manifest.json')), true, '回收站应写 manifest');
+  assert.ok(fs.readdirSync(path.join(bkDir, 'files')).length >= 1, '回收站应保存原 zip');
   const meta = await shelf.readShelfMeta();
   assert.equal(meta.skills['测试技能'], undefined, '元数据应清掉');
   assert.equal((await shelf.scanShelf()).some((s) => s.name === '测试技能'), false);
@@ -67,6 +69,15 @@ test('书架迁入知识库 10-素材/技能书架；删除技能先备份再清
   assert.equal(again.notFound, true);
   const bad = await shelf.deleteShelfSkill('../x');
   assert.equal(bad.ok, false);
+  // 从回收站还原技能（zip + 元数据）
+  const recycle = await import('../src/recycleBin.js');
+  const listed = await recycle.listRecycleBin();
+  const item = listed.items.find((it) => it.name === del.recycleName);
+  assert.ok(item && item.kind === 'shelf-skill' && item.restorable === true, JSON.stringify(item));
+  const restored = await recycle.restoreBackup(del.recycleName);
+  assert.equal(restored.ok, true);
+  assert.equal(fs.existsSync(path.join(shelf.shelfRoot(), '测试技能.zip')), true, '还原后技能 zip 应回来');
+  assert.ok((await shelf.readShelfMeta()).skills['测试技能'], '还原后书架元数据应回来');
 });
 
 test('DELETE /v1/admin/skills/:name：删技能并取消未送达传送、保留已送达记录', async () => {

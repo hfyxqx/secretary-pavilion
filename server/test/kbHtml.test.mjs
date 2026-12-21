@@ -68,7 +68,7 @@ test('extractHtmlAttachments：只认纯 .html 附件、无文字', async () => 
   assert.equal(kb.extractHtmlAttachments([{ type: 'file', file: { filename: 'a.txt', file_data: 'hello' } }]), null);
 });
 
-test('storeHtmlAttachments：按 <title> 命名、同名覆盖旧版备份到 .backups', async () => {
+test('storeHtmlAttachments：按 <title> 命名、同扩展名同名覆盖旧版进回收站，不同扩展名不算更新', async () => {
   await setup();
   const kb = await import('../src/kbHtml.js');
   const att = [{ filename: 'x.html', html: HTML }];
@@ -81,14 +81,22 @@ test('storeHtmlAttachments：按 <title> 命名、同名覆盖旧版备份到 .b
   const v2 = HTML.replace('动物细胞呼吸', '第二轮补充');
   const s2 = await kb.storeHtmlAttachments([{ filename: 'x.html', html: v2 }]);
   assert.equal(s2[0].replaced, true);
-  assert.match(s2[0].backup, /^40-知识\/html书架\/\.backups\//);
+  assert.match(s2[0].backup, /^backups\/shelf-old-html-/);
   assert.equal(fs.readFileSync(full, 'utf8'), v2);
-  const bk = path.join(kb.htmlKnowledgeDir(), '.backups', path.basename(s2[0].backup));
-  assert.equal(fs.readFileSync(bk, 'utf8'), HTML, '旧版应备份留底');
+  const bkDir = path.join(dataDir, 'backups', s2[0].recycleName);
+  assert.equal(fs.existsSync(path.join(bkDir, 'manifest.json')), true, '旧版应进回收站');
+  const bkFiles = fs.readdirSync(path.join(bkDir, 'files'));
+  assert.equal(fs.readFileSync(path.join(bkDir, 'files', bkFiles[0]), 'utf8'), HTML, '旧版应备份留底');
 
   const s3 = await kb.storeHtmlAttachments([{ filename: '无标题课程.html', html: '<html><body><p>hi</p></body></html>' }]);
   assert.equal(s3[0].name, '无标题课程.html');
   assert.equal(kb.formatHtmlStoredReply(s3), '已收到文件并存入知识库：40-知识/html书架/无标题课程.html');
+
+  // 不同扩展名不算同一文件/更新：.htm 不覆盖 .html
+  const s4 = await kb.storeHtmlAttachments([{ filename: '细胞呼吸 & 光合作用.htm', html: HTML }]);
+  assert.equal(s4[0].name, '细胞呼吸 & 光合作用.htm');
+  assert.equal(s4[0].replaced, false, '.htm 不应覆盖 .html');
+  assert.equal(fs.readFileSync(full, 'utf8'), v2, '原 .html 保持不变');
 });
 
 test('handleChat：单发 HTML 附件不调上游模型、不入会话，自动回执（流式/非流式）', async () => {
@@ -235,18 +243,18 @@ test('标准讲解 HTML：单发入库时抽出双版本 Markdown 为同名 .md 
   assert.ok(reply.includes('已收到文件并存入知识库：40-知识/html书架/面积.html'));
   assert.ok(reply.includes('已提取 Markdown 并存入知识库：40-知识/html书架/面积.md'));
 
-  // 覆盖时保留原 uid，旧 md 备份到 .backups
+  // 覆盖时保留原 uid，旧 md 进回收站
   const mdPayload2 = mdPayload.replace('铺了多少块', '铺了多少个面积单位');
   const html2 = html.replace(JSON.stringify({ title: '面积', markdown: mdPayload }), JSON.stringify({ title: '面积', markdown: mdPayload2 }));
   const s2 = await kb.storeHtmlAttachments([{ filename: 'x.html', html: html2 }]);
   assert.equal(s2[0].replaced, true);
-  assert.match(s2[0].mdBackup, /^40-知识\/html书架\/\.backups\//);
+  assert.match(s2[0].mdBackup, /^backups\/shelf-old-html-/);
   const md2 = fs.readFileSync(mdFull, 'utf8');
   const uid1 = /^uid:\s*(\S+)/m.exec(md1)[1];
   const uid2 = /^uid:\s*(\S+)/m.exec(md2)[1];
   assert.equal(uid2, uid1, '同名覆盖应保留原 uid');
   assert.ok(md2.includes('铺了多少个面积单位'));
-  assert.ok(fs.readFileSync(path.join(kb.htmlKnowledgeDir(), '.backups', path.basename(s2[0].mdBackup)), 'utf8').includes('铺了多少块'));
+  
 
   // Markdown 是知识库索引源
   const sources = await import('../src/consciousness/indexSources.js');

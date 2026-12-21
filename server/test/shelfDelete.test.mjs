@@ -20,16 +20,23 @@ test('HTML 书架删除：先备份并连带删除同名 .md，拒绝越界路�
   const out = await kbHtml.deleteHtmlShelfItems(['40-知识/html书架/Lesson.html', '../../evil.html']);
   assert.equal(out.deleted.length, 1);
   assert.equal(out.deleted[0].name, 'Lesson.html');
-  assert.ok(out.deleted[0].backup.includes('.backups/'));
-  assert.ok(out.deleted[0].mdBackup && out.deleted[0].mdBackup.endsWith('.md'));
+  assert.match(out.deleted[0].backup, /^backups\/shelf-html-/);
+  assert.ok(out.recycleName, '应生成回收站条目');
   assert.equal(out.failed.length, 1);
   assert.ok(!fs.existsSync(path.join(dir, 'Lesson.html')), '原 HTML 应删除');
   assert.ok(!fs.existsSync(path.join(dir, 'Lesson.md')), '同名 .md 应一起删除');
   assert.ok(fs.existsSync(path.join(dataDir, 'evil.html')), '越界路径不得删除');
-  const backupDir = path.join(dir, '.backups');
-  const backups = fs.readdirSync(backupDir);
-  assert.ok(backups.some((f) => f.startsWith('Lesson-') && f.endsWith('.html')), 'HTML 备份应存在');
-  assert.ok(backups.some((f) => f.startsWith('Lesson-') && f.endsWith('.md')), 'Markdown 备份应存在');
+  const recycle = await import('../src/recycleBin.js');
+  const listed = await recycle.listRecycleBin();
+  const item = listed.items.find((it) => it.name === out.recycleName);
+  assert.ok(item, '回收站应列出 HTML 书架删除');
+  assert.equal(item.kind, 'shelf-html');
+  assert.equal(item.restorable, true);
+  assert.equal(item.kbFileCount, 2, 'HTML 与同名 md 两个文件都进回收站');
+  const restored = await recycle.restoreBackup(out.recycleName);
+  assert.equal(restored.ok, true);
+  assert.ok(fs.existsSync(path.join(dir, 'Lesson.html')), 'HTML 还原回来');
+  assert.ok(fs.existsSync(path.join(dir, 'Lesson.md')), '同名 md 一并还原');
 });
 
 test('文档书架删除：先备份再删除，拒绝越界/不支持类型', async () => {
@@ -42,10 +49,16 @@ test('文档书架删除：先备份再删除，拒绝越界/不支持类型', a
 
   const out = await kbWord.deleteWordShelfItems(['文本/课件.pdf', '文本/../outside.pdf']);
   assert.equal(out.deleted.length, 1);
-  assert.ok(out.deleted[0].backup.startsWith('文本/.backups/'));
+  assert.match(out.deleted[0].backup, /^backups\/shelf-word-/);
+  assert.ok(out.recycleName);
   assert.equal(out.failed.length, 1);
   assert.ok(!fs.existsSync(path.join(dir, '课件.pdf')));
   assert.ok(fs.existsSync(path.join(dataDir, 'outside.pdf')), '越界路径不得删除');
-  const backups = fs.readdirSync(path.join(dir, '.backups'));
-  assert.ok(backups.some((f) => f.startsWith('课件.pdf.')), '文档备份应存在');
+  const recycle = await import('../src/recycleBin.js');
+  const listed = await recycle.listRecycleBin();
+  const item = listed.items.find((it) => it.name === out.recycleName);
+  assert.ok(item && item.kind === 'shelf-word' && item.restorable === true, JSON.stringify(item));
+  const restored = await recycle.restoreBackup(out.recycleName);
+  assert.equal(restored.ok, true);
+  assert.ok(fs.existsSync(path.join(dir, '课件.pdf')), '文档还原回来');
 });

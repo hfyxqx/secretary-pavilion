@@ -4,6 +4,7 @@ import { promises as fs } from 'node:fs';
 import { vaultRoot } from './consciousness/store.js';
 import { atomicWrite, ensureDir, sha256 } from './util.js';
 import { streamHandAttachmentToTemp } from './kbAttachStream.js';
+import { openShelfBackup } from './shelfTrash.js';
 import {
   FILE_PART_TYPES,
   firstString,
@@ -217,14 +218,16 @@ export async function storeWordAttachments(attachments, { now = new Date() } = {
     const full = path.join(dir, fileName);
     const existed = await fs.stat(full).then((st) => st.isFile()).catch(() => false);
     let backup = '';
+    let recycleName = '';
     if (existed) {
       try {
-        const backupDir = path.join(dir, '.backups');
-        await ensureDir(backupDir);
-        const stamp = new Date().toISOString().replace(/[:.]/g, '-');
-        const backupPath = path.join(backupDir, `${path.basename(fileName)}.${stamp}`);
-        await fs.copyFile(full, backupPath);
-        backup = `${WORD_SHELF_SUBDIR}/.backups/${path.basename(backupPath)}`;
+        const job = await openShelfBackup('shelf-old-word');
+        await job.addFile({ rel: fileName, src: full });
+        const done = await job.finish();
+        if (done) {
+          backup = done.backup;
+          recycleName = done.name;
+        }
       } catch {
         // 备份失败不阻断覆盖
       }
@@ -239,7 +242,7 @@ export async function storeWordAttachments(attachments, { now = new Date() } = {
     } else {
       await atomicWrite(full, att.buffer);
     }
-    saved.push({ name: fileName, relPath: `${WORD_SHELF_SUBDIR}/${fileName}`, replaced: existed, backup });
+    saved.push({ name: fileName, relPath: `${WORD_SHELF_SUBDIR}/${fileName}`, replaced: existed, backup, recycleName });
   }
   return saved;
 }
@@ -289,9 +292,9 @@ export async function listWordShelf() {
 export async function deleteWordShelfItems(names = []) {
   const dir = path.resolve(wordShelfDir());
   const rootLower = process.platform === 'win32' ? dir.toLowerCase() : dir;
-  const stamp = new Date().toISOString().replace(/[:.]/g, '-');
   const deleted = [];
   const failed = [];
+  let job = null;
   const list = Array.isArray(names) ? names.slice(0, 500) : [];
   for (let i = 0; i < list.length; i += 1) {
     const raw = list[i];
@@ -308,19 +311,27 @@ export async function deleteWordShelfItems(names = []) {
       const st = await fs.stat(abs).catch(() => null);
       if (!st || !st.isFile()) throw new Error('文件不存在');
       if (!WORD_EXT_RE.test(abs)) throw new Error('不支持删除该类型文件');
-      const backupDir = path.join(dir, '.backups');
-      await ensureDir(backupDir);
-      const base = path.basename(abs);
-      const backupName = base + '.' + stamp + '-' + i;
-      await fs.copyFile(abs, path.join(backupDir, backupName));
-      const backup = WORD_SHELF_SUBDIR + '/.backups/' + backupName;
+      if (!job) job = await openShelfBackup('shelf-word');
+      await job.addFile({ rel, src: abs });
       await fs.unlink(abs);
-      deleted.push({ name: rel, backup });
+      deleted.push({ name: rel });
     } catch (e) {
       failed.push({ name: String(raw ?? ''), error: e && e.message ? e.message : String(e) });
     }
   }
-  return { ok: failed.length === 0 || deleted.length > 0, deleted, failed };
+  let recycleName = '';
+  if (job) {
+    try {
+      const done = await job.finish();
+      if (done) {
+        recycleName = done.name;
+        for (const d of deleted) d.backup = done.backup;
+      }
+    } catch {
+      // 回收站归档失败不影响已完成的删除
+    }
+  }
+  return { ok: failed.length === 0 || deleted.length > 0, deleted, failed, ...(recycleName ? { recycleName } : {}) };
 }
 
 /** 本地手动上传文档到知识库根目录 文本/（与单发文档附件入库同一套命名/备份逻辑）。 */

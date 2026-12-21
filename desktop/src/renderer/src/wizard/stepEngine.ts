@@ -141,6 +141,15 @@ export async function renderStepEngineView(ctx: WizardCtx): Promise<void> {
   const data: ConsciousnessData = c.data || {};
   const maxRounds = Number(cfgRes.data?.config?.maxRounds) || 32;
   const engine = await ensureEngine(ctx, data);
+  const fresh = await api<{ ok?: boolean; docs?: Array<Record<string, any>>; environment?: string }>(
+    '/v1/admin/consciousness/test',
+    'POST',
+    { provider: engine.provider, baseUrl: engine.mem0Base || '' },
+  );
+  if (fresh.ok) {
+    if (Array.isArray(fresh.data?.docs)) engine.docs = fresh.data.docs;
+    if (fresh.data?.environment) engine.environment = fresh.data.environment;
+  }
   const prov = engine.provider;
   const docs = engine.docs || [];
   const envText = engine.environment || '';
@@ -155,16 +164,16 @@ export async function renderStepEngineView(ctx: WizardCtx): Promise<void> {
   head.appendChild(el('span', { class: 'attach-check' }, '✓'));
   head.appendChild(el('h2', { class: 'step-title', style: 'margin:0' }, esc(`已接入：${engine.info?.label || prov}`)));
   head.appendChild(el('span', { class: 'tag ok' }, '已就绪'));
-  useBtn.style.marginLeft = 'auto';
-  head.appendChild(useBtn);
   const changeBtn = ghostButton('更换引擎');
+  changeBtn.style.marginLeft = 'auto';
   head.appendChild(changeBtn);
+  head.appendChild(useBtn);
   wrap.appendChild(head);
   wrap.appendChild(
     el(
       'p',
       { class: 'step-lead', style: 'margin:8px 0 12px' },
-      '下面是这个引擎的核心文档与之后真实的程序运行流程：核心文档方块一眼看完；想看TA每天怎么照顾自己，再展开下面的运行流程。',
+      '下面是你现在（导入或编辑后）的核心文档与之后真实的程序运行流程：核心文档方块一眼看完；想看TA每天怎么照顾自己，再展开下面的运行流程。',
     ),
   );
   wrap.appendChild(errBox);

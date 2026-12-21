@@ -25,6 +25,7 @@ function fakeChild() {
 
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 const noopLog = { info() {}, warn() {}, error() {} };
+const binFile = process.platform === 'win32' ? 'tsnet-mobile.exe' : 'tsnet-mobile';
 
 test('resolveConfig：tsnetMobile 默认关闭，启用时相对路径按配置文件目录解析', async () => {
   const { resolveConfig } = await import('../../bridge/bridge.mjs');
@@ -49,7 +50,7 @@ test('resolveConfig：tsnetMobile 默认关闭，启用时相对路径按配置�
     { baseDir },
   );
   assert.equal(cfg.tsnetMobile.enabled, true);
-  assert.equal(cfg.tsnetMobile.binary, path.join(baseDir, 'tsnet-mobile'));
+  assert.equal(cfg.tsnetMobile.binary, path.join(baseDir, binFile));
   assert.equal(cfg.tsnetMobile.stateDir, path.join(baseDir, '.tsnet-mobile'));
   assert.equal(cfg.tsnetMobile.remoteHost, '100.64.1.2');
   assert.equal(cfg.tsnetMobile.hostname, 'sp-phone');
@@ -76,7 +77,7 @@ test('手机侧 tsnet 助手托管：首次登录链接→就绪→退出自动�
     { baseDir },
   );
   fs.mkdirSync(baseDir, { recursive: true });
-  fs.writeFileSync(path.join(baseDir, 'tsnet-mobile'), 'stub');
+  fs.writeFileSync(path.join(baseDir, binFile), 'stub');
   const spawned = [];
   const children = [];
   const sup = createTsnetMobileSupervisor(cfg, {
@@ -148,7 +149,7 @@ test('手机侧 tsnet 助手单例：本机端口已被占用时复用，不重�
     { baseDir },
   );
   fs.mkdirSync(baseDir, { recursive: true });
-  fs.writeFileSync(path.join(baseDir, 'tsnet-mobile'), 'stub');
+  fs.writeFileSync(path.join(baseDir, binFile), 'stub');
   let portOpen = true;
   let spawnCount = 0;
   const sup = createTsnetMobileSupervisor(cfg, {

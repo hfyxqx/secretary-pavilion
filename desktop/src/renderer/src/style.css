@@ -402,7 +402,7 @@ body::after {
 }
 
 .wizard-mode .main {
-  padding: 48px 24px 0;
+  padding: 40px 0 0;
   display: flex;
   justify-content: center;
   overflow: hidden;
@@ -765,7 +765,7 @@ button.btn.ghost:active {
 /* ---------- 引导向导 ---------- */
 .wizard-wrap {
   width: 100%;
-  max-width: 680px;
+  max-width: none;
   height: 100%;
   display: flex;
   flex-direction: column;
@@ -773,7 +773,7 @@ button.btn.ghost:active {
 .step-panel {
   flex: 1;
   overflow-y: auto;
-  padding: 6px 6px 24px;
+  padding: 6px var(--space-6) 24px;
   margin-bottom: 14px;
 }
 .step-title {
@@ -799,7 +799,7 @@ button.btn.ghost:active {
 /* 底部进度条 */
 .wizard-footer {
   flex: 0 0 auto;
-  padding: 0 2px 16px;
+  padding: 0 var(--space-6) 16px;
 }
 .progress-track {
   display: flex;
@@ -1786,16 +1786,12 @@ html[data-theme='dark'] .toast.error {
 }
 
 /* ---------- 引导页第 2 步：接入后的全面信息（横向双栏，一屏看完不竖翻） ---------- */
-.wizard-wrap.wide {
-  max-width: 1080px;
-}
-
 .wizard-mode .main:has(.wizard-wrap.wide) {
   padding-top: 22px;
 }
 
 .wizard-wrap.wide .step-panel {
-  padding: 2px 4px 10px;
+  padding: 2px var(--space-6) 10px;
 }
 
 .wizard-wrap.wide .step-lead {
@@ -3275,18 +3271,19 @@ button.btn.sm.ghost {
   flex: 1 1 150px;
   min-width: 140px;
   padding: 10px 12px;
-  border: 1px solid var(--border, #d5dbe3);
+  border: 1px solid var(--line);
   border-radius: 10px;
-  background: var(--card-bg, #ffffff);
+  background: var(--panel);
 }
 .intro-node-title {
   font-size: 13px;
   font-weight: 600;
+  color: var(--text);
 }
 .intro-node-sub {
   margin-top: 4px;
   font-size: 11.5px;
-  opacity: 0.72;
+  color: var(--muted);
   line-height: 1.5;
 }
 .intro-arrow {

@@ -40,6 +40,9 @@ interface RecyclePayload {
     events?: number;
     nodes?: number;
     archives?: number;
+    files?: number;
+    filesSkipped?: number;
+    filesOverwritten?: number;
   };
   warnings?: string[];
   error?: string;
@@ -110,8 +113,8 @@ export async function renderRecycleBin(host: HTMLElement): Promise<void> {
     listCard.appendChild(
       note(
         items.length
-          ? `共 ${items.length} 份，合计 ${fmtBytes(data.totalBytes || 0)}。还原只补回当前不存在的会话/文件，不会覆盖现有数据。`
-          : '清理聊天记录等操作留下的备份会出现在这里，可还原或彻底删除。',
+          ? `共 ${items.length} 份，合计 ${fmtBytes(data.totalBytes || 0)}。删除备份还原只补回当前不存在的文件；旧版备份（覆盖前）还原会覆盖当前同名文件。`
+          : '清理聊天记录、删除书架条目等操作留下的备份会出现在这里，可还原或彻底删除。',
       ),
     );
     if (!items.length) {
@@ -132,6 +135,16 @@ export async function renderRecycleBin(host: HTMLElement): Promise<void> {
         const restoreBtn = button('还原', 'ghost');
         restoreBtn.classList.add('sm');
         restoreBtn.addEventListener('click', async () => {
+          if (String(item.kind || '').startsWith('shelf-old-')) {
+            const ok = await modal({
+              title: `还原旧版「${item.name}」？`,
+              body: '会用这份旧版备份覆盖当前同名文件，当前新版不会另行备份。',
+              confirmLabel: '覆盖还原',
+              cancelLabel: '取消',
+              danger: true,
+            });
+            if (!ok) return;
+          }
           setLoading(restoreBtn, '还原中…');
           const r = await api<RecyclePayload>('/v1/admin/recycle-bin/restore', 'POST', { name: item.name });
           setLoading(restoreBtn, null);
@@ -144,6 +157,7 @@ export async function renderRecycleBin(host: HTMLElement): Promise<void> {
           if (re.sessions) bits.push(`会话 ${re.sessions} 条`);
           if (re.kbFiles) bits.push(`知识库导出 ${re.kbFiles} 篇`);
           if (re.events) bits.push(`事件 ${re.events} 条`);
+          if (re.files) bits.push(`文件 ${re.files} 个${re.filesOverwritten ? `（覆盖 ${re.filesOverwritten} 个）` : ''}`);
           toast(`已还原${bits.length ? `：${bits.join('、')}` : ''}${r.data.warnings?.length ? `（${r.data.warnings[0]}）` : ''}`);
           await load(false);
         });

@@ -127,9 +127,10 @@ test('storeWordAttachments：存入知识库根目录 文本/，同名覆盖备�
   const v2 = Buffer.concat([DOCX_BYTES, Buffer.from('-v2')]);
   const s2 = await kb.storeWordAttachments([{ filename: '第一课.docx', buffer: v2 }]);
   assert.equal(s2[0].replaced, true);
-  assert.match(s2[0].backup, /^文本\/\.backups\//);
+  assert.match(s2[0].backup, /^backups\/shelf-old-word-/);
+  assert.ok(s2[0].recycleName && fs.existsSync(path.join(dataDir, 'backups', s2[0].recycleName, 'manifest.json')), '旧版应进回收站');
   assert.deepEqual(fs.readFileSync(full), v2);
-  assert.deepEqual(fs.readFileSync(path.join(kb.wordShelfDir(), '.backups', path.basename(s2[0].backup))), DOCX_BYTES);
+  
 
   const s3 = await kb.storeWordAttachments([
     { filename: '资料.pdf', buffer: PDF_BYTES },

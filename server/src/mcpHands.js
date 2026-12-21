@@ -3,7 +3,7 @@ import net from 'node:net';
 import fs from 'node:fs';
 import path from 'node:path';
 import { REPO_ROOT, getConfig, updateConfig } from './config.js';
-import { createLogger } from './util.js';
+import { createLogger, compareVersions } from './util.js';
 
 const log = createLogger('mcp');
 
@@ -15,6 +15,26 @@ let retryRunning = false;
 let refreshTimer = null;
 let refreshRunning = false;
 const applying = new Set();
+const autoRemoteRunning = new Set();
+// 组合远程安装进度只放运行态：真实状态由桥接 /health 的 tsnetMobile 与 mcpHands.autoRemote 偏好决定，避免连上就写盘换 config 引用
+const autoRemoteStates = new Map();
+const autoUpdateStates = new Map();
+const autoUpdateAttempted = new Set();
+const pendingHandPolls = new Map();
+function setAutoRemoteState(id, state, error = '') {
+  if (!state) autoRemoteStates.delete(id);
+  else autoRemoteStates.set(id, { state, error, at: Date.now() });
+}
+function autoRemoteStateOf(id) {
+  return autoRemoteStates.get(id) || { state: '', error: '', at: 0 };
+}
+function setAutoUpdateState(id, state, error = '') {
+  if (!state) autoUpdateStates.delete(id);
+  else autoUpdateStates.set(id, { state, error, at: Date.now() });
+}
+function autoUpdateStateOf(id) {
+  return autoUpdateStates.get(id) || { state: '', error: '', at: 0 };
+}
 
 function safeId(v) {
   return String(v || '')
@@ -81,6 +101,10 @@ function configuredHands() {
       timeoutMs: Math.max(1000, Number(raw.timeoutMs) || 0),
       autoApply: raw.autoApply === true,
       lastAutoApply: raw.lastAutoApply && typeof raw.lastAutoApply === 'object' ? raw.lastAutoApply : null,
+      autoRemote: raw.autoRemote !== false,
+      installMode: String(raw.installMode || ''),
+      remoteOnlyAfter: raw.remoteOnlyAfter === true || raw.installMode === 'msg2',
+      remoteDisabled: raw.remoteDisabled === true,
     });
   }
   return out;
@@ -205,6 +229,30 @@ async function fetchBridgeHealth(spec, urlOverride) {
   }
 }
 
+const healthSoonRunning = new Set();
+
+/** 推送远程助手后短时间内轮询桥接 /health，让管理端尽快看到 AUTH_URL/就绪状态（不改变 GET 只读缓存的约定）。 */
+function refreshHandHealthSoon(id) {
+  if (healthSoonRunning.has(id)) return;
+  healthSoonRunning.add(id);
+  void (async () => {
+    try {
+      for (let i = 0; i < 40; i += 1) {
+        const h = hands.get(id);
+        const spec = specById(id);
+        if (!h || h.status !== 'connected' || !spec) break;
+        const health = await fetchBridgeHealth(spec, h.activeUrl || spec.url);
+        if (health) h.bridgeHealth = health;
+        const tm = health?.tsnetMobile;
+        if (tm?.ready === true || tm?.state === 'error') break;
+        await new Promise((resolve) => setTimeout(resolve, 1500));
+      }
+    } finally {
+      healthSoonRunning.delete(id);
+    }
+  })();
+}
+
 export async function refreshBridgeHealths() {
   await Promise.all(
     configuredHands().map(async (spec) => {
@@ -259,6 +307,16 @@ export async function connectHand(spec) {
     cur.connectedAt = Date.now();
     cur.lastError = '';
     log.info(`MCP 手 ${id} 已连接（${tools.length} 个工具）${cur.serverInfo?.name ? ` · ${cur.serverInfo.name}` : ''}`);
+    // 连上就立即探测环境（探头只有 stat/access，很快）：管理端打开「推送远程助手」时不用等 60 秒定时器
+    if (cur.toolMap.has('probe_environment')) {
+      await probeEnvironmentViaMcp(id).catch(() => {});
+      cur.status = 'connected';
+    }
+    // 连上先检查是否需要自动更新端侧桥接部件；再按需自动推送远程助手（均不阻塞连接返回）
+    void (async () => {
+      await maybeAutoUpdateBridge(id).catch(() => {});
+      await maybeAutoRemote(id).catch(() => {});
+    })();
     // 桥接连上后：先自动装默认技能（书架里有的，走 install_skill 通道），再补发离线期间积压的技能传送
     void import('./skills/deliver.js')
       .then(async (d) => {
@@ -373,7 +431,7 @@ async function fetchBridgeIdentity(ip, port, token) {
 
 /**
  * 局域网自动发现已装好的 MCP 桥接：按每个 agent 分配的 bridgePort 扫描当前网段，
- * 用 /health 校验 id 与专属口令通过后自动写入 mcpHands 配置并连接。
+ * 用 /health 校验 id 与专属密钥通过后自动写入 mcpHands 配置并连接。
  */
 export async function autoDiscoverHands({ force = false } = {}) {
   if (discoverRunning) return { ok: false, running: true };
@@ -445,6 +503,69 @@ export async function autoDiscoverHands({ force = false } = {}) {
   }
 }
 
+function startPendingHandPoller(id) {
+  if (pendingHandPolls.has(id)) return;
+  const state = { cancelled: false };
+  pendingHandPolls.set(id, state);
+  void (async () => {
+    const deadline = Date.now() + 10 * 60 * 1000;
+    while (!state.cancelled && Date.now() < deadline) {
+      const cur = hands.get(id);
+      if (cur && cur.status === 'connected') break;
+      const spec = specById(id);
+      if (!spec) break;
+      let healthy = false;
+      for (const u of spec.urls || [spec.url]) {
+        const health = await fetchBridgeHealth(spec, u);
+        if (health?.ok) {
+          healthy = true;
+          break;
+        }
+      }
+      if (healthy) {
+        await connectHand(spec).catch(() => {});
+        if (hands.get(id)?.status === 'connected') break;
+      }
+      await new Promise((resolve) => setTimeout(resolve, 1500));
+    }
+  })().finally(() => pendingHandPolls.delete(id));
+}
+
+/** 安装引导打开时就预先挂好该端连接配置并后台轮询：桥接装好启动后自动连上，不需要人再点“已装好”。 */
+export async function armHandConnection(endIdRaw, urlRaw = '') {
+  const id = safeId(endIdRaw);
+  if (!id) throw new Error('缺少端 id');
+  const list = Array.isArray(getConfig().mcpHands) ? getConfig().mcpHands.slice() : [];
+  const idx = list.findIndex((x) => x && safeId(x.id) === id);
+  const prev = idx >= 0 && list[idx] && typeof list[idx] === 'object' ? list[idx] : {};
+  const mcpSetup = await import('./mcpSetup.js');
+  const token = String(prev.token || '') || (await mcpSetup.ensureBridgeToken(id));
+  let url = String(prev.url || '').trim() || String(urlRaw || '').trim();
+  if (!url) throw new Error('缺少桥接地址');
+  if (!/^https?:\/\//i.test(url)) throw new Error('桥接地址无效');
+  if (!/\/mcp(?:[?#].*)?$/i.test(url)) url = `${url.replace(/\/+$/, '')}/mcp`;
+  let name = String(prev.name || '').trim();
+  if (!name) {
+    const store = await import('./store.js');
+    name = String(store.getRegistry().ends?.[id]?.name || id);
+  }
+  const next = {
+    ...prev,
+    id,
+    name,
+    url,
+    token,
+    enabled: true,
+    ...(typeof prev.autoRemote === 'boolean' ? {} : { autoRemote: true }),
+  };
+  if (idx >= 0) list[idx] = next;
+  else list.push(next);
+  await updateConfig({ mcpHands: list });
+  setAutoRemoteState(id, '');
+  startPendingHandPoller(id);
+  return { ok: true, endId: id, url };
+}
+
 export async function initMcpHs() {
   const specs = configuredHands();
   await Promise.all(specs.map((spec) => connectHand(spec)));
@@ -465,6 +586,7 @@ export async function initMcpHs() {
             if (health?.tsnetMobile?.ready === true) await connectHand(spec);
           }
           await maybeAutoApply(spec.id).catch(() => {});
+          void maybeAutoRemote(spec.id).catch(() => {});
         }
         if ([...hands.values()].some((h) => h.status !== 'connected')) {
           await autoDiscoverHands({ force: true }).catch(() => {});
@@ -544,6 +666,16 @@ export function getMcpHandsStatus() {
       probe: h?.probe || null,
       autoApply: spec.autoApply,
       lastAutoApply: spec.lastAutoApply,
+      autoRemote: spec.autoRemote,
+      autoRemoteState: autoRemoteStateOf(spec.id).state,
+      autoRemoteError: autoRemoteStateOf(spec.id).error,
+      autoRemoteAt: autoRemoteStateOf(spec.id).at,
+      remoteDisabled: spec.remoteDisabled === true,
+      autoUpdateState: autoUpdateStateOf(spec.id).state,
+      autoUpdateError: autoUpdateStateOf(spec.id).error,
+      autoUpdateAt: autoUpdateStateOf(spec.id).at,
+      installMode: spec.installMode,
+      remoteOnlyAfter: spec.remoteOnlyAfter === true,
       lastError: h?.lastError || '',
       connectedAt: h?.connectedAt || null,
     };
@@ -596,7 +728,8 @@ export async function pushHelper(endId, { writeConfig = false, authKey = '' } = 
     return { ok: false, error: `MCP 手 ${id} 的桥接不支持 install_remote_helper（请更新第一波桥接包）` };
   }
   let probe = entry.probe;
-  if (!probe) {
+  // 缓存里的探测可能早于 agent 刚写回的自适配配置，带自动改配置版时缺适配器就重新探测一次
+  if (!probe || (writeConfig && !String(probe.recommendedAdapter || '').trim())) {
     const pr = await probeEnvironmentViaMcp(id);
     if (!pr.ok) return pr;
     probe = pr.result;
@@ -635,14 +768,20 @@ export async function pushHelper(endId, { writeConfig = false, authKey = '' } = 
     { url, remoteHost, remotePort, localPort: mobilePort, hostname, adapter, ...(helperAuthKey ? { authKey: helperAuthKey } : {}) },
     { timeoutMs: 120000 },
   );
-  if (!call.ok) return call;
+  if (!call.ok) {
+    setAutoRemoteState(id, 'failed', String(call.error || '推送远程助手失败'));
+    return call;
+  }
   await saveTailnetForward(id, { hostname, bridgePort, forwardPort });
   // 带自动改配置版：登记待下发，等 Tailscale 登录就绪后由 maybeAutoApply 执行，避免刚改完地址还没登录就断联
   const applyPending = Boolean(writeConfig && adapter);
   await patchHandConfig(id, {
     autoApply: applyPending,
+    remoteDisabled: false,
     ...(applyPending ? { lastAutoApply: null } : {}),
   }).catch(() => {});
+  setAutoRemoteState(id, 'pushed');
+  refreshHandHealthSoon(id);
   return {
     ...call,
     result: {
@@ -731,7 +870,7 @@ export function isMcpConfigured(id) {
   return Boolean(specById(id));
 }
 
-/** 取某只手当前可用的桥接地址与专属口令（用于桥接直连的原始文件流接口）。 */
+/** 取某只手当前可用的桥接地址与专属密钥（用于桥接直连的原始文件流接口）。 */
 export function getHandEndpoint(id) {
   const target = safeId(id);
   const rawList = Array.isArray(getConfig().mcpHands) ? getConfig().mcpHands : [];
@@ -875,6 +1014,156 @@ export async function maybeAutoApply(endId) {
   return { attempted: true, ok };
 }
 
+/** 管理端安装弹窗的组合远程选项：可先落库，未激活（还没保存桥接地址）时保留为休眠条目。 */
+/** 记录 agent 收到的安装模式（msg0~msg3），持久化给管理端与自动组合安装使用。 */
+export async function setInstallMode(endIdRaw, modeRaw) {
+  const id = safeId(endIdRaw);
+  if (!id) throw new Error('缺少端 id');
+  const mode = String(modeRaw || '').trim().toLowerCase();
+  if (!['msg01', 'msg02', 'msg1', 'msg2', 'msg3'].includes(mode)) throw new Error(`未知安装模式: ${modeRaw}`);
+  const autoRemote = !['msg1', 'msg01'].includes(mode);
+  const remoteOnlyAfter = mode === 'msg2';
+  const list = Array.isArray(getConfig().mcpHands) ? getConfig().mcpHands.slice() : [];
+  const idx = list.findIndex((x) => x && safeId(x.id) === id);
+  if (idx >= 0) {
+    list[idx] = { ...list[idx], installMode: mode, autoRemote, remoteOnlyAfter, remoteDisabled: false };
+  } else {
+    const mcpSetup = await import('./mcpSetup.js');
+    const token = await mcpSetup.ensureBridgeToken(id);
+    const store = await import('./store.js');
+    const end = store.getRegistry().ends?.[id];
+    list.push({ id, name: String(end?.name || id), url: '', token, enabled: false, installMode: mode, autoRemote, remoteOnlyAfter, remoteDisabled: false });
+  }
+  await updateConfig({ mcpHands: list });
+  if (['msg1', 'msg01'].includes(mode)) setAutoRemoteState(id, '');
+  return { ok: true, endId: id, installMode: mode, autoRemote, remoteOnlyAfter };
+}
+
+export async function setAutoRemotePref(endIdRaw, enabled) {
+  const id = safeId(endIdRaw);
+  if (!id) throw new Error('缺少端 id');
+  const list = Array.isArray(getConfig().mcpHands) ? getConfig().mcpHands.slice() : [];
+  const idx = list.findIndex((x) => x && safeId(x.id) === id);
+  const autoRemote = enabled !== false;
+  if (idx >= 0) {
+    list[idx] = { ...list[idx], autoRemote };
+  } else {
+    const mcpSetup = await import('./mcpSetup.js');
+    const token = await mcpSetup.ensureBridgeToken(id);
+    const store = await import('./store.js');
+    const end = store.getRegistry().ends?.[id];
+    list.push({ id, name: String(end?.name || id), url: '', token, enabled: false, autoRemote });
+  }
+  await updateConfig({ mcpHands: list });
+  if (!autoRemote) setAutoRemoteState(id, '');
+  return { ok: true, endId: id, autoRemote };
+}
+
+/** 连上后自动检测最新桥接版本并更新端侧部件：外壳托管会热重启生效；旧直启方式只写文件并提示待重启，不重复尝试。 */
+export async function maybeAutoUpdateBridge(endId) {
+  const id = safeId(endId);
+  const h = hands.get(id);
+  if (!h || h.status !== 'connected') return { attempted: false };
+  const running = String(h.serverInfo?.version || h.bridgeHealth?.version || '').trim();
+  const latest = bridgeLatestVersion();
+  if (!running || !latest || compareVersions(running, latest) >= 0) {
+    if (autoUpdateStateOf(id).state === 'restart_required') setAutoUpdateState(id, '');
+    return { attempted: false, upToDate: true };
+  }
+  const key = `${id}:${running}->${latest}`;
+  if (autoUpdateAttempted.has(key)) return { attempted: false, skipped: true };
+  autoUpdateAttempted.add(key);
+  setAutoUpdateState(id, 'updating');
+  log.info(`检测到桥接版本过旧 ${id}: v${running} < v${latest}，自动更新部件…`);
+  const out = await updateBridgeComponent(id).catch((e) => ({ ok: false, error: e?.message || String(e) }));
+  if (out?.ok && out.result?.restarted) {
+    setAutoUpdateState(id, 'updated');
+    log.info(`桥接部件自动更新完成 ${id}: v${out.result.runningVersion || latest}（热重启生效）`);
+    return { attempted: true, ok: true, restarted: true };
+  }
+  if (out?.ok && out.result?.restartRequired) {
+    setAutoUpdateState(id, 'restart_required', out.message || `已写入 v${latest}，需重启桥接/插件后生效`);
+    log.warn(`桥接部件已自动写入 ${id} -> v${latest}，当前直启旧版 v${running} 需重启/换装外壳后生效`);
+    return { attempted: true, ok: true, restartRequired: true };
+  }
+  if (out?.ok) {
+    setAutoUpdateState(id, 'updated');
+    return { attempted: true, ok: true };
+  }
+  const err = String(out?.error || '自动更新桥接部件失败');
+  setAutoUpdateState(id, 'failed', err);
+  log.warn(`桥接部件自动更新失败 ${id}: ${err}`);
+  return { attempted: true, ok: false, error: err };
+}
+
+/**
+ * 组合安装：桥接连上并探测后，自动把对应平台的远程助手推给桥接。
+ * 管理端取消「同时装远程连接助手」（autoRemote=false）时不推；Tailscale 未就绪或平台二进制缺失时保持 pending，等后续定时重试。
+ */
+export async function maybeAutoRemote(endId) {
+  const id = safeId(endId);
+  const raw = (Array.isArray(getConfig().mcpHands) ? getConfig().mcpHands : []).find((x) => x && safeId(x.id) === id);
+  if (!raw || raw.enabled === false) return { attempted: false };
+  if (raw.autoRemote === false) return { attempted: false, disabled: true };
+  const state = autoRemoteStates.get(id)?.state || '';
+  if (state === 'pushed' || state === 'failed') return { attempted: false, state };
+  if (autoRemoteRunning.has(id)) return { attempted: false, running: true };
+  const h = hands.get(id);
+  if (!h || h.status !== 'connected') return { attempted: false, pending: true };
+  const tm = h.bridgeHealth?.tsnetMobile;
+  const tmActive = Boolean(
+    tm && (tm.enabled === true || tm.ready === true || ['auth_required', 'starting', 'ready', 'reused'].includes(String(tm.state || ''))),
+  );
+  if (tmActive) {
+    if (state !== 'pushed') setAutoRemoteState(id, 'pushed');
+    return { attempted: false, already: true };
+  }
+  if (!h.toolMap?.has('install_remote_helper')) {
+    setAutoRemoteState(id, 'failed', '桥接版本过旧，不支持远程助手安装（请先更新桥接部件）');
+    return { attempted: false, failed: true };
+  }
+  autoRemoteRunning.add(id);
+  try {
+    let probe = h.probe;
+    if (!probe) {
+      const pr = await probeEnvironmentViaMcp(id).catch(() => null);
+      if (pr?.ok) probe = pr.result;
+    }
+    if (!probe?.platformKey && !probe?.platform) {
+      setAutoRemoteState(id, 'failed', '还没探测到本机平台，无法自动选择远程助手');
+      return { attempted: false, failed: true };
+    }
+    const platformKey = String(probe.platformKey || `${probe.platform}-${probe.arch}`).trim();
+    const mcpSetup = await import('./mcpSetup.js');
+    const bin = mcpSetup.helperBinaryPath(platformKey);
+    if (!bin || !fs.existsSync(bin)) {
+      setAutoRemoteState(id, 'pending', `电脑端暂无 ${platformKey} 版远程助手二进制，补齐后会自动推送`);
+      return { attempted: false, pending: true };
+    }
+    const remoteHost = await mcpSetup.tailnetRemoteHost().catch(() => '');
+    if (!remoteHost) {
+      setAutoRemoteState(id, 'pending', '电脑端内置 Tailscale 未就绪，就绪后会自动推送远程助手');
+      return { attempted: false, pending: true };
+    }
+    setAutoRemoteState(id, 'pushing');
+    const remoteOnlyMode = raw.remoteOnlyAfter === true || raw.installMode === 'msg2';
+    const out = await pushHelper(id, {
+      writeConfig: !remoteOnlyMode && Boolean(String(probe.recommendedAdapter || '').trim()),
+    });
+    const ok = Boolean(out?.ok && out.result?.ok !== false);
+    if (!ok) setAutoRemoteState(id, 'failed', String(out?.error || out?.result?.error || '远程助手推送失败'));
+    else setAutoRemoteState(id, 'pushed');
+    if (ok && remoteOnlyMode) {
+      // msg2 只装远程：远程助手已下发后自动关闭桥接工具，只保留远程通道
+      await uninstallBridgeComponent(id).catch(() => {});
+    }
+    log.info(`自动推送远程助手 ${id}${ok ? '已下发' : `失败: ${out?.error || out?.result?.error || '未知原因'}`}`);
+    return { attempted: true, ok };
+  } finally {
+    autoRemoteRunning.delete(id);
+  }
+}
+
 /** 经桥接的 HTTP 控制端点（不走 MCP 工具，桥接部件卸载后仍可用）。 */
 async function bridgeControl(endId, pathname, body = {}) {
   const id = safeId(endId);
@@ -921,23 +1210,48 @@ export async function updateBridgeComponent(endId) {
   } catch (e) {
     return { ok: false, error: `读取本机桥接脚本失败：${e?.message || e}` };
   }
+  let supervisorSrc = '';
+  try {
+    supervisorSrc = fs.readFileSync(path.join(REPO_ROOT, 'bridge', 'bridge-supervisor.mjs'), 'utf8');
+  } catch {
+    // 旧仓库没有外壳文件时仅更新内层
+  }
   const fileVersion = bridgeLatestVersion();
-  const out = await bridgeControl(id, '/bridge-component/update', { content });
+  const out = await bridgeControl(id, '/bridge-component/update', {
+    content,
+    ...(supervisorSrc ? { supervisor: supervisorSrc } : {}),
+  });
   if (!out.ok) {
     if (/not found/i.test(String(out.error || ''))) {
       return { ok: false, error: '远端桥接版本过旧，没有在线更新接口（not found）；需要手动更新一次桥接部件' };
     }
     return out;
   }
+  let restarted = false;
+  if (out.result?.restartRequested === true) {
+    for (let i = 0; i < 24; i += 1) {
+      await new Promise((resolve) => setTimeout(resolve, 350));
+      const spec = specById(id);
+      if (!spec) break;
+      const health = await fetchBridgeHealth(spec, hands.get(id)?.activeUrl || spec.url);
+      if (health?.version && (!fileVersion || health.version === fileVersion)) {
+        restarted = true;
+        break;
+      }
+    }
+  }
   const spec = specById(id);
   if (spec) await connectHand(spec).catch(() => {});
   const updated = out.result?.updated === true;
   const runningVersion = hands.get(id)?.serverInfo?.version || '';
-  const restartRequired =
-    out.result?.restartRequired === true ||
-    (Boolean(fileVersion) && Boolean(runningVersion) && runningVersion !== fileVersion);
+  const restartRequired = restarted
+    ? false
+    : out.result?.restartRequired === true ||
+      (Boolean(fileVersion) && Boolean(runningVersion) && runningVersion !== fileVersion);
   let message;
-  if (updated) {
+  if (restarted) {
+    message = `更新成功：桥接部件已自动热重启生效（v${runningVersion || fileVersion || '?'}）`;
+  } else if (updated) {
     message = restartRequired
       ? `更新成功：桥接部件已写入 v${fileVersion || '?'}，重启桥接/客户端插件后生效`
       : `更新成功：桥接部件已是 v${fileVersion || '?'} 并已恢复工具`;
@@ -952,6 +1266,7 @@ export async function updateBridgeComponent(endId) {
     result: {
       ...(out.result && typeof out.result === 'object' ? out.result : {}),
       updated,
+      restarted,
       restartRequired,
       version: fileVersion,
       runningVersion,
@@ -965,6 +1280,30 @@ export async function uninstallBridgeComponent(endId) {
   const id = safeId(endId);
   const out = await bridgeControl(id, '/bridge-component/uninstall', {});
   if (!out.ok) return out;
+  const spec = specById(id);
+  if (spec) await connectHand(spec).catch(() => {});
+  return { ok: true, result: out.result, hands: getMcpHandsStatus() };
+}
+
+/** 禁用某端的远程助手：通知桥接停掉 tsnet 助手并持久化，清掉远程转发与自动推送标记，改回局域网/本机直连。 */
+export async function disableRemoteHelper(endId) {
+  const id = safeId(endId);
+  const out = await bridgeControl(id, '/bridge-component/remote-disable', {});
+  if (!out.ok) return out;
+  const list = Array.isArray(getConfig().mcpHands) ? getConfig().mcpHands.slice() : [];
+  const idx = list.findIndex((x) => x && safeId(x.id) === id);
+  if (idx >= 0) {
+    const next = { ...list[idx], autoRemote: false, autoApply: false, lastAutoApply: null, remoteDisabled: true };
+    delete next.remoteUrl;
+    delete next.tailnetHost;
+    delete next.tailnetPort;
+    delete next.forwardPort;
+    list[idx] = next;
+    await updateConfig({ mcpHands: list });
+  }
+  setAutoRemoteState(id, '');
+  const access = await import('./access.js');
+  await access.syncTsnetForwards().catch(() => {});
   const spec = specById(id);
   if (spec) await connectHand(spec).catch(() => {});
   return { ok: true, result: out.result, hands: getMcpHandsStatus() };

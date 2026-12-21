@@ -16,14 +16,14 @@ export async function renderHtmlShelf(host: HTMLElement, opts?: { embedded?: boo
     itemLabel: ' HTML',
     emptyText: '书架还是空的。给 agent 发一份 .html 附件（不附文字），会自动存进这里。',
     noteText: (dirText) =>
-      `${dirText}。聊天里单发 .html 附件会自动存进这里；点击卡片由系统默认软件打开，管理端不内嵌预览；删除前会先备份到 .backups/。`,
+      `${dirText}。聊天里单发 .html 附件会自动存进这里；点击卡片由系统默认软件打开，管理端不内嵌预览；删除后会放进回收站，可还原。`,
     deleteOneConfirm: (it, title) => ({
       title: `删除「${title}」？`,
-      body: '会从 HTML 书架删掉这个 HTML 文件；如果它有同名 .md 讲解稿会一起删并自动重建索引。删除前都会备份到 40-知识/html书架/.backups/，可找回。',
+      body: '会从 HTML 书架删掉这个 HTML 文件；如果它有同名 .md 讲解稿会一起删并自动重建索引。删除后会放进回收站，可还原。',
     }),
     deleteManyConfirm: (count) => ({
       title: `删除所选 ${count} 个 HTML？`,
-      body: '会从 HTML 书架删掉所选文件；带同名 .md 讲解稿的会一起删并自动重建索引。删除前都会备份到 40-知识/html书架/.backups/，可找回。',
+      body: '会从 HTML 书架删掉所选文件；带同名 .md 讲解稿的会一起删并自动重建索引。删除后会放进回收站，可还原。',
     }),
     titleOf: (it) => it.title || it.name.replace(/\.html?$/i, ''),
     metaOf: (it) => [fmtBytes(it.size), it.mtime ? fmtTime(it.mtime) : ''].filter(Boolean).join(' · '),

@@ -56,28 +56,37 @@ test('桥接安装助手：按已接入端生成通用教程/提示词/打包 zi
   assert.equal(guide.name, 'Hermes');
   assert.equal(guide.agent, 'hermes');
   assert.equal(guide.config.id, 'hermes');
-  assert.match(guide.config.token, /^spa_[0-9a-f]+$/, '桥接 token 应与普通连接共用同一个 per-agent 口令');
+  assert.match(guide.config.token, /^spa_[0-9a-f]+$/, '桥接 token 应与基础连接共用同一个 per-agent 口令');
   assert.equal(guide.config.skillsDir, './skills', '默认目录对所有客户端一致，不写死专属路径');
   assert.deepEqual(guide.config.roots, ['.']);
   assert.equal(guide.config.cwd, '.');
   assert.deepEqual(guide.config.connection, { adapter: '', configPath: '', command: '' }, '第一波不带自动改配置适配器（第二波选型再带）');
   assert.equal(guide.wave, 'mcp');
-  assert.equal(guide.config.tsnetMobile.enabled, false, '第一波不带远程助手');
-  assert.ok(guide.tutorial.length >= 4);
-  assert.ok(guide.prompt.includes('bridge.mjs'));
-  assert.ok(guide.prompt.includes('sp-bridge.zip'));
-  assert.ok(guide.tutorial.some((s) => s.includes('安装位置由 agent 按当前环境自行决定')));
-  assert.ok(guide.prompt.includes('SP_BASE_URL') && guide.prompt.includes('adapter\":\"custom'), '第一波提示词应带自适配契约');
-  assert.ok(!/你是运行在/.test(guide.prompt), '提示词不应假定 agent 是客户端内置人格（只接代理时是秘书阁智能体）');
-  assert.ok(guide.prompt.includes('当前客户端：Hermes'));
-  assert.ok(!/用户|请/.test(guide.prompt), '提示词是用户本人直接粘给对话的，不应出现「用户」「请」');
+  assert.equal(guide.config.tsnetMobile.enabled, false, '第一波桥接包本身不带远程助手（连上后自动下发）');
+  assert.equal(guide.withRemote, true, '默认同时开启远程连接助手');
+  assert.ok(guide.tutorial.length >= 3);
+  assert.equal(guide.prompt, '帮我把秘书阁的桥接和远程连接装上', '管理端只给一句口语，不再给长提示词');
+  assert.ok(guide.prompt.length < 40);
+  assert.ok(!guide.prompt.startsWith('[SP-BRIDGE-SETUP]'), '口语走正常对话链路，内置基线会指引查最新说明');
+  assert.ok(guide.tutorial.some((s) => s.includes('最新安装说明')));
+  assert.ok(guide.tutorial.some((s) => s.includes('自动') && s.includes('Tailscale 登录')));
+  assert.ok(!/你是运行在/.test(guide.prompt), '口语不应假定 agent 是客户端内置人格（只接代理时是秘书阁智能体）');
+  assert.ok(!/用户|请/.test(guide.prompt), '给用户直接说的口语不应出现「用户」「请」');
   // 不对具体客户端做专属适配：教程/提示词/默认值里都不出现某个客户端的配置格式或固定路径
   const guideText = [guide.prompt, guide.tutorial.join('\n'), guide.config.skillsDir, ...guide.config.roots].join('\n');
   assert.ok(!/HERMES_HOME|\.hermes|sdcard|Operit|config\.yaml|mcp_servers/i.test(guideText), '引导与提示词不得包含客户端专属适配信息');
-  assert.ok(guide.tutorial.some((s) => s.includes('第二波')));
-  assert.ok(guide.prompt.includes(guide.publicBundleUrl));
-  assert.ok(guide.prompt.startsWith('[SP-BRIDGE-SETUP]'), '安装提示词应以桥接安装标记开头，代理据此直连模型');
-  const coreFiles = ['README.txt', 'bridge.mjs', 'config.json'];
+  assert.ok(guide.tutorial.some((s) => s.includes('远程连接助手')));
+  const agentSetup = await setup.buildAgentSetup('hermes');
+  assert.equal(agentSetup.ok, true);
+  assert.equal(agentSetup.withRemote, true);
+  assert.equal(agentSetup.config.token, undefined, '工具返回配置不直接回显口令（口令在压缩包 config.json 里）');
+  assert.ok(agentSetup.bundleUrl.includes('/v1/mcp-bridge/bundle?code='));
+  const stepsText = agentSetup.steps.join('\n');
+  assert.ok(stepsText.includes('bridge.mjs') && stepsText.includes('SP_BASE_URL') && stepsText.includes('adapter":"custom'), '最新安装说明应带桥接文件与自适配契约');
+  assert.ok(stepsText.includes('自动') && stepsText.includes('Tailscale 登录'), '应说明桥接连上后自动下发远程助手、只需登录一次');
+  assert.ok(!/你是运行在/.test(stepsText));
+  assert.ok(!/HERMES_HOME|\.hermes|sdcard|config\.yaml|mcp_servers/i.test(stepsText), '通用安装说明不得含客户端专属格式');
+  const coreFiles = ['README.txt', 'bridge-supervisor.mjs', 'bridge.mjs', 'config.json'];
   for (const name of coreFiles) assert.ok(guide.files.some((f) => f.path === name), `缺少 ${name}`);
   assert.ok(guide.suggestedUrl.endsWith(':8765/mcp'));
 
@@ -89,9 +98,12 @@ test('桥接安装助手：按已接入端生成通用教程/提示词/打包 zi
   const bundle = await setup.buildBundle('hermes');
   assert.equal(bundle.filename, 'sp-bridge-hermes.zip');
   assert.equal(bundle.buffer.subarray(0, 4).toString('hex'), '504b0304');
-  for (const name of ['bridge.mjs', 'config.json', 'README.txt']) {
+  for (const name of ['bridge-supervisor.mjs', 'bridge.mjs', 'config.json', 'README.txt']) {
     assert.ok(bundle.buffer.includes(Buffer.from(name)), `zip 缺 ${name}`);
   }
+  const readmeText = unzipEntries(bundle.buffer).get('README.txt').toString('utf8');
+  assert.ok(readmeText.includes('自动') && readmeText.includes('Tailscale 登录'), 'README 应说明组合远程自动安装与一次登录');
+  assert.ok(readmeText.includes('SP_BASE_URL') && readmeText.includes('adapter":"custom'), 'README 应保留自适配契约');
 
   // 没接入过的端生成失败
   await assert.rejects(() => setup.buildGuide('nobody'), /还没接入/);
@@ -127,14 +139,26 @@ test('两波拆分：第一波只带 MCP，第二波助手包按平台/带不带
   process.env.SECRETARY_TSNET_MOBILE_BIN = fakeBin;
   process.env.SECRETARY_TSNET_REMOTE = '100.64.1.2';
   try {
-    // 第一波：不带助手、不带配置适配器
+    // 第一波：桥接包本身不带助手二进制，连上后由代理自动下发远程助手
     const wave1 = await setup.buildGuide('hermes');
     assert.equal(wave1.wave, 'mcp');
+    assert.equal(wave1.withRemote, true);
     assert.equal(wave1.config.tsnetMobile.enabled, false);
     assert.equal(wave1.config.connection.adapter, '');
-    assert.ok(!wave1.files.some((f) => f.path === 'tsnet-mobile'), '第一波不应带助手二进制');
+    assert.equal(wave1.prompt, '帮我把秘书阁的桥接和远程连接装上');
+    assert.ok(!wave1.files.some((f) => f.path === 'tsnet-mobile'), '第一波包不应带助手二进制');
     const b1 = unzipEntries((await setup.buildBundle('hermes')).buffer);
     assert.ok(!b1.has('tsnet-mobile'), '第一波 zip 不含 tsnet-mobile');
+    assert.ok(b1.get('README.txt').toString('utf8').includes('自动探测本机平台'));
+
+    // 关闭组合远程：口语与说明都变为只要桥接
+    const noRemoteGuide = await setup.buildGuide('hermes', { withRemote: false });
+    assert.equal(noRemoteGuide.withRemote, false);
+    assert.equal(noRemoteGuide.prompt, '帮我把秘书阁的桥接装上，不用远程连接');
+    assert.ok(noRemoteGuide.tutorial.some((s) => s.includes('只装桥接')));
+    const noRemoteSetup = await setup.buildAgentSetup('hermes', { withRemote: false });
+    assert.equal(noRemoteSetup.withRemote, false);
+    assert.ok(noRemoteSetup.steps.join('\n').includes('本模式只装桥接'));
 
     // 第二波（带自动改配置）：按平台选助手 + connection.adapter
     const helper = await setup.buildHelperBundle('hermes', { platform: 'linux-arm64', writeConfig: true, adapter: 'hermes' });
@@ -159,7 +183,7 @@ test('两波拆分：第一波只带 MCP，第二波助手包按平台/带不带
     assert.ok(helper.guide.tutorial.some((s) => s.includes('自动改配置')));
     const entries = unzipEntries(helper.buffer);
     assert.equal(entries.get('tsnet-mobile').toString('utf8'), 'fake-mobile-tsnet-binary');
-    assert.ok(entries.has('bridge.mjs') && entries.has('config.json') && entries.has('README.txt'));
+    assert.ok(entries.has('bridge-supervisor.mjs') && entries.has('bridge.mjs') && entries.has('config.json') && entries.has('README.txt'));
 
     // 第二波（仅隧道，不带自动改配置）
     const tunnel = await setup.buildGuide('hermes', { wave: 'helper', platform: 'linux-arm64', writeConfig: false });
@@ -176,26 +200,29 @@ test('两波拆分：第一波只带 MCP，第二波助手包按平台/带不带
     assert.notEqual(operitGuide.config.port, wave1.config.port, '每个 agent 的桥接端口应独立');
     assert.notEqual(operitGuide.config.tsnetMobile.localPort, tm.localPort, '每个 agent 的手机助手本地端口应独立');
     assert.equal(operitGuide.config.tsnetMobile.hostname, 'sp-operit');
-    assert.ok(!/你是运行在/.test(operitGuide.prompt), 'Operit 第一波提示词也不应限定身份');
-    assert.ok(operitGuide.prompt.includes('当前客户端：Operit'));
-    assert.ok(operitGuide.prompt.includes('<安装目录>/bridge.mjs'), 'Operit 提示词安装路径应按 agent 实际环境替换');
-    assert.ok(!operitGuide.prompt.includes('/sdcard/Download/Operit/bridge/bridge.mjs'), '提示词不应写死未探测环境的绝对路径');
-    assert.ok(!/用户|请/.test(operitGuide.prompt), 'Operit 提示词不应出现「用户」「请」');
+    assert.equal(operitGuide.prompt, '帮我把秘书阁的桥接和远程连接装上', '口语不绑定具体客户端名');
+    assert.ok(!/你是运行在/.test(operitGuide.prompt), 'Operit 口语也不应限定身份');
+    assert.ok(!/用户|请/.test(operitGuide.prompt), 'Operit 口语不应出现「用户」「请」');
     assert.equal(operitGuide.config.skillsDir, './skills', 'Operit 也不预填客户端专属路径');
     assert.ok(!/Operit 的 MCP 页面|sdcard|config\.yaml/i.test(operitGuide.prompt + operitGuide.tutorial.join('\n')), '不得包含 Operit 专属适配说明');
-    assert.ok(!operitGuide.prompt.includes('mcpServers'), '不得内置某个客户端的专属配置 JSON');
+    const operitSetup = await setup.buildAgentSetup('operit');
+    const operitSteps = operitSetup.steps.join('\n');
+    assert.ok(operitSteps.includes('<安装目录>/bridge-supervisor.mjs'), '安装说明应按 agent 实际环境替换安装目录');
+    assert.ok(!operitSteps.includes('/sdcard/Download/Operit/bridge/bridge.mjs'), '安装说明不应写死未探测环境的绝对路径');
+    assert.ok(!operitSteps.includes('mcpServers'), '不得内置某个客户端的专属配置 JSON');
     await store.registerEnd('dsh-go', 'DSH Go');
     const dshGuide = await setup.buildGuide('dsh-go');
     assert.ok(!/你是运行在/.test(dshGuide.prompt));
-    assert.ok(dshGuide.prompt.includes('当前客户端：DSH Go'));
-    assert.ok(dshGuide.prompt.includes('<安装目录>'), '未知软件提示词应让 agent 自己按环境选安装目录');
+    assert.equal(dshGuide.prompt, '帮我把秘书阁的桥接和远程连接装上');
+    const dshSetup = await setup.buildAgentSetup('dsh-go');
+    assert.ok(dshSetup.steps.join('\n').includes('<安装目录>'), '未知软件安装说明应让 agent 自己按环境选安装目录');
     assert.equal(dshGuide.config.skillsDir, './skills', '未知软件不猜家目录，默认相对配置文件目录');
     assert.deepEqual(dshGuide.config.roots, ['.']);
     assert.equal(dshGuide.config.cwd, '.');
-    assert.ok(!operitGuide.prompt.includes('/sdcard'), 'Operit 提示词也不应写死 sdcard 路径');
-    assert.ok(!operitGuide.prompt.includes('~/sp-bridge'), '提示词不应写死 ~/sp-bridge');
-    assert.ok(!dshGuide.prompt.includes('在 ~/sp-bridge 运行'), '未测试软件不应假定 Unix 家目录路径');
-    assert.ok(!dshGuide.prompt.includes('HERMES_HOME'), '非 Hermes 客户端提示词不应混入 Hermes 专属说明');
+    assert.ok(!operitSteps.includes('/sdcard'), 'Operit 安装说明也不应写死 sdcard 路径');
+    assert.ok(!operitSteps.includes('~/sp-bridge'), '安装说明不应写死 ~/sp-bridge');
+    assert.ok(!dshSetup.steps.join('\n').includes('在 ~/sp-bridge 运行'), '未测试软件不应假定 Unix 家目录路径');
+    assert.ok(!dshSetup.steps.join('\n').includes('HERMES_HOME'), '非 Hermes 客户端说明不应混入 Hermes 专属说明');
 
     // 电脑端 Tailscale 未就绪：第二波仍可生成但助手不启用
     delete process.env.SECRETARY_TSNET_REMOTE;
@@ -247,15 +274,21 @@ test('桥接引导：默认随客户端启动；仅同设备可手动开启关�
   const local = await setup.buildGuide('hermes');
   assert.equal(local.standaloneAllowed, true);
   assert.equal(local.standalone, false);
-  assert.match(local.prompt, /当前客户端自己的 MCP server/, '使用通用的客户端自注册说明');
-  assert.doesNotMatch(local.prompt, /mcp_servers|config\.yaml/, '第一波提示词不含 Hermes 专属配置格式');
-  assert.match(local.prompt, /--stdio/);
-  assert.match(local.prompt, /不要额外创建开机自启/);
-  assert.ok(!local.prompt.includes('并配置开机自启'), '默认不再要求配置开机自启');
+  assert.equal(local.prompt, '帮我把秘书阁的桥接和远程连接装上');
+  const localSetup = await setup.buildAgentSetup('hermes');
+  const localSteps = localSetup.steps.join('\n');
+  assert.match(localSteps, /当前客户端自己的 MCP server/, '安装说明仍含通用客户端自注册说明');
+  assert.doesNotMatch(localSteps, /mcp_servers|config\.yaml/, '通用安装说明不含 Hermes 专属配置格式');
+  assert.match(localSteps, /--stdio/);
+  assert.match(localSteps, /不要额外创建开机自启/);
+  assert.ok(!localSteps.includes('并配置开机自启'), '默认不再要求配置开机自启');
 
   const localStandalone = await setup.buildGuide('hermes', { standalone: true });
   assert.equal(localStandalone.standalone, true);
-  assert.match(localStandalone.prompt, /额外配置后台常驻/);
+  assert.match(localStandalone.prompt, /关闭客户端后也保持连接/);
+  const localStandaloneSetup = await setup.buildAgentSetup('hermes', { standalone: true });
+  assert.match(localStandaloneSetup.steps.join('\n'), /已开启常驻桥接/);
+  assert.match(localStandaloneSetup.steps.join('\n'), /Windows[\s\S]*Termux/);
 
   const remote = await setup.buildGuide('phone');
   assert.equal(remote.standaloneAllowed, false);

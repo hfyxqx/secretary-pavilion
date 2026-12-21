@@ -9,7 +9,7 @@ function isControlPath(pathname) {
 /**
  * 请求鉴权：
  * - 全局 authToken（或未设置口令的本地调试模式）→ 管理端/所有接口都可用；
- * - 每个 agent 的专属口令 → 禁止访问管理控制面(/v1/admin、/v1/end)，其它请求放行并绑定 agentId；
+ * - 每个 agent 的专属密钥 → 禁止访问管理控制面(/v1/admin、/v1/end)，其它请求放行并绑定 agentId；
  *   客户端探测的未知路径交给路由自然返回 404，不再刷 403 噪音。
  */
 export async function authorizeRequest(req, cfg, url) {

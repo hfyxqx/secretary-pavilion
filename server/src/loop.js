@@ -676,7 +676,7 @@ export async function handleChat(req, res, body) {
   // 不再把所有不带端标识的客户端都塞进 desktop。
   const authAgent = String(req.agentAuth || '').trim().toLowerCase();
   const explicitEnd = String(req.headers['x-end-id'] || body.end || '').trim().toLowerCase();
-  // 普通连接用每 agent 专属口令时，口令已经说明了它是谁（一一对应），优先以口令绑定的 agent 为准
+  // 基础连接用每 agent 专属密钥时，口令已经说明了它是谁（一一对应），优先以口令绑定的 agent 为准
   const endId = authAgent || explicitEnd || prompt.endIdForSoftware(software) || 'desktop';
 
   // 单发 .html 附件、不附任何文字：不请求上游模型、不入会话，直接存入知识库并自动回执。
@@ -780,6 +780,10 @@ export async function handleChat(req, res, body) {
     await prompt
       .capture(endId, systemContents, { userAgent, software })
       .catch((e) => log.warn('系统提示词截取失败:', e.message));
+    // 首次收到正常消息并截取到主系统提示词后，自动完成新 agent 接入收尾，不需要人工点确认
+    void import('./agentOnboarding.js')
+      .then((m) => m.autoConfirmNewAgent(endId))
+      .catch(() => {});
   }
 
   // 客户端原生工具执行后，下一次请求会把 assistant tool_calls + tool 结果带回；

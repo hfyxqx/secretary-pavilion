@@ -90,7 +90,7 @@ test('已连接并发送过测试：忽略辅助提示词选主系统提示词�
   assert.ok(bf.created.includes('operit'));
   assert.ok(bf.confirmed.includes('operit'));
   const operitRec = (await tokens.listAgentTokens()).find((t) => t.id === 'operit');
-  assert.ok(operitRec?.token, 'Operit 应补建专属口令');
+  assert.ok(operitRec?.token, 'Operit 应补建专属密钥');
   assert.ok(operitRec.confirmedAt, '已有 tools.md 分节的 Operit 应自动标记已处理');
   assert.equal(operitRec.confirmedName, 'Operit');
   // 幂等：再次补建不换口令

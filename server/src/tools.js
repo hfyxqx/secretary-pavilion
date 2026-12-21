@@ -40,7 +40,7 @@ export function buildToolDefs({ endId = '', allowedHands = null, isAgent = false
       });
     }
   }
-  // 普通连接口令（agent 令牌）默认不暴露写核心文档工具；显式配置 agentCoreWrite=true 才恢复
+  // 基础连接密钥（agent 令牌）默认不暴露写核心文档工具；显式配置 agentCoreWrite=true 才恢复
   const hideCoreWrite = isAgent === true && getConfig().agentCoreWrite !== true;
   const proxyDefs = hideCoreWrite
     ? PROXY_TOOL_DEFS.filter((d) => d?.function?.name !== 'proxy__core_write')

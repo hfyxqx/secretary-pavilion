@@ -28,7 +28,7 @@ test('HTML 书架本地上传：按标题命名入库、同名先备份，非 HT
   ]);
   assert.equal(res2.saved.length, 1);
   assert.equal(res2.saved[0].replaced, true, '同名上传应覆盖');
-  assert.ok(res2.saved[0].backup && res2.saved[0].backup.includes('.backups/'), '覆盖前应备份旧版');
+  assert.ok(res2.saved[0].backup && res2.saved[0].backup.includes('backups/shelf-old-'), '覆盖前应备份旧版');
   assert.ok(fs.readFileSync(path.join(dir, '上传课.html'), 'utf8').includes('v2'));
 });
 
@@ -52,6 +52,6 @@ test('文档书架本地上传：按原文件名入库、同名先备份，不�
   ]);
   assert.equal(res2.saved.length, 1);
   assert.equal(res2.saved[0].replaced, true);
-  assert.ok(res2.saved[0].backup && res2.saved[0].backup.includes('.backups/'));
+  assert.ok(res2.saved[0].backup && res2.saved[0].backup.includes('backups/shelf-old-'));
   assert.ok(fs.readFileSync(path.join(dir, '讲义.pdf')).toString('utf8').includes('v2'));
 });

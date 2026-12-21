@@ -492,7 +492,7 @@ async function resetOnboarding(): Promise<void> {
     el(
       'p',
       { style: 'margin:0 0 8px' },
-      esc('会清掉引导状态和所有 agent 接入记录：设备登记、专属口令、桥接配置、截取的系统提示词、tools.md 的 end:* 分节、技能传送记录、转发表。'),
+      esc('会清掉引导状态和所有 agent 接入记录：设备登记、专属密钥、桥接配置、截取的系统提示词、tools.md 的 end:* 分节、技能传送记录、转发表。'),
     ),
   );
   body.appendChild(

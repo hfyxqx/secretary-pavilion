@@ -426,9 +426,11 @@ export function modal(opts: {
   title: string;
   body: string | HTMLElement;
   confirmLabel: string;
-  cancelLabel?: string;
+  cancelLabel?: string | null;
   danger?: boolean;
   className?: string;
+  onReady?: (close: (result?: boolean) => void) => void;
+  onClose?: () => void;
 }): Promise<boolean> {
   return new Promise((resolve) => {
     // 必须在加节点之前捕获：这一刻的 activeElement 才是打开它的那个按钮
@@ -442,9 +444,9 @@ export function modal(opts: {
     if (typeof opts.body === 'string') body.textContent = opts.body;
     else body.appendChild(opts.body);
     const foot = el('div', { class: 'modal-foot' });
-    const cancel = button(opts.cancelLabel || '取消', 'ghost');
+    const cancel = opts.cancelLabel === null ? null : button(opts.cancelLabel || '取消', 'ghost');
     const ok = button(opts.confirmLabel, opts.danger ? 'danger' : 'primary');
-    foot.appendChild(cancel);
+    if (cancel) foot.appendChild(cancel);
     foot.appendChild(ok);
     root.appendChild(head);
     root.appendChild(body);
@@ -462,6 +464,11 @@ export function modal(opts: {
       root.remove();
       document.removeEventListener('keydown', onKey);
       restoreFocus(opener);
+      try {
+        opts.onClose?.();
+      } catch {
+        // ignore
+      }
       resolve(v);
     };
     const onKey = (e: KeyboardEvent): void => {
@@ -473,14 +480,19 @@ export function modal(opts: {
     };
     mask.addEventListener('click', () => done(false));
     x.addEventListener('click', () => done(false));
-    cancel.addEventListener('click', () => done(false));
+    if (cancel) cancel.addEventListener('click', () => done(false));
     ok.addEventListener('click', () => done(true));
     document.addEventListener('keydown', onKey);
     document.body.appendChild(mask);
     document.body.appendChild(root);
     // 打开它的那个按钮被摘出文档（页面换掉了）就自己关掉，等同于用户点了取消
     stopWatch = watchOpener(opener, () => done(false));
-    cancel.focus();
+    (cancel || ok).focus();
+    try {
+      opts.onReady?.((result?: boolean) => done(result === true));
+    } catch {
+      // ignore
+    }
   });
 }
 

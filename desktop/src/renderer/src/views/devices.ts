@@ -19,11 +19,21 @@ import {
   toast,
 } from '../ui.js';
 import { subscribe, type ProxyState } from '../state.js';
-import { BRIDGE_TIP_TEXT, openBridgeGuide, renderMcpHandsCard, type EndBrief, type EnvironmentProbe, type LastAutoApply, type TsnetMobileStatus } from './mcpHands.js';
 import { openTailscaleLoginQr } from './authQr.js';
+import {
+  BRIDGE_TIP_TEXT,
+  openAuthQrOnce,
+  openBridgeGuide,
+  renderMcpHandsCard,
+  watchForAuthQr,
+  type EndBrief,
+  type EnvironmentProbe,
+  type LastAutoApply,
+  type TsnetMobileStatus,
+} from './mcpHands.js';
 
 /**
- * Agent 与工具：已接入 agent 的在线状态、各自伸过来的工具、最近请求、桥接安装与普通连接。
+ * Agent 与工具：已接入 agent 的在线状态、各自伸过来的工具、最近请求、桥接安装与基础连接。
  */
 
 interface EndInfo {
@@ -41,6 +51,14 @@ interface BridgeState {
   probe?: EnvironmentProbe | null;
   autoApply?: boolean;
   lastAutoApply?: LastAutoApply | null;
+  autoRemote?: boolean;
+  autoRemoteState?: string;
+  autoRemoteError?: string;
+  autoRemoteAt?: number;
+  remoteDisabled?: boolean;
+  autoUpdateState?: string;
+  autoUpdateError?: string;
+  autoUpdateAt?: number;
 }
 
 interface ToolInfo {
@@ -142,6 +160,12 @@ function stateKey(s: ProxyState, bridgeMap: Map<string, BridgeState>, bridgeErro
       bridgeMap.get(id)?.autoApply || false,
       bridgeMap.get(id)?.lastAutoApply?.at || 0,
       bridgeMap.get(id)?.lastAutoApply?.ok ?? null,
+      bridgeMap.get(id)?.autoRemote === false ? false : true,
+      bridgeMap.get(id)?.autoRemoteState || '',
+      bridgeMap.get(id)?.autoRemoteError || '',
+      bridgeMap.get(id)?.remoteDisabled === true,
+      bridgeMap.get(id)?.autoUpdateState || '',
+      bridgeMap.get(id)?.autoUpdateError || '',
     ]),
     toolsMapOf(s),
   ]);
@@ -243,77 +267,79 @@ interface PushHelperResult {
   };
 }
 
-const authQrShown = new Set<string>();
-
-/** 推送助手后等它启动；一旦进入待登录就自动弹出二维码，手机扫码授权；带自动改配置时等就绪后下发结果。 */
-async function watchForAuthQr(endId: string, name: string, opts: { expectAutoApply?: boolean } = {}): Promise<void> {
-  const rounds = opts.expectAutoApply ? 40 : 20;
-  for (let i = 0; i < rounds; i += 1) {
-    await new Promise((resolve) => setTimeout(resolve, 1500));
-    const r = await api<{
-      ok?: boolean;
-      hands?: Array<{
-        id?: string;
-        tsnetMobile?: { state?: string; authUrl?: string; ready?: boolean } | null;
-        autoApply?: boolean;
-        lastAutoApply?: LastAutoApply | null;
-      }>;
-    }>('/v1/admin/mcp-hands');
-    if (!r.ok) continue;
-    const hand = (r.data?.hands || []).find((h) => String(h.id || '').toLowerCase() === endId.toLowerCase());
-    const tm = hand?.tsnetMobile;
-    if (tm?.ready) {
-      if (!opts.expectAutoApply) return;
-      if (hand?.autoApply) continue;
-      const last = hand?.lastAutoApply;
-      if (last && last.ok) {
-        toast(`已自动下发模型配置${last.baseUrl ? `：${last.baseUrl}` : ''}`);
-      } else if (last && last.ok === false) {
-        toast(`自动下发模型配置失败：${last.error || '未知原因'}，可稍后点「下发远程配置」重试`, { error: true });
-      }
-      return;
-    }
-    if (tm?.state === 'auth_required' && tm.authUrl) {
-      if (!authQrShown.has(tm.authUrl)) {
-        authQrShown.add(tm.authUrl);
-        openTailscaleLoginQr(name, tm.authUrl);
-      }
-      continue;
-    }
-  }
-}
-
 async function openPushHelper(id: string, name: string, probe: EnvironmentProbe | null, onDone?: () => void): Promise<void> {
-  const platformKey = probe?.platformKey || '未探测到（先确保第一波桥接已连接并刷新）';
-  const adapter = String(probe?.recommendedAdapter || '');
+  let curProbe: EnvironmentProbe | null = probe;
   const body = el('div');
-  body.appendChild(
-    note(
-      `目标平台：${platformKey}${probe?.osRelease ? ` · ${probe.osRelease}` : ''}${probe?.android?.isAndroid ? ` · Android${probe.android.termux ? '/Termux' : ''}${probe.android.proot ? ' proot' : ''}` : ''}`,
-    ),
-  );
-  const adaptersText = (probe?.configAdapters || [])
-    .map((a) => `${a.id || a.label || '?'}：${a.writable ? '可写' : '不可写'}（${a.path || ''}）`)
-    .join('；');
-  body.appendChild(
-    note(
-      `可自动改写的配置：${adapter || '未探测到'}${adaptersText ? ` · ${adaptersText}` : ''}`,
-      adapter ? 'muted' : 'warn',
-    ),
-  );
+  const platformNote = note('');
+  const adapterNote = note('');
+  body.appendChild(platformNote);
+  body.appendChild(adapterNote);
+  const reprobeBtn = button('重新探测', 'ghost');
+  const probeRow = el('div', { class: 'row', style: 'gap:6px;align-items:center;margin-top:6px;flex-wrap:wrap' });
+  probeRow.appendChild(reprobeBtn);
+  probeRow.appendChild(el('span', { class: 'muted', style: 'font-size:12px' }, '桥接已连上但仍未探测到？先更新第一波桥接部件，再点这里。'));
+  body.appendChild(probeRow);
   const writeLabel = el('label', { class: 'row', style: 'gap:6px;align-items:center;margin-top:8px;cursor:pointer' });
   const writeBox = el('input', { type: 'radio', name: `sp-helper-write-${id}` });
-  writeBox.checked = Boolean(adapter);
-  writeBox.disabled = !adapter;
+  writeBox.disabled = true;
   writeLabel.appendChild(writeBox);
   writeLabel.appendChild(el('span', {}, '带自动改配置版（推送后自动把模型接口改到手机本机隧道）'));
   body.appendChild(writeLabel);
   const tunnelLabel = el('label', { class: 'row', style: 'gap:6px;align-items:center;margin-top:4px;cursor:pointer' });
   const tunnelBox = el('input', { type: 'radio', name: `sp-helper-write-${id}` });
-  tunnelBox.checked = !adapter;
+  tunnelBox.checked = true;
   tunnelLabel.appendChild(tunnelBox);
   tunnelLabel.appendChild(el('span', {}, '仅隧道版（不碰 agent 配置，只提供 127.0.0.1 通道）'));
   body.appendChild(tunnelLabel);
+
+  const applyProbe = (p: EnvironmentProbe | null): void => {
+    curProbe = p;
+    const platformKey = p?.platformKey || '未探测到（点「重新探测」重试）';
+    platformNote.textContent = `目标平台：${platformKey}${p?.osRelease ? ` · ${p.osRelease}` : ''}${p?.android?.isAndroid ? ` · Android${p.android.termux ? '/Termux' : ''}${p.android.proot ? ' proot' : ''}` : ''}`;
+    const adapter = String(p?.recommendedAdapter || '');
+    const adaptersText = (p?.configAdapters || [])
+      .map((a) => `${a.id || a.label || '?'}：${a.writable ? '可写' : '不可写'}（${a.path || ''}）`)
+      .join('；');
+    adapterNote.textContent = `可自动改写的配置：${adapter || '未探测到'}${adaptersText ? ` · ${adaptersText}` : ''}`;
+    adapterNote.className = adapter ? 'note' : 'note warn';
+    const hadAdapter = !writeBox.disabled;
+    writeBox.disabled = !adapter;
+    if (!adapter) {
+      writeBox.checked = false;
+      tunnelBox.checked = true;
+    } else if (!hadAdapter) {
+      writeBox.checked = true;
+    } else if (!writeBox.checked && !tunnelBox.checked) {
+      writeBox.checked = true;
+    }
+  };
+  applyProbe(curProbe);
+
+  let reprobing = false;
+  let dialogOpen = true;
+  let probeUpdated = false;
+  const reprobe = async (): Promise<void> => {
+    if (reprobing) return;
+    reprobing = true;
+    setLoading(reprobeBtn, '探测中…');
+    const r = await api<{ ok?: boolean; error?: string; result?: EnvironmentProbe }>(
+      '/v1/admin/mcp-hands/probe',
+      'POST',
+      { endId: id },
+    );
+    reprobing = false;
+    setLoading(reprobeBtn, null);
+    if (r.ok && r.data?.ok && r.data.result) {
+      applyProbe(r.data.result);
+      probeUpdated = true;
+      if (!dialogOpen) onDone?.();
+      return;
+    }
+    if (dialogOpen) {
+      toast(r.data?.error || r.error || '探测失败，先确认第一波桥接已连接并刷新', { error: true });
+    }
+  };
+  reprobeBtn.addEventListener('click', () => void reprobe());
   body.appendChild(el('label', { style: 'display:block;margin-top:10px' }, '授权密钥（可选，登录页打不开时免扫码）'));
   const keyInput = el('input', {
     type: 'password',
@@ -326,21 +352,31 @@ async function openPushHelper(id: string, name: string, probe: EnvironmentProbe 
   );
   const offlineRow = el('div', { class: 'row', style: 'margin-top:10px;flex-wrap:wrap' });
   const offlineBtn = button('下载离线助手更新包', 'ghost', () =>
-    void downloadHelperPackage(id, String(probe?.platformKey || 'linux-arm64'), adapter, offlineBtn),
+    void downloadHelperPackage(
+      id,
+      String(curProbe?.platformKey || 'linux-arm64'),
+      String(curProbe?.recommendedAdapter || ''),
+      offlineBtn,
+    ),
   );
   offlineRow.appendChild(offlineBtn);
   body.appendChild(offlineRow);
   body.appendChild(note('桥接自动下载失败或连不上时，可下载离线包放到设备里覆盖安装。'));
-  const ok = await modal({
+  const answer = modal({
     title: `推送第二波远程助手 · ${name}`,
     body,
     confirmLabel: '开始推送',
     cancelLabel: '取消',
   });
+  if (!curProbe) void reprobe();
+  const ok = await answer;
+  dialogOpen = false;
+  // 探测结果只在弹窗关闭后回写设备列表：重画会替换原按钮，弹窗会被 watchOpener 自动关掉
+  if (probeUpdated) onDone?.();
   if (!ok) return;
   const writeConfig = writeBox.checked && !writeBox.disabled;
   const authKey = keyInput.value.trim();
-  toast('正在推送手机助手…等待桥接下载并启动（可能要半分钟），完成后会提示结果', { sticky: true });
+  toast('正在推送远程助手…等待桥接下载并启动（可能要半分钟），完成后会提示结果', { sticky: true });
   const r = await api<PushHelperResult>('/v1/admin/mcp-hands/push-helper', 'POST', {
     endId: id,
     writeConfig,
@@ -357,7 +393,7 @@ async function openPushHelper(id: string, name: string, probe: EnvironmentProbe 
           : ` · 自动改配置未成功：${res.applyError || '可稍后点「下发远程配置」重试'}`;
     }
     toast(
-      `已推送远程助手（${res?.platformKey || platformKey}${res?.adapter ? ' · 自动改配置' : ' · 仅隧道'}）${applyNote}`,
+      `已推送远程助手（${res?.platformKey || curProbe?.platformKey || '未知平台'}${res?.adapter ? ' · 自动改配置' : ' · 仅隧道'}）${applyNote}`,
       { error: Boolean(res?.writeConfig && !res.applied && !res.applyPending) },
     );
     onDone?.();
@@ -391,7 +427,7 @@ function build(
       emptyState('还没有任何 agent 连上来。', { label: '怎么接一台', onClick: onScrollToConnect }),
     );
     wrap.appendChild(
-      note('在下方「连接 agent 客户端」给要接入的 agent 生成专属口令，把 API 地址和口令填进TA的模型设置，随便说一句话，TA就会出现在这里。'),
+      note('在下方「连接 agent 客户端」给要接入的 agent 生成专属密钥，把 API 地址和专属密钥填进TA的模型设置，随便说一句话，TA就会出现在这里。'),
     );
     return wrap;
   }
@@ -445,20 +481,35 @@ function build(
         : `当前安装版本 v${b.bridgeVersion}`;
       meta.appendChild(verPill);
     }
+    if (b?.autoUpdateState === 'updating') {
+      meta.appendChild(pill('正在自动更新桥接', 'off'));
+    } else if (b?.autoUpdateState === 'updated') {
+      const upPill = pill('桥接已自动更新', 'ok');
+      upPill.title = '连上后检测到新版本并已自动热重启生效';
+      meta.appendChild(upPill);
+    } else if (b?.autoUpdateState === 'restart_required') {
+      const rsPill = pill('桥接已更新，待重启生效', 'warn');
+      rsPill.title = b.autoUpdateError || '已写入新版本，需重启桥接/客户端插件或换装外壳后生效';
+      meta.appendChild(rsPill);
+    } else if (b?.autoUpdateState === 'failed') {
+      const failPill = pill('桥接自动更新失败', 'err');
+      failPill.title = b.autoUpdateError || '可点「更新桥接部件」手动重试';
+      meta.appendChild(failPill);
+    }
     const tm = b?.tsnetMobile;
     if (tm?.enabled) {
       const tmPill = tm.ready
-        ? pill('手机助手已就绪', 'ok')
+        ? pill('远程助手已就绪', 'ok')
         : tm.state === 'auth_required'
-          ? pill('手机助手待登录', 'warn')
+          ? pill('远程助手待登录', 'warn')
           : tm.state === 'error'
-            ? pill('手机助手出错', 'err')
-            : pill('手机助手启动中', 'off');
+            ? pill('远程助手出错', 'err')
+            : pill('远程助手启动中', 'off');
       tmPill.title = tm.error || (tm.ready ? `本机 127.0.0.1:${tm.localPort ?? 18787} 已就绪` : tm.state || '');
       meta.appendChild(tmPill);
       if (tm.state === 'auth_required' && tm.authUrl) {
         const authUrl = tm.authUrl;
-        const authBtn = button('扫码登录', 'ghost', () => openTailscaleLoginQr(String(info.name || id), authUrl));
+        const authBtn = button('扫码登录', 'ghost', () => openTailscaleLoginQr(String(info.name || id), authUrl, id));
         authBtn.title = '登录页打不开？点「推送远程助手」并填 Tailscale 授权密钥重新推送';
         meta.appendChild(authBtn);
       }
@@ -473,7 +524,51 @@ function build(
         meta.appendChild(applyPill);
       }
     }
-    if (b?.configured && !remoteOnly) {
+    if (b?.configured && tm && tm.enabled === true) {
+      // 已启用远程助手（由上方 tm 状态区展示）
+    } else if (b?.remoteDisabled === true) {
+      const disPill = pill('远程助手已禁用', 'off');
+      disPill.title = '已手动禁用远程助手；以后可重新推送';
+      meta.appendChild(disPill);
+    } else if (b?.autoRemoteState === 'pending') {
+      const pend = pill('远程助手待推送', 'warn');
+      pend.title = b.autoRemoteError || '条件就绪后会自动推送远程助手';
+      meta.appendChild(pend);
+    } else if (b?.autoRemoteState === 'pushing') {
+      meta.appendChild(pill('正在自动推送远程助手', 'off'));
+    } else if (b?.autoRemoteState === 'failed') {
+      const fail = pill('远程助手自动安装失败', 'err');
+      fail.title = b.autoRemoteError || '可点「推送远程助手」重试';
+      meta.appendChild(fail);
+    }
+    const bridgeDetected = status === 'connected' || Boolean(b?.bridgeVersion) || Boolean(b?.probe) || remoteOnly;
+    const remoteDetected = tm?.enabled === true;
+    const disableWrap = el('div', { class: 'row', style: 'margin-left:auto;gap:6px;align-items:center' });
+    if (remoteDetected) {
+      const disRemoteBtn = button('禁用远程', 'ghost', async () => {
+        const ok = await modal({
+          title: `禁用 ${info.name || id} 的远程助手？`,
+          body: '禁用后会停掉这台设备的远程隧道助手，改回局域网/本机直连；桥接工具仍保持可用。以后需要时可再手动推送远程助手。',
+          confirmLabel: '禁用远程助手',
+          cancelLabel: '取消',
+          danger: true,
+        });
+        if (!ok) return;
+        setLoading(disRemoteBtn, '禁用中…');
+        const r = await api<{ ok?: boolean; error?: string }>('/v1/admin/mcp-hands/disable-remote', 'POST', { endId: id });
+        setLoading(disRemoteBtn, null);
+        if (r.ok && r.data?.ok) {
+          toast('已禁用远程助手：改回局域网/本机直连');
+          onBridgeChanged();
+        } else {
+          toast(r.data?.error || r.error || '禁用远程助手失败', { error: true });
+        }
+      });
+      disRemoteBtn.classList.add('sm');
+      disRemoteBtn.title = '停掉该端的远程隧道助手并恢复直连';
+      disableWrap.appendChild(disRemoteBtn);
+    }
+    if (bridgeDetected && !remoteOnly) {
       const disBtn = button('禁用桥接', 'ghost', async () => {
         const ok = await modal({
           title: `禁用 ${info.name || id} 的桥接部件？`,
@@ -494,14 +589,16 @@ function build(
         }
       });
       disBtn.classList.add('sm');
-      disBtn.style.marginLeft = 'auto';
       disBtn.title = '只保留发消息与传文件，停止调用工具；以后可用「更新桥接部件」重新启用';
-      meta.appendChild(disBtn);
+      disableWrap.appendChild(disBtn);
     }
+    if (disableWrap.childElementCount > 0) meta.appendChild(disableWrap);
     box.appendChild(meta);
 
     const actions = el('div', { class: 'device-actions' });
     const openGuide = (): void => void openBridgeGuide({ id, name: info.name || id }, { onDone: onBridgeChanged });
+    const openReinstall = (): void =>
+      void openBridgeGuide({ id, name: info.name || id }, { onDone: onBridgeChanged, reinstall: true });
     const applyConnection = async (btn: HTMLButtonElement): Promise<void> => {
       setLoading(btn, '下发中…');
       const r = await api<{
@@ -540,26 +637,34 @@ function build(
       }
     };
 
-    // 卡片只留当前最有用的操作：看请求 / 安装或检查桥接（未连）/ 推送手机助手（已连）/ 就绪后才给下发配置 / 仅版本旧或已禁用时给更新
+    // 卡片只留当前最有用的操作：看请求 / 安装或检查桥接（未连）/ 推送远程助手（已连）/ 就绪后才给下发配置 / 仅版本旧或已禁用时给更新
     actions.appendChild(button('看TA最近一次请求', 'ghost', () => openLastRequest(id, String(info.name || id))));
     if (status !== 'connected') {
       const bridgeBtn = button(b?.configured ? '检查桥接…' : '安装桥接…', 'primary', openGuide);
       attachBridgeTip(bridgeBtn, BRIDGE_TIP_TEXT);
       actions.appendChild(bridgeBtn);
     } else if (!remoteOnly) {
-      actions.appendChild(
-        button('推送手机助手', 'primary', () =>
-          void openPushHelper(id, String(info.name || id), b?.probe || null, onBridgeChanged),
-        ),
-      );
+      const canManualPush = b?.remoteDisabled === true || b?.autoRemoteState === 'failed' || b?.autoRemoteState === 'pending';
+      if (canManualPush) {
+        actions.appendChild(
+          button(b?.autoRemoteState === 'failed' ? '重试推送远程助手' : '推送远程助手', 'primary', () =>
+            void openPushHelper(id, String(info.name || id), b?.probe || null, onBridgeChanged),
+          ),
+        );
+      }
       if (b?.tsnetMobile?.ready) {
         const applyBtn = button('下发远程配置', 'ghost');
         applyBtn.addEventListener('click', () => void applyConnection(applyBtn));
         actions.appendChild(applyBtn);
       }
     }
+    if (bridgeDetected) {
+      const reinstallBtn = button('换装桥接…', 'ghost', openReinstall);
+      reinstallBtn.title = '重新发一句 msg 指令换装/切换桥接版本（按当前专属密钥生成对应安装包）';
+      actions.appendChild(reinstallBtn);
+    }
     const needsBridgeUpdate = Boolean(
-      b?.configured && (remoteOnly || (latestBridgeVersion && versionOlder(String(b.bridgeVersion || ''), latestBridgeVersion))),
+      b?.configured && bridgeDetected && (remoteOnly || (latestBridgeVersion && versionOlder(String(b.bridgeVersion || ''), latestBridgeVersion))),
     );
     if (needsBridgeUpdate) {
       const updateBtn = button(remoteOnly ? '重新启用桥接' : '更新桥接部件', 'ghost');
@@ -660,7 +765,19 @@ export async function renderDevices(host: HTMLElement, opts?: { file?: string; s
         probe: e.probe || null,
         autoApply: e.autoApply === true,
         lastAutoApply: e.lastAutoApply || null,
+        autoRemote: e.autoRemote !== false,
+        autoRemoteState: String(e.autoRemoteState || ''),
+        autoRemoteError: String(e.autoRemoteError || ''),
+        autoRemoteAt: Number(e.autoRemoteAt) || 0,
+        remoteDisabled: e.remoteDisabled === true,
+        autoUpdateState: String(e.autoUpdateState || ''),
+        autoUpdateError: String(e.autoUpdateError || ''),
+        autoUpdateAt: Number(e.autoUpdateAt) || 0,
       });
+    }
+    for (const e of r.data?.ends || []) {
+      const tm = e.tsnetMobile;
+      if (tm?.state === 'auth_required' && tm.authUrl) openAuthQrOnce(String(e.name || e.id), tm.authUrl, e.id);
     }
     bridgeMap = next;
     lastKey = '';
