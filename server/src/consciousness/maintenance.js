@@ -63,8 +63,25 @@ const THEME_INSTRUCTION = [
   '你是主题派生器。',
   '输入是若干知识库原文（每段以“路径：<rel>”开头）。',
   '任务：跨素材综合，输出 1–N 个派生页（每页一个主题）：title、正文 content（Markdown，结论先行）、sources（引用输入的路径列表）。',
+  '正文里提到或引用某份输入素材时，用 Obsidian wikilink 连回它（如 [[40-知识/目录/笔记名|笔记名]]）；文末来源清单由系统统一附加，不必自己写。',
   '只输出 JSON：{"pages":[{"title":"...","content":"...","sources":["..."]}]}。不要解释。',
 ].join('\n');
+
+/** 在派生页正文末尾追加 Obsidian wikilink 来源清单（frontmatter 的 sources 仍保留源 uid）。 */
+export function appendSourceLinks(content, relPaths) {
+  const links = [];
+  const seen = new Set();
+  for (const raw of relPaths || []) {
+    const rel = String(raw || '').replace(/\\/g, '/').trim();
+    if (!rel || seen.has(rel)) continue;
+    seen.add(rel);
+    const target = rel.replace(/\.md$/i, '');
+    const label = path.posix.basename(target).replace(/[|[\]\n]/g, ' ');
+    links.push(`- [[${target}|${label}]]`);
+  }
+  if (!links.length) return String(content ?? '');
+  return `${String(content ?? '').trimEnd()}\n\n## 来源\n\n${links.join('\n')}\n`;
+}
 
 /**
  * 清单 5.4 每日维护六步（顺序固定、任一步失败不阻塞其余）。
@@ -324,7 +341,8 @@ export async function runDailyMaintenance({ date = todayStr(), dryRun = false } 
           const title = String(page?.title || '').trim();
           if (!title) continue;
           const sourcePaths = Array.isArray(page?.sources) ? page.sources.map((s) => String(s).replace(/\\/g, '/')) : [];
-          const sourceUids = sourcePaths.map((p) => uidByPath.get(p)).filter(Boolean);
+          const resolvedPaths = sourcePaths.filter((p) => uidByPath.has(p));
+          const sourceUids = resolvedPaths.map((p) => uidByPath.get(p));
           if (sourceUids.length < 2) {
             // 规则：每页至少 2 个可解析来源
             skipped.push(title);
@@ -333,10 +351,10 @@ export async function runDailyMaintenance({ date = todayStr(), dryRun = false } 
           const safeTitle = title.replace(/[\\/:*?"<>|]/g, '-').trim();
           const res = await kbGateway.writeObject({
             relPath: `50-派生/Synthesis/${safeTitle}.md`,
-            content: String(page?.content || ''),
+            content: appendSourceLinks(String(page?.content || ''), resolvedPaths),
             type: 'derived',
             source: 'derived',
-            extra: { sources: sourceUids.join(','), needs_review: 'false' },
+            extra: { sources: sourceUids.join(','), needs_review: false },
           });
           written.push(res.path);
         }

@@ -16,6 +16,19 @@ export function newUid() {
 }
 
 /** 解析 md frontmatter（简单 key: value；只读第一段）。 */
+function unquoteYaml(raw) {
+  const s = raw.trim();
+  if (s.length >= 2 && s.startsWith('"') && s.endsWith('"')) {
+    try {
+      return JSON.parse(s);
+    } catch {
+      return s.slice(1, -1).replace(/\\"/g, '"').replace(/\\\\/g, '\\');
+    }
+  }
+  if (s.length >= 2 && s.startsWith("'") && s.endsWith("'")) return s.slice(1, -1).replace(/''/g, "'");
+  return s;
+}
+
 export function parseFrontmatter(text) {
   const src = String(text || '');
   if (!src.startsWith('---')) return {};
@@ -25,7 +38,7 @@ export function parseFrontmatter(text) {
   const out = {};
   for (const line of body.split(/\r?\n/)) {
     const m = /^([A-Za-z0-9_.-]+)\s*:\s*(.*)$/.exec(line.trim());
-    if (m) out[m[1]] = m[2].trim();
+    if (m) out[m[1]] = unquoteYaml(m[2]);
   }
   return out;
 }

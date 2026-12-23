@@ -127,6 +127,8 @@ test('知识库网关 + 六步维护 + 健康只读 + 备份 + 事件死信', as
     const derivedText = fs.readFileSync(derivedFile, 'utf8');
     assert.match(derivedText, /uid: obj_/);
     assert.match(derivedText, /sources: obj_[^,\n]+, ?obj_/, '派生页需挂 ≥2 个源 uid');
+    assert.match(derivedText, /## 来源/);
+    assert.match(derivedText, /- \[\[40-知识\/[^\]|]+\|[^\]]+\]\]/, '派生页来源应为 Obsidian wikilink');
 
     // h) 健康巡检只读：DB total_changes 与 md 集合不变（仅新增 Health 报告）
     const mdBefore = new Set(

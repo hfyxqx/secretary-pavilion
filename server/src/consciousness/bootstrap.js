@@ -20,7 +20,7 @@ export const KB_RULES = {
 
 - 权限.md：谁能写哪里
 - 触发.md：事件 → 动作映射
-- 命名.md：文件命名与 frontmatter 规范
+- 命名.md：文件命名、frontmatter 与 Obsidian 写法规范
 - 分区规则.md：每个主文件夹放什么、谁写、与邻居的边界
 - synthesis-rules.md：派生层建页门槛
 - retention.md：保留与归档（含会话归档门槛）
@@ -85,6 +85,12 @@ export const KB_RULES = {
 ## 通用约束
 - 经网关写入的 md 必带 uid；注册表以文件内 uid 为准，不一致时按文件校正。
 - 分区 README 只写四行指针，不写正文规则。
+
+## Obsidian 写法（知识库笔记通用）
+- 正文引用库内其他笔记用 wikilink：[[笔记名]] 或 [[目录/笔记名|显示文字]]（重命名时 Obsidian 会自动跟着改）；外部网址才用普通 Markdown 链接。
+- 派生页正文提到来源素材时用 wikilink 连回；frontmatter 的 sources（源 uid）照旧保留。
+- frontmatter 属性值含冒号、井号、引号等特殊字符时加引号（经网关写入会自动处理）；可按需加 tags（标签）、aliases（别名）。
+- 强调结论或风险可用提示框：> [!note]、> [!warning] 标题；普通正文不必用。
 `,
   '00-规则/分区规则.md': `# 分区规则（每个主文件夹放什么、谁写、与邻居的边界）
 

@@ -37,6 +37,26 @@ test('bootstrap 只按当前适配器写知识库编辑器预设（默认写出 
   for (const name of ['app.json', 'appearance.json', 'core-plugins.json', 'workspace.json']) {
     assert.ok(fs.existsSync(path.join(vaultDir, '.obsidian', name)), `应生成 .obsidian/${name}`);
   }
+  const baseFile = path.join(vaultDir, '70-系统', '视图', '知识库视图.base');
+  assert.ok(fs.existsSync(baseFile), '应生成 Obsidian Bases 视图');
+  const baseText = fs.readFileSync(baseFile, 'utf8');
+  assert.match(baseText, /file\.inFolder\("50-派生"\)/);
+  assert.match(baseText, /needs_review == true/);
+});
+
+test('Obsidian Bases 视图：已存在（可能被用户改过）时不覆盖，删掉后下次启动补回', async () => {
+  await setup();
+  const vaultDir = path.join(dataDir, 'wiki');
+  const baseFile = path.join(vaultDir, '70-系统', '视图', '知识库视图.base');
+  const custom = '# 用户自定义视图\nviews: []\n';
+  fs.writeFileSync(baseFile, custom);
+  const adapters = await import('../src/vaultAdapters/index.js');
+  await adapters.initActiveVault(adapters.adapterContext({ vaultDir }));
+  assert.equal(fs.readFileSync(baseFile, 'utf8'), custom, '已有 .base 不应被覆盖');
+  fs.rmSync(baseFile);
+  await adapters.initActiveVault(adapters.adapterContext({ vaultDir }));
+  assert.ok(fs.existsSync(baseFile), '删掉后应补回');
+  assert.match(fs.readFileSync(baseFile, 'utf8'), /派生页待审/);
 });
 
 test('独立 Obsidian 适配器 status：缺副本时给出准备提示；就绪时返回 ready', async () => {

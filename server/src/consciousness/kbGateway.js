@@ -18,10 +18,24 @@ function stripFrontmatter(text) {
   return src.slice(end + 4).replace(/^\r?\n/, '');
 }
 
+const YAML_RESERVED = /^(?:true|false|null|~|yes|no|on|off)$/i;
+const YAML_ISO_DATE = /^\d{4}-\d{2}-\d{2}(?:[T ]\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:?\d{2})?)?$/;
+const YAML_NUMBER = /^[-+]?(?:\d+\.?\d*|\.\d+)(?:e[-+]?\d+)?$/i;
+const YAML_PLAIN = /^[A-Za-z0-9\u4e00-\u9fff_][A-Za-z0-9\u4e00-\u9fff_.,\-/ ]*$/;
+
+/** 按 Obsidian Properties（YAML）规则输出标量：普通值原样，含特殊字符的值加双引号转义。 */
+function yamlScalar(v) {
+  if (typeof v === 'boolean' || typeof v === 'number') return String(v);
+  const s = String(v).replace(/\r?\n/g, ' ').trim();
+  if (!s) return '""';
+  if (YAML_ISO_DATE.test(s) || (YAML_PLAIN.test(s) && !YAML_RESERVED.test(s) && !YAML_NUMBER.test(s))) return s;
+  return `"${s.replace(/\\/g, '\\\\').replace(/"/g, '\\"')}"`;
+}
+
 function frontmatterBlock(fields) {
   const lines = Object.entries(fields)
     .filter(([, v]) => v !== undefined && v !== null && String(v) !== '')
-    .map(([k, v]) => `${k}: ${String(v).replace(/\r?\n/g, ' ')}`);
+    .map(([k, v]) => `${k}: ${yamlScalar(v)}`);
   return `---\n${lines.join('\n')}\n---\n`;
 }
 

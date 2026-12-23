@@ -32,6 +32,68 @@ const OBSIDIAN_FILES = {
   'workspace.json': {},
 };
 
+// Obsidian Bases 视图（只读查询，零维护成本）：放在 70-系统/视图/，随适配器初始化补齐，不覆盖已有文件
+const VAULT_BASES = {
+  '70-系统/视图/知识库视图.base': `# 知识库视图（Obsidian Bases，只读查询；删掉会在下次启动补齐）
+views:
+  - type: table
+    name: "派生页待审"
+    filters:
+      and:
+        - 'file.inFolder("50-派生")'
+        - 'file.ext == "md"'
+        - 'needs_review == true'
+    order:
+      - file.name
+      - updated
+      - sources
+      - confidence
+    sort:
+      - property: updated
+        direction: DESC
+  - type: table
+    name: "派生页全部"
+    filters:
+      and:
+        - 'file.inFolder("50-派生")'
+        - 'file.ext == "md"'
+    order:
+      - file.name
+      - needs_review
+      - updated
+      - sources
+    sort:
+      - property: updated
+        direction: DESC
+  - type: table
+    name: "智能体学习笔记"
+    filters:
+      and:
+        - 'file.inFolder("40-知识/智能体学习")'
+        - 'file.ext == "md"'
+    order:
+      - file.name
+      - file.mtime
+    sort:
+      - property: file.mtime
+        direction: DESC
+  - type: table
+    name: "对话导出"
+    filters:
+      and:
+        - 'file.inFolder("20-对话")'
+        - 'file.ext == "md"'
+    order:
+      - file.name
+      - session_id
+      - messages
+      - exported_at
+    sort:
+      - property: file.name
+        direction: DESC
+`,
+};
+
 function paths(ctx) {
   const repoRoot = ctx.repoRoot;
   const profileRoot = path.join(repoRoot, 'data', 'obsidian', 'User');
@@ -126,6 +188,11 @@ export async function initVault(ctx) {
   const written = [];
   for (const [name, content] of Object.entries(OBSIDIAN_FILES)) {
     if (await ensureFileIfMissing(path.join(dir, name), `${JSON.stringify(content, null, 2)}\n`)) written.push(name);
+  }
+  for (const [rel, content] of Object.entries(VAULT_BASES)) {
+    const full = path.join(ctx.vaultDir, rel);
+    fs.mkdirSync(path.dirname(full), { recursive: true });
+    if (await ensureFileIfMissing(full, content)) written.push(rel);
   }
   return { ok: true, files: written };
 }
