@@ -421,7 +421,7 @@ function agentSetupLines(guide) {
         : guide.standalone
           ? '6) 本模式只装桥接并开启常驻（关闭客户端后也保持连接）；不安装远程连接助手，也没有额外登录步骤。'
           : '6) 本模式只装桥接：管理端不装远程连接助手，代理直接通过局域网/本机调用本机工具。',
-    '7) 换装/升级时：确认新版本已正常运行（桥接连上或健康检查正常）后，清理旧版备份与临时文件——安装目录里的 config.json.bak.*、*.bak-*、*.bak.*、*.backup-*，以及本次下载/解压产生的压缩包与临时目录；只保留当前版本的 bridge-supervisor.mjs、bridge.mjs、config.json、README.txt、适配脚本、tsnet-mobile 与 .tsnet-mobile/ 登录态、skills/。新版本没正常运行时保留备份用于回滚，不要清理。',
+    '7) 换装/升级时：确认新版本已正常运行（桥接连上或健康检查正常）后，清理旧版备份与临时文件——安装目录里的 config.json.bak.*、*.bak-*、*.bak.*、*.backup-*，以及本次下载/解压产生的压缩包与临时目录；只保留当前版本的 bridge-supervisor.mjs、bridge.mjs、config.json、README.txt、适配脚本、tsnet-mobile 与 .tsnet-mobile/ 登录态、skills/。开机自启位置（如 Windows 启动目录）只保留当前生效的启动脚本，旧版启动脚本的备份放进安装目录或确认新版正常后删掉，不要把 *.bak-* 备份留在启动目录，否则登录时会被系统当作待打开文件弹窗。新版本没正常运行时保留备份用于回滚，不要清理。',
     '8) 完成后汇报：桥接已运行、安装目录与技能目录、旧版备份是否已清理；管理端会自动探测并连上，不需要再点确认按钮。',
   ];
 }
