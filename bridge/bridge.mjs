@@ -16,7 +16,7 @@ import { fileURLToPath } from 'node:url';
 import readline from 'node:readline';
 import net from 'node:net';
 
-const VERSION = '1.3.3';
+const VERSION = '1.3.4';
 const CONFIG_VERSION = 2;
 const MAX_BODY_BYTES = 64 * 1024 * 1024;
 const MAX_EXEC_OUTPUT = 64 * 1024;
@@ -1419,7 +1419,7 @@ export function createBridgeServer(overrides = {}, runtime = {}) {
       const spec = sessionSyncSpec(cfg);
       if (op === 'capabilities') {
         if (!spec.configured) {
-          sendJson(200, { ok: true, configured: false, adapter: '', capabilities: { write: false, list: false, read: false } });
+          sendJson(200, { ok: true, configured: false, adapter: '', capabilities: { write: false, list: false, read: false }, acp: { available: false } });
           return;
         }
         const out = await runSessionSyncAdapter(cfg, { operation: 'capabilities' });

@@ -79,6 +79,15 @@ interface ApiLike {
   error?: string;
 }
 
+interface SyncEndRow {
+  id: string;
+  name?: string;
+  configured?: boolean;
+  pending?: number;
+  failed?: number;
+  lastError?: string;
+}
+
 interface CleanupSummary {
   ok?: boolean;
   dryRun?: boolean;
@@ -230,10 +239,13 @@ export async function renderSessions(host: HTMLElement, opts?: { sessionId?: str
   };
 
   const root = el('div');
+  const backfillBtn = button('补推同步', 'ghost', () => void run(() => backfillSync(), backfillBtn));
   const cleanupBtn = button('清理', 'ghost', () => void openCleanup());
-  const header = pageHeader('对话', '代理替你存下的完整对话，能查、能归档、能恢复', [cleanupBtn]);
+  const header = pageHeader('对话', '代理替你存下的完整对话，能查、能归档、能恢复', [backfillBtn, cleanupBtn]);
+  const syncStatusBox = el('div', { style: 'display:flex;flex-direction:column;gap:8px' });
   const body = el('div');
   root.appendChild(header);
+  root.appendChild(syncStatusBox);
   root.appendChild(body);
 
   const split = el('div', { class: 'split', style: 'grid-template-columns:320px 1fr' });
@@ -455,6 +467,7 @@ export async function renderSessions(host: HTMLElement, opts?: { sessionId?: str
     const syncBtn = button('同步到各端', 'ghost', () => {
       void run(async () => {
         await syncSessionToEnds(id);
+        await refreshSyncNotice();
       }, syncBtn);
     });
     actions.appendChild(syncBtn);
@@ -535,6 +548,65 @@ export async function renderSessions(host: HTMLElement, opts?: { sessionId?: str
       if (!okEnds.length) return { ok: false, error: failed.map((x) => `${x.endId}: ${x.error || '失败'}`).join('；') };
     }
     return { ok: okEnds.length > 0, error: failed.length ? `部分端失败：${failed.map((x) => x.endId).join('、')}` : undefined };
+  }
+
+  async function refreshSyncNotice(): Promise<void> {
+    const r = await api<{ ends?: SyncEndRow[] }>('/v1/admin/session-sync');
+    if (!r.ok || !r.data?.ends) {
+      syncStatusBox.replaceChildren();
+      return;
+    }
+    const failedEnds = r.data.ends.filter((e) => (e.failed || 0) > 0);
+    if (failedEnds.length) {
+      syncStatusBox.replaceChildren(
+        note(
+          `会话同步有失败：${failedEnds
+            .map((e) => `${e.name || e.id}（${e.lastError || '同步失败'}）`)
+            .join('；')}。修好端侧适配器后可点「补推同步」重试。`,
+          'warn',
+        ),
+      );
+    } else {
+      syncStatusBox.replaceChildren();
+    }
+  }
+
+  async function backfillSync(): Promise<void> {
+    const r = await api<{
+      ok?: boolean;
+      error?: string;
+      added?: Record<string, number>;
+      skipped?: Record<string, string>;
+      status?: { ends?: SyncEndRow[] };
+    }>('/v1/admin/session-sync/backfill', 'POST', { limit: 20 });
+    if (!r.ok) {
+      toast(errText(r), { error: true });
+      return;
+    }
+    const added = r.data?.added || {};
+    const skipped = r.data?.skipped || {};
+    const total = Object.values(added).reduce((sum, n) => sum + (Number(n) || 0), 0);
+    const ends = r.data?.status?.ends || [];
+    const failedEnds = ends.filter((e) => (e.failed || 0) > 0);
+    const pendingEnds = ends.filter((e) => (e.pending || 0) > 0);
+    const skippedEnds = Object.entries(skipped);
+    if (!total) {
+      if (skippedEnds.length) {
+        toast(`无法补推：${skippedEnds.map(([id, reason]) => `${id}（${reason}）`).join('；')}`, { error: true });
+      } else {
+        toast('没有需要补推的会话');
+      }
+    } else if (failedEnds.length) {
+      toast(
+        `已尝试补推 ${total} 条，仍有失败：${failedEnds.map((e) => `${e.id}（${e.lastError || '失败'}）`).join('；')}`,
+        { error: true },
+      );
+    } else if (pendingEnds.length) {
+      toast(`已排入 ${total} 条，部分端暂未连上：${pendingEnds.map((e) => e.id).join('、')}`);
+    } else {
+      toast(`已补推 ${total} 条未同步会话到各端`);
+    }
+    await refreshSyncNotice();
   }
 
   /* ---------- 操作 ---------- */
@@ -743,5 +815,6 @@ export async function renderSessions(host: HTMLElement, opts?: { sessionId?: str
 
   body.replaceChildren(split);
   detail.replaceChildren(skeleton('detail', 4));
+  void refreshSyncNotice();
   await reload();
 }

@@ -231,6 +231,16 @@ async function currentHandBlock(endId, handCtx = null, clientToolNames = []) {
       '- 当前手桥接支持通用会话同步，但还没有配置端侧会话同步适配器（桥接 config.json 的 sessionSync.command 为空），所以聊天记录暂时写不进当前客户端列表；需要跨端同步会话或写入客户端列表时，先调用 `proxy__session_sync_setup` 获取契约，由你在当前端环境里自行配置适配器并重启桥接，不要假设外部连接会代写。',
     );
   }
+  try {
+    const syncErr = await (await import('./sessionSync.js')).getLatestSyncError(id);
+    if (syncErr) {
+      lines.push(
+        `- 最近一次把会话写进当前客户端列表失败了（${syncErr.error}）；请检查并按 \`proxy__session_sync_setup\` 的契约修复当前端会话同步适配器（例如客户端唯一约束/标题重名需要去重），修好后在管理端点「同步到各端」或「补推同步」重试，不要把失败当成已同步。`,
+      );
+    }
+  } catch {
+    // 读取同步失败记录失败不阻断对话
+  }
   lines.push('- 本段是每轮实时生成的当前能力说明，优先于历史对话消息或记忆里“没有工具 / 工具还没注册”之类的旧说法；直接用上面列出的本地工具即可。');
   return lines.join('\n');
 }

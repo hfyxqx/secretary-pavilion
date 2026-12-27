@@ -58,7 +58,7 @@ test('安装引导预先挂接：桥接稍后启动会自动连上，无需再�
       await wait(120);
     }
     assert.equal(st?.status, 'connected', '桥接启动后应被后台轮询自动连上');
-    assert.equal(st?.bridgeVersion, '1.3.3');
+    assert.equal(st?.bridgeVersion, '1.3.4');
   } finally {
     mcpMod.stopMcpHs();
     if (bridge) {

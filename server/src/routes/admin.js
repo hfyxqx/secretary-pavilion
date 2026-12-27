@@ -584,6 +584,18 @@ export async function adminRoutes(req, res, url) {
     sendJSON(res, 200, { ok: true, ...(await ss.getSessionSyncStatus()) });
     return true;
   }
+  if (url.pathname === '/v1/admin/session-sync/backfill' && req.method === 'POST') {
+    const body = await readJSON(req).catch(() => ({}));
+    const ss = await import('../sessionSync.js');
+    const endIds = Array.isArray(body.endIds) && body.endIds.length
+      ? body.endIds.map((x) => String(x))
+      : body.endId
+        ? [String(body.endId)]
+        : null;
+    const out = await ss.backfillUnsyncedSessions({ endIds, limit: Number(body.limit) || 20 });
+    sendJSON(res, 200, out);
+    return true;
+  }
   const sessSync = /^\/v1\/admin\/sessions\/([^/]+)\/sync$/.exec(url.pathname);
   if (sessSync && (req.method === 'POST' || req.method === 'GET')) {
     const sid = decodeURIComponent(sessSync[1]);

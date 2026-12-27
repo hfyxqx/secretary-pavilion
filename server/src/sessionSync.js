@@ -142,6 +142,17 @@ async function bridgeCall(endId, pathname, body = {}, { timeoutMs = 10000 } = {}
   }
 }
 
+function normalizeAcp(raw) {
+  const a = raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : {};
+  return {
+    available: a.available === true,
+    list: a.list === true,
+    read: a.read === true,
+    write: a.write === true,
+    prompt: a.prompt === true,
+  };
+}
+
 function normalizeCaps(r) {
   const raw = r?.capabilities && typeof r.capabilities === 'object' ? r.capabilities : {};
   const configured = r?.configured === false ? false : true;
@@ -161,6 +172,8 @@ function normalizeCaps(r) {
       supportsImages: raw.supportsImages === true,
       maxMessages: Number(raw.maxMessages) || 0,
     },
+    // ACP 预留：端若声明现成 ACP 会话通道（available:true），后续可优先走 ACP 再回落适配器
+    acp: normalizeAcp(r?.acp),
     error: String(r?.error || ''),
   };
 }
@@ -179,6 +192,7 @@ export async function getSessionSyncCapabilities(endIdRaw, { refresh = false, ti
       configured: false,
       adapter: '',
       capabilities: { write: false, list: false, read: false, update: false, delete: false, useProxySessionId: false },
+      acp: normalizeAcp(null),
       error: out.error,
     };
   } else {
@@ -394,6 +408,83 @@ export async function recordObservedLocalId(endIdRaw, localIdRaw, sessionIdRaw) 
 const flushingEnds = new Set();
 let flushTimer = null;
 
+/** 某端最近一次失败的绑定（供当前手提示与排障）。 */
+export async function getLatestSyncError(endIdRaw) {
+  const endId = normalizeId(endIdRaw);
+  if (!endId) return null;
+  const st = await loadState();
+  let best = null;
+  for (const [sessionId, byEnd] of Object.entries(st.bindings || {})) {
+    const b = byEnd?.[endId];
+    if (!b || b.status !== 'error') continue;
+    const at = Number(b.updatedAt) || 0;
+    if (!best || at >= best.at) best = { sessionId, error: String(b.error || '同步失败'), at };
+  }
+  return best;
+}
+
+/** 把上次写入失败的会话重新排入待同步（端重连且适配器可用时自动重试）。 */
+async function requeueFailedSessions(endIdRaw, limit = 50) {
+  const endId = normalizeId(endIdRaw);
+  if (!endId) return 0;
+  const st = await loadState();
+  const ids = [];
+  for (const [sid, byEnd] of Object.entries(st.bindings || {})) {
+    if (byEnd?.[endId]?.status === 'error') ids.push(sid);
+  }
+  if (!ids.length) return 0;
+  const picked = ids.slice(-limit);
+  await withState((s) => {
+    for (const sid of picked) addPending(s, endId, sid);
+  });
+  return picked.length;
+}
+
+/** 找出还没有写进指定端的会话并加入待同步队列（不直接写入，由 flush 统一执行）。 */
+export async function enqueueUnsyncedSessions({ endIds = null, limit = 20 } = {}) {
+  const ends = Array.isArray(endIds) && endIds.length
+    ? endIds.map(normalizeId).filter(Boolean)
+    : configuredEnds().map((e) => e.id);
+  if (!ends.length) return { ok: false, error: '没有可同步的端（先在管理端接入 agent）', added: {}, skipped: {} };
+  const lim = Math.min(200, Math.max(1, Number(limit) || 20));
+  const sessions = await store.listSessions();
+  const added = {};
+  const skipped = {};
+  for (const endId of new Set(ends)) {
+    const caps = await getSessionSyncCapabilities(endId);
+    if (caps.ok && (!caps.configured || !caps.capabilities.write)) {
+      added[endId] = 0;
+      skipped[endId] = caps.configured ? '适配器声明不支持写入（write:false）' : '端未配置会话同步适配器';
+      continue;
+    }
+    let n = 0;
+    await withState((st) => {
+      for (const s of sessions) {
+        if (n >= lim) break;
+        if (!s.messageCount) continue;
+        const b = bindingOf(st, s.id, endId);
+        // 已成功同步或客户端本地本来就有的会话不补推
+        if (b && b.localId && (b.status === 'ok' || b.status === 'observed')) continue;
+        const pending = Array.isArray(st.pending?.[endId]) ? st.pending[endId] : [];
+        if (!pending.includes(s.id)) addPending(st, endId, s.id);
+        n += 1;
+      }
+    });
+    added[endId] = n;
+  }
+  return { ok: true, added, skipped, scanned: sessions.length };
+}
+
+/** 一键补推：把未同步会话（最近 limit 条/端）入队并立即尝试推送。 */
+export async function backfillUnsyncedSessions({ endIds = null, limit = 20 } = {}) {
+  const queued = await enqueueUnsyncedSessions({ endIds, limit });
+  if (!queued.ok) return { ...queued, status: await getSessionSyncStatus() };
+  for (const id of Object.keys(queued.added || {})) {
+    if (queued.added[id] > 0) await flushPendingSync({ endId: id });
+  }
+  return { ok: true, added: queued.added, skipped: queued.skipped, scanned: queued.scanned, status: await getSessionSyncStatus() };
+}
+
 export async function flushPendingSync({ endId = '' } = {}) {
   const targets = endId ? [normalizeId(endId)] : configuredEnds().map((e) => e.id);
   await Promise.all(
@@ -428,6 +519,14 @@ export async function onHandConnected(endIdRaw) {
   const endId = normalizeId(endIdRaw);
   if (!endId) return;
   clearSessionSyncCaps(endId);
+  try {
+    const caps = await getSessionSyncCapabilities(endId);
+    if (caps.ok && caps.configured && caps.capabilities.write) {
+      await requeueFailedSessions(endId);
+    }
+  } catch {
+    // 能力探测失败不阻断重连补推
+  }
   await flushPendingSync({ endId }).catch(() => {});
 }
 
@@ -461,16 +560,34 @@ export async function getSessionSyncStatus() {
     ends.map(async (e) => {
       const caps = await getSessionSyncCapabilities(e.id);
       let boundSessions = 0;
-      for (const byEnd of Object.values(st.bindings || {})) if (byEnd?.[e.id]?.localId) boundSessions += 1;
+      let failed = 0;
+      let lastError = '';
+      let lastErrorAt = 0;
+      for (const byEnd of Object.values(st.bindings || {})) {
+        const b = byEnd?.[e.id];
+        if (b?.localId) boundSessions += 1;
+        if (b?.status === 'error') {
+          failed += 1;
+          const at = Number(b.updatedAt) || 0;
+          if (!lastError || at >= lastErrorAt) {
+            lastError = String(b.error || '同步失败');
+            lastErrorAt = at;
+          }
+        }
+      }
       return {
         id: e.id,
         name: e.name,
         configured: caps.configured,
         adapter: caps.adapter,
         capabilities: caps.capabilities,
+        acp: caps.acp,
         error: caps.error,
         pending: (st.pending?.[e.id] || []).length,
         boundSessions,
+        failed,
+        lastError,
+        lastErrorAt,
       };
     }),
   );

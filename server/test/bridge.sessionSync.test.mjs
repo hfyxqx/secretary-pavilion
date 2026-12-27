@@ -132,7 +132,7 @@ process.stdin.on('end', () => {
     const health = await fetch(`http://127.0.0.1:${port2}/health`, {
       headers: { Authorization: 'Bearer tok1' },
     }).then((r) => r.json());
-    assert.equal(health.version, '1.3.3');
+    assert.equal(health.version, '1.3.4');
     assert.equal(health.capabilities.sessionSync, true);
     assert.equal(health.sessionSync.configured, true);
     assert.equal(health.sessionSync.adapter, 'custom');
