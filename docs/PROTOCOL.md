@@ -235,8 +235,9 @@
 | `POST /v1/admin/embedding/install` | 触发内置嵌入模型下载安装 `{model?}` |
 | `POST /v1/admin/skills/deliver` | 把书架技能排给某个已接入端传送 `{skill, end}`（目标为已连接 MCP 手时直接经 `install_skill` 送达） |
 | `DELETE /v1/admin/skills/:name` | 删除书架技能：zip 先备份到隐藏 `.backups/`、清 `.shelf.json` 元数据、取消该技能未送达的传送记录（已送达历史保留） |
-| `GET /v1/admin/session-sync` | 各端会话同步能力（configured/adapter/capabilities/error）、待同步会话数、已绑定会话数 |
+| `GET /v1/admin/session-sync` | 各端会话同步能力（configured/adapter/capabilities/acp/error）、待同步数、失败数与最近失败原因（failed/lastError/lastErrorAt）、已绑定会话数 |
 | `POST /v1/admin/session-sync/flush` | 立即处理会话同步待办（可传 `{endId?}` 限定端） |
+| `POST /v1/admin/session-sync/backfill` | 把最近未成功绑定的会话补推入队并立即尝试（`{endId?/endIds?, limit?}`，默认 20 条/端；未配置适配器或声明 `write:false` 的端跳过并返回原因） |
 | `POST /v1/admin/sessions/:id/sync` | 把该会话写入指定端（`endId` 或 `endIds`）或全部已配置端的客户端列表；`GET` 同路径查看绑定 |
 | `GET /v1/admin/mcp-hands` | MCP 手连接状态与工具清单 + 已接入端列表（只读缓存；桥接连上时立即做一次只读探测，后台每 60 秒刷新健康与只读探测，不再因轮询扫网段） |
 | `POST /v1/admin/mcp-hands/refresh` | 重连全部 MCP 手（连上即重做只读环境探测）并补发其遗留的 pending 技能传送 |
