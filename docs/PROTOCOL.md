@@ -1,6 +1,6 @@
 （Bearer token）停止并持久化关闭远程助手（）。# 秘书阁协议（v1）
 
-本文档是代理与两端客户端、端执行器之间的完整协议说明。
+本文档是代理与多端客户端、端执行器之间的完整协议说明。
 
 ## 1. 角色与连接拓扑
 
@@ -47,7 +47,7 @@
 - **单发 .html 附件自动入库**：最后一条 user 消息只含 `.html`/`.htm` 附件（OpenAI 兼容的 file/input_file/document part，或 mime 为 text/html）且没有任何文字时，代理不请求上游模型、不建会话、不写对话记录与记忆，直接把 HTML 原样存入 `data/wiki/40-知识/html书架/`（文件名取 `<title>`，无则附件原名，再则时间戳；同名覆盖前旧版备份到 `.backups/`），并直接按客户端要的流式/非流式格式回一条 `已收到文件并存入知识库：40-知识/html书架/<文件名>` 的助手消息；若 HTML 内嵌标准双版本载荷 `<script type="application/json" id="sp-xl-md">`（`{title, markdown}` 或 `{title, plain, rigorous}`），同步抽出同名 `.md`（frontmatter 含 uid/source: html-explainer/html 路径，旧版先备份 `.backups/`），回执追加 `已提取 Markdown 并存入知识库：…`，并后台触发知识索引增量重建；带文字的附件消息仍照常走模型流程。
 - **单发 Word/PDF 等文档附件自动入库**：形态同上，支持 `.docx/.doc/.rtf/.wps/.pdf/.txt`，不设应用层大小上限；原样存入知识库根目录 `data/wiki/文本/`（文件名用附件原名，同名覆盖前备份到 `文本/.backups/`），回执 `已收到文件并存入知识库：文本/<文件名>`。本机路径占位描述优先经当前手桥接 `/fs/raw` GET 流式直写临时文件再原子落盘（与 5GB 大文件压测同一通路，不进内存、边下边算 sha256 并校验 size/sha256）；HTML 书架同样走这条流式通路（边下边截取头部提取 `<title>`）；虚拟路径由桥接按 `attachmentPathMap` 解析。老桥接无流式映射时回退 `fs_read_attachment` / `exec` 分块。
 - **装桥接提示词直连模式（兼容保留）**：最后一条 user 消息以 `[SP-BRIDGE-SETUP]` 开头时（仅手动第二波更新包提示词仍首行带此标记），代理不注入意识/记忆/代理工具，不创建会话，也不写会话/提示词截取/记忆；剥离开头标记后，把客户端原始 `messages`（保留客户端自己的 system 与 `tools`）和采样参数直接转发上游模型，并回传流式/非流式响应（含上游状态码）。新安装引导只给一句口语（不带标记）：走普通对话链路，内置基线指引 agent 调用 `proxy__bridge_setup` 取最新安装说明。直连路径同样做纯思考保护：上游只返回思考内容（含 `<think>` 标记或仅 `reasoning_content`）且无正文/工具调用时，临时追加系统提示重问一次；仍为空则补一条非空正文兜底（主循环对仅 `<think>` 内容的判定同样按去除思考后是否为空处理），避免客户端判定「仅输出思考内容」并反复注入警告。
-- 普通对话中客户端传来的 `tools` 被忽略，代理统一注入注册表中的两端工具 + 代理自执行工具。
+- 普通对话中客户端传来的 `tools` 被忽略，代理统一注入注册表中的各端工具 + 代理自执行工具。
 - 响应头带 `X-Session-Id`，客户端应保存并在后续请求回传，以保证同一会话连续。
 
 ### 目标标记协议
@@ -195,7 +195,7 @@
 | `GET /v1/sessions/:id` | 全量会话记录（messages 含 tool_calls / tool 结果 / 来源端 / 目标端） |
 | `GET /v1/health` | 健康与端在线状态（lastSeen < 90s） |
 
-- 代理**不做上下文压缩**：全量保存；两端展示完整记录，压缩策略归客户端。
+- 代理**不做上下文压缩**：全量保存；各端展示完整记录，压缩策略归客户端。
 - **通用多端会话同步（桥接 1.3.3+）**：桥接新增隐藏端点 `POST /session-sync/{capabilities,list,read,write}`（Bearer 鉴权、不暴露给模型），只按 `config.json` 的 `sessionSync.command` 调端侧适配器；适配器自己负责把标准 `SyncConversation` 写进当前客户端聊天列表（`capabilities` 声明 `write/list/read/update/delete/useProxySessionId/supportsToolCalls/supportsImages/maxMessages`；`write` 请求 `{mode:'upsert', proxySessionId, localId?, conversation}` 返回 `{ok, localId, created, messageCount}`，消息带 `syncKey` 幂等）。代理保存 `data/session-sync.json` 绑定表（`sessionId ↔ endId ↔ localId/lastHash`）与每端待同步队列：每轮对话结束后自动入队并推给其他端，桥接连上会补推；管理接口 `GET /v1/admin/session-sync`（各端能力/待同步数/已绑定会话数）、`POST /v1/admin/session-sync/flush {endId?}`、`GET /v1/admin/sessions/:id/sync`（绑定）、`POST /v1/admin/sessions/:id/sync {endId?/endIds?, force?}`（立即写入选定或全部端）。客户端请求带显式本地会话 id 时先按绑定表映射回同一代理会话（新增解析 `X-Hermes-Session-Id` 等客户端自有头）；客户端本地 id 也会被观察记录为别名，后续回写更新同一会话而不是新建。端未配置适配器或声明 `write:false` 时该端只降级为不同步，不影响聊天；客户端存储格式不进代理/桥接主仓。管理接口补充 `POST /v1/admin/session-sync/backfill {endId?/endIds?, limit?}`（把最近没有成功绑定的会话补推入队并立即尝试，默认 20 条/端）；`GET /v1/admin/session-sync` 另返回各端 `failed/lastError/lastErrorAt/acp`；端重连且适配器可用时会把之前 `status:error` 的绑定自动重新入队重试；当前手上下文（currentHand）会提示该端最近一次同步失败原因，提醒端 agent 按契约自修。适配器写入要自行处理客户端唯一约束（如 title 唯一索引重名去重）与写后刷新/重启提示。**ACP 预留（桥接 1.3.4+）**：`/session-sync/capabilities` 可带 `acp: {available,list,read,write,prompt}`，代理归一化并写入状态 `acp` 字段，端声明 `available:true` 时后续优先走 ACP 通道再回落适配器；当前默认 `available:false`，现成 ACP 客户端/会话通道接入前仍以适配器为主。
 
 ## 5. 管理接口（供 Electron 管理端）
